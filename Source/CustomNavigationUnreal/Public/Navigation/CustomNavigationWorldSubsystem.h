@@ -156,6 +156,10 @@ private:
 		FCustomNavRegionKey Key;
 		/** Unique per record; a region removed and requested again under the same key gets a new one. */
 		uint64 InstanceId = 0;
+		/** Bumped by every change of the build inputs other than provider geometry (providers, bounds, settings, origin). */
+		uint64 InputGeneration = 0;
+		/** InputGeneration the running job was collected with. */
+		uint64 RunningInputGeneration = 0;
 		FBox WorldBounds = FBox(ForceInit);
 		FCustomNavBuildSettings Settings;
 		uint64 DesiredRevision = 0;
@@ -240,7 +244,10 @@ private:
 	FCustomNavRegionKey ActiveKey;
 	int32 LaunchedJobCount = 0;
 	bool bClosing = false;
-	/** True while providers run inside TryStartBuild; nested FlushPendingBuilds calls return at once. */
-	bool bCollecting = false;
+	/**
+	 * True for the whole FlushPendingBuilds call, provider callbacks and failure broadcasts included. Nested calls return
+	 * at once; whatever they wanted to start waits for the next scheduler pass.
+	 */
+	bool bFlushing = false;
 	bool bAutoSchedule = true;
 };

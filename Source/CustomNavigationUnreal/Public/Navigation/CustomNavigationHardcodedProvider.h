@@ -46,6 +46,8 @@ public:
 	 */
 	virtual bool ReportsGeometryChanges() const override { return bReportsChanges; }
 	void SetReportsGeometryChanges(bool bInReports) { bReportsChanges = bInReports; }
+	/** The shapes are stored in world space, so they move with the world. */
+	virtual void ApplyWorldOriginShift(const FVector& Offset) override;
 
 private:
 	struct FShape

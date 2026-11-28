@@ -19,6 +19,11 @@
 #ifndef DETOURASSERT_H
 #define DETOURASSERT_H
 
+#include "RecastThirdPartyNamespace.h"
+#include <assert.h>
+
+CUSTOMNAV_RECAST_BEGIN
+
 // Note: This header file's only purpose is to include define assert.
 // Feel free to change the file and include your own implementation instead.
 
@@ -43,7 +48,6 @@ RECASTTHIRDPARTY_API void dtAssertFailSetCustom(dtAssertFailFunc *assertFailFunc
 /// Gets the base custom assertion failure function to be used by Detour.
 RECASTTHIRDPARTY_API dtAssertFailFunc* dtAssertFailGetCustom();
 
-#	include <assert.h> 
 #	define dtAssert(expression) \
 		{ \
 			dtAssertFailFunc* failFunc = dtAssertFailGetCustom(); \
@@ -52,5 +56,7 @@ RECASTTHIRDPARTY_API dtAssertFailFunc* dtAssertFailGetCustom();
 		}
 
 #endif
+
+CUSTOMNAV_RECAST_END
 
 #endif // DETOURASSERT_H

@@ -19,10 +19,14 @@
 #ifndef RECASTALLOC_H
 #define RECASTALLOC_H
 
+#include "RecastThirdPartyNamespace.h"
 #include "RecastAssert.h"
-
 #include <stdlib.h>
 #include <stdint.h>
+
+CUSTOMNAV_RECAST_BEGIN
+
+
 
 /// Provides hint values to the memory allocator on how long the
 /// memory is expected to be used.
@@ -68,8 +72,11 @@ RECASTTHIRDPARTY_API void rcFree(void* ptr);
 /// rcNewTag is a dummy type used to differentiate our operator from the STL one, in case users import both Recast
 /// and STL.
 struct rcNewTag {};
-inline void* operator new(size_t, const rcNewTag&, void* p) { return p; }
-inline void operator delete(void*, const rcNewTag&, void*) {}
+CUSTOMNAV_RECAST_END
+// Placement operators must live in the global namespace.
+inline void* operator new(size_t, const CustomNavRecast::rcNewTag&, void* p) { return p; }
+inline void operator delete(void*, const CustomNavRecast::rcNewTag&, void*) {}
+CUSTOMNAV_RECAST_BEGIN
 
 /// Signed to avoid warnings when comparing to int loop indexes, and common error with comparing to zero.
 /// MSVC2010 has a bug where ssize_t is unsigned (!!!).
@@ -387,5 +394,7 @@ private:
 	rcScopedDelete(const rcScopedDelete&);
 	rcScopedDelete& operator=(const rcScopedDelete&);
 };
+
+CUSTOMNAV_RECAST_END
 
 #endif

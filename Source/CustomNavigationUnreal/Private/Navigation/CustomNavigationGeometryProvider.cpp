@@ -261,6 +261,22 @@ void FCustomNavHardcodedGeometryProvider::Clear()
 	++Revision;
 }
 
+void FCustomNavHardcodedGeometryProvider::ApplyWorldOriginShift(const FVector& Offset)
+{
+	for (FShape& Shape : Shapes)
+	{
+		for (FVector& V : Shape.Vertices)
+		{
+			V += Offset;
+		}
+		if (Shape.Bounds.IsValid)
+		{
+			Shape.Bounds = Shape.Bounds.ShiftBy(Offset);
+		}
+	}
+	++Revision;
+}
+
 ECustomNavCollectStatus FCustomNavHardcodedGeometryProvider::CollectGeometry(const FCustomNavGeometryRequest& Request,
                                                                              FCustomNavGeometryCollector& Collector,
                                                                              FCustomNavDiagnostics& Diagnostics)

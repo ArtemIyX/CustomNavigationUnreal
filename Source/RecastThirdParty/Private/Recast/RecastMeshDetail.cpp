@@ -24,6 +24,9 @@
 #include "Recast.h"
 #include "RecastAlloc.h"
 #include "RecastAssert.h"
+#include "RecastThirdPartyNamespace.h"
+
+CUSTOMNAV_RECAST_BEGIN
 
 
 static const unsigned RC_UNSET_HEIGHT = 0xffff;
@@ -1481,3 +1484,5 @@ bool rcMergePolyMeshDetails(rcContext* ctx, rcPolyMeshDetail** meshes, const int
 	
 	return true;
 }
+
+CUSTOMNAV_RECAST_END

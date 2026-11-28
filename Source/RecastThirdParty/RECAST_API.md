@@ -12,11 +12,15 @@ THIRD_PARTY_INCLUDES_START
 #include "Detour/DetourNavMeshBuilder.h"
 #include "Detour/DetourNavMeshQuery.h"
 THIRD_PARTY_INCLUDES_END
+
+using namespace CustomNavRecast; // or qualify: CustomNavRecast::rcContext
 ```
+
+- Everything vendored is in `namespace CustomNavRecast`, so it does not clash with the engine's own Recast in monolithic builds.
 
 - Do **not** call `rcAllocSetCustom` or `dtAllocSetCustom`, and do not replace the global log. They are process-wide and affect every user.
 - Use a per-build `rcContext` subclass for logging instead (override `doLog`; timers are optional).
-- The engine has its own Recast copy inside the `Navmesh` module. Never include both in one translation unit.
+- The engine has its own Recast copy inside the `Navmesh` module (global namespace). Never include both in one translation unit: the header guards collide.
 
 ## Conventions
 

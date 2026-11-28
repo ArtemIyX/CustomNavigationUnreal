@@ -95,8 +95,8 @@ Rules for requests:
 Rules:
 - Among due regions the oldest queued starts first. A region still inside its debounce window does not block others. Repeated changes keep a region's place in the queue.
 - **No starvation.** A change normally cancels the running build of that region. Once the region's oldest unpublished change is `MaxLatencySeconds` old, the running build is no longer cancelled. If it finishes while newer changes are pending, its mesh is published **as stale** (`bPublishedIsStale`, warning `PublishedUnderChurn`) and the next build follows. So geometry that changes every frame still gets a fresh mesh about every `MaxLatencySeconds`, readable with `GetPublishedRegion(Key, true)`. `GetPublishedRegion(Key)` without the flag keeps returning only a current mesh.
-- **The guard covers geometry changes only.** A stale mesh is published only if the build had the same inputs as the region has now, just older geometry. Registering or unregistering a provider, changing a region's bounds or settings, removing and re-creating a region, and a world origin shift all drop the protection, cancel the running build and discard its result. So a mesh built from a provider that has gone away is never published.
-- **One collection per region per pass.** Providers run on the game thread inside `FlushPendingBuilds`. A provider that invalidates the subsystem from `CollectGeometry` does not cause a retry in the same pass: the region stays pending and is tried again on the next tick. A nested `FlushPendingBuilds` from a provider is ignored. If the region is removed or re-created during collection, the collected snapshot is dropped; each region record has its own instance id, so a re-created region with the same key and revision never receives the old result.
+- **The guard covers geometry changes only.** A stale mesh is published only if the build had the same inputs as the region has now, just older geometry. Registering or unregistering a provider, changing a region's bounds or settings, removing and re-creating a region, and a world origin shift all drop the protection, cancel the running build and discard its result. Each such change bumps the region's input generation; the build token carries the generation it was collected with, and every result is checked against it when it is applied. So a mesh built from a provider that has gone away is never published, even if the job had already finished and its result was waiting in the queue, and a later geometry change cannot restore the protection for that job.
+- **One collection per region per pass.** Providers run on the game thread inside `FlushPendingBuilds`. A provider that invalidates the subsystem from `CollectGeometry` does not cause a retry in the same pass: the region stays pending and is tried again on the next tick. A nested `FlushPendingBuilds` is ignored for the whole pass, whether it comes from a provider or from an `OnRegionBuildFinished` listener reacting to a synchronous failure; whatever it wanted to start waits for the next tick. A listener that keeps retrying a failing region therefore makes one attempt per pass instead of recursing. If the region is removed or re-created during collection, the collected snapshot is dropped; each region record has its own instance id, so a re-created region with the same key and revision never receives the old result.
 - **Deferred.** Overflow regions wait in FIFO order with state `Deferred` and move to the pending queue as soon as room frees. Each region is queued at most once, so memory is bounded by the region count.
 
 ### Region states
@@ -192,7 +192,7 @@ Contract:
   - the region was removed;
   - the request id does not match;
   - the revision is no longer desired;
-  - the region was re-created, or its inputs changed, after the build started;
+  - the region was re-created, or its inputs (providers, bounds, settings) changed, after the build started, including when the result was already queued;
   - the world origin moved after the build started;
   - the build was cancelled.
 
@@ -228,9 +228,11 @@ Build settings in centimeters are converted to Recast voxel units:
 
 `MaxSimplificationError` is in cells. `DetailSampleDistance` and `DetailSampleMaxError` are in cm. `DetailSampleDistance = 0` turns detail sampling off: each polygon is triangulated as is (the vendored Recast is patched here, upstream read out of bounds in this case).
 
+Each horizontal grid axis is limited to **65535 cells** (`CustomNavigation::MaxGridAxisCells`): Recast stores polygon vertex coordinates as 16-bit values, so a wider axis would wrap geometry back toward the region origin. Validation rejects it with `GridTooLarge`, even when the total cell count fits `MaxGridCells`.
+
 `walkableRadius` is limited to **127 cells**: Recast stores the erosion distance doubled in a byte, so 128 cells would wrap to 0 and erode nothing. Validation rejects a larger `AgentRadius / CellSize` with `InvalidSettings`; raise `CellSize` for very wide agents.
 
-**World origin shift.** On `FCoreDelegates::PostWorldOriginOffset` for its own world (or a direct `ApplyWorldOriginShift` call), the subsystem moves every region's bounds with the world, drops all published meshes (they are in the old frame), rebuilds every region and discards builds that started before the shift. `GetOriginGeneration()` counts the shifts.
+**World origin shift.** On `FCoreDelegates::PostWorldOriginOffset` for its own world (or a direct `ApplyWorldOriginShift` call), the subsystem calls `ICustomNavGeometryProvider::ApplyWorldOriginShift(Offset)` on every registered provider, moves every region's bounds with the world, drops all published meshes (they are in the old frame), rebuilds every region and discards builds that started before the shift. `GetOriginGeneration()` counts the shifts. Providers that read live actor or component positions need nothing; providers that keep world-space geometry must translate it in that hook. The hardcoded provider does so, and the debug actor moves its cached test scene bounds in `ApplyWorldOffset`.
 
 ## Validation and diagnostics
 
@@ -240,7 +242,7 @@ Validation runs on the game thread before any worker is launched. Each failure y
 |---|---|
 | `InvalidSettings` | Cell size ≤ 0; agent height below 3 cells; climb ≥ height; slope outside 0..89; verts per polygon outside 3..6; detail sampling distance below 0.9 × cell size; and similar range checks. |
 | `InvalidBounds` | The bounds are not set, or have zero size on some axis. |
-| `GridTooLarge` | The XY cell count exceeds `MaxGridCells`, or the height exceeds 8191 cells. |
+| `GridTooLarge` | The XY cell count exceeds `MaxGridCells`, an axis exceeds 65535 cells, or the height exceeds 8191 cells. |
 | `NonFiniteVertex` | A vertex is NaN or infinite. |
 | `IndexOutOfRange` | An index is outside the vertex array. |
 | `BadIndexCount` | The index count is not a multiple of 3. |
@@ -287,15 +289,15 @@ Close the editor, build the editor target, then run:
 | `CustomNavigation.Build.Coordinates` | Axis swap, round trip, winding after the rewind |
 | `CustomNavigation.Build.Validation` | Every validation code, degenerate handling, bounded diagnostics |
 | `CustomNavigation.Build.Collector` | Duplicate, priority and conflict rules |
-| `CustomNavigation.Build.Limits` | Erosion radius 127 cells builds with real clearance, 128 is rejected; `DetailSampleDistance = 0` builds a detail mesh |
+| `CustomNavigation.Build.Limits` | Erosion radius 127 cells builds with real clearance, 128 is rejected; `DetailSampleDistance = 0` builds a detail mesh; an axis over 65535 cells is rejected even within the cell budget |
 | `CustomNavigation.Build.Recast` | Plane area (erosion), CCW polygons, +Z detail mesh, far-from-origin build, downward, wall-only and null-area input, obstacle, default scene, cancellation, malformed snapshot |
 | `CustomNavigation.Coordinator.Publish` | Pending, building and ready; request sharing; invalidation by bounds; stale access; mesh outliving the world |
 | `CustomNavigation.Coordinator.StaleResult` | Result N discarded after a change, N+1 published, removed region not resurrected |
 | `CustomNavigation.Coordinator.Teardown` | World destroyed during a build; the job runs after the subsystem is garbage collected |
 | `CustomNavigation.Coordinator.Failures` | Invalid settings or geometry (no worker), provider failure and retry, duplicates and conflict, empty input |
-| `CustomNavigation.Coordinator.Scheduling` | Debounce, max latency under constant changes, starvation guard (stale publish), pending limit with `Deferred`, provider without change reports, provider leaving during a protected build (result discarded) |
-| `CustomNavigation.Coordinator.ProviderReentry` | Provider that invalidates during collection (no loop), nested `FlushPendingBuilds`, region removed and re-created during its own collection |
-| `CustomNavigation.Coordinator.OriginShift` | Origin shift drops published meshes, discards an in-flight build, moves bounds; other worlds ignored |
+| `CustomNavigation.Coordinator.Scheduling` | Debounce, max latency under constant changes, starvation guard (stale publish), pending limit with `Deferred`, provider without change reports, provider leaving during a protected build (result discarded), provider leaving after the result was queued (not published even under churn) |
+| `CustomNavigation.Coordinator.ProviderReentry` | Provider that invalidates during collection (no loop), nested `FlushPendingBuilds`, region removed and re-created during its own collection, failure listener retrying synchronously (one attempt per pass) |
+| `CustomNavigation.Coordinator.OriginShift` | Origin shift drops published meshes, discards an in-flight build, moves bounds and provider geometry (rebuilt mesh follows by the full offset); other worlds ignored |
 | `CustomNavigation.Coordinator.AsyncSmoke` | Real path: the job runs on the `CustomNavBuild` thread and the ticker applies the result |
 | `CustomNavigation.API.*`, `CustomNavigation.Workflow.*` | Raw Recast and Detour smoke tests |
 
@@ -308,6 +310,6 @@ Coordinator tests swap in a manual executor (`SetBuildExecutorForTesting`, `SetA
 - **Geometry only from providers.** There is no automatic collection of static meshes, landscape or collision yet.
 - **One build thread for the whole process.** Builds of all worlds (editor, PIE clients) run one after another on `CustomNavBuild`; there is no parallelism across cores yet.
 - **One build per world at a time.** Under constant changes a region gets a stale mesh about every `MaxLatencySeconds`, not a current one.
-- **Monolithic (Game target) builds are untested.** The vendored Recast and Detour symbols may clash with the engine's own `Navmesh` module when everything links into one binary. Editor (modular) builds work.
+- **Vendored Recast lives in `CustomNavRecast`.** The engine's `Navmesh` module has its own Recast and Detour with the same names, so the vendored copy is wrapped in a namespace to link into one binary in monolithic (Game) builds. Code that calls it directly writes `using namespace CustomNavRecast;` or qualifies the names.
 - Actor rotation is ignored for the debug actor's volume. Only axis-aligned bounds are supported.
 - Cancellation granularity is one Recast stage.

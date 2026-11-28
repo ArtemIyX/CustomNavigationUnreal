@@ -17,6 +17,9 @@
 //
 
 #include "RecastAlloc.h"
+#include "RecastThirdPartyNamespace.h"
+
+CUSTOMNAV_RECAST_BEGIN
 
 static void* rcAllocDefault(size_t size, rcAllocHint)
 {
@@ -49,3 +52,5 @@ void rcFree(void* ptr)
 		sRecastFreeFunc(ptr);
 	}
 }
+
+CUSTOMNAV_RECAST_END

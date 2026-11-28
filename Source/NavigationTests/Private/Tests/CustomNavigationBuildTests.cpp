@@ -100,6 +100,17 @@ namespace CustomNavigationTests
 		}
 	};
 
+	/** Bounding box of a mesh's polygon vertices. */
+	FBox MeshBounds(const FCustomNavRegionMesh& Mesh)
+	{
+		FBox Box(ForceInit);
+		for (const FVector& V : Mesh.PolyVertices)
+		{
+			Box += V;
+		}
+		return Box;
+	}
+
 	/** Executor that only queues work; the test decides when it runs. Results land in the subsystem's completion queue. */
 	struct FManualQueue
 	{
@@ -419,6 +430,26 @@ bool FCustomNavLimitsTest::RunTest(const FString& Parameters)
 		Settings.AgentRadius = 127.5f * Settings.CellSize; // rounds up to 128
 		Diagnostics = FCustomNavDiagnostics();
 		TestEqual(TEXT("127.5 cells rejected"), Snapshot({MakePlaneChunk(HalfSize)}, Diagnostics, TestBounds(), Settings), ECustomNavBuildStatus::InvalidInput);
+	}
+
+	// Polygon coordinates are 16-bit: an axis wider than 65535 cells is rejected even when the cell count fits the budget.
+	{
+		FCustomNavBuildSettings Settings;
+		Settings.CellSize = 1.f;
+		const FBox Wide(FVector(-35000.0, -50.0, -100.0), FVector(35000.0, 50.0, 100.0)); // 70000 x 100 cells
+		TestTrue(TEXT("Wide grid fits the cell budget"), 70000ll * 100ll <= Settings.MaxGridCells);
+		FCustomNavDiagnostics Diagnostics;
+		TestEqual(TEXT("Wide axis rejected"), Snapshot({MakePlaneChunk(HalfSize)}, Diagnostics, Wide, Settings), ECustomNavBuildStatus::InvalidInput);
+		TestTrue(FString::Printf(TEXT("Wide axis: GridTooLarge\n%s"), *Diagnostics.ToString()), Diagnostics.Contains(ECustomNavDiagnosticCode::GridTooLarge));
+
+		const FBox Deep(FVector(-50.0, -35000.0, -100.0), FVector(50.0, 35000.0, 100.0));
+		Diagnostics = FCustomNavDiagnostics();
+		TestEqual(TEXT("Deep axis rejected"), Snapshot({MakePlaneChunk(HalfSize)}, Diagnostics, Deep, Settings), ECustomNavBuildStatus::InvalidInput);
+
+		const FBox AtLimit(FVector(-32767.0, -50.0, -100.0), FVector(32768.0, 50.0, 100.0)); // 65535 cells
+		Diagnostics = FCustomNavDiagnostics();
+		TestEqual(FString::Printf(TEXT("65535 cells accepted\n%s"), *Diagnostics.ToString()),
+		          Snapshot({MakePlaneChunk(HalfSize)}, Diagnostics, AtLimit, Settings), ECustomNavBuildStatus::Success);
 	}
 
 	// DetailSampleDistance = 0 disables sampling; the detail mesh is then the polygon triangulated as is.
@@ -995,6 +1026,37 @@ bool FCustomNavCoordinatorSchedulingTest::RunTest(const FString& Parameters)
 	Sub.FlushPendingBuilds();
 	Env.RunAll();
 	TestEqual(TEXT("Leave: ready without the provider"), Sub.GetRegionStatus(Request.Key).State, ECustomNavRegionState::Ready);
+
+	// --- Same, but the job already finished and its result waits in the queue: cancelling it is too late. ---
+	TSharedRef<FCustomNavHardcodedGeometryProvider> Late = MakeShared<FCustomNavHardcodedGeometryProvider>(TEXT("Late"));
+	Late->AddBox(FBox(FVector(-500, -500, 0), FVector(-300, -300, 200)));
+	Time = 30.0;
+	const FCustomNavGeometryProviderHandle LateHandle = Sub.RegisterGeometryProvider(Late);
+	Time = 30.2;
+	Sub.FlushPendingBuilds();
+	Env.RunAll();
+	Status = Sub.GetRegionStatus(Request.Key);
+	TestEqual(TEXT("Queued: ready with the late provider"), Status.State, ECustomNavRegionState::Ready);
+	const uint64 PublishedWithLate = Status.PublishedRevision;
+
+	Time = 31.0;
+	Sub.InvalidateAll();
+	Time = 31.2;
+	Sub.FlushPendingBuilds(); // job E
+	Env.Queue->RunWorkers(); // E succeeded; its result is queued, not applied
+	const int32 DiscardedBeforeQueued = Sub.GetRegionStatus(Request.Key).DiscardedCompletions;
+	Sub.UnregisterGeometryProvider(LateHandle);
+	Time = 32.5;
+	Sub.InvalidateAll(); // starving now; must not protect E again
+	Sub.ProcessCompletedBuilds();
+	Status = Sub.GetRegionStatus(Request.Key);
+	TestEqual(TEXT("Queued: E discarded"), Status.DiscardedCompletions, DiscardedBeforeQueued + 1);
+	TestEqual(TEXT("Queued: published revision unchanged"), Status.PublishedRevision, PublishedWithLate);
+	TestFalse(TEXT("Queued: no diagnostic from E"), Status.LastDiagnostics.Contains(ECustomNavDiagnosticCode::PublishedUnderChurn));
+	Time = 32.7;
+	Sub.FlushPendingBuilds();
+	Env.RunAll();
+	TestEqual(TEXT("Queued: ready without the provider"), Sub.GetRegionStatus(Request.Key).State, ECustomNavRegionState::Ready);
 	Sub.RemoveRegion(Request.Key);
 
 	// --- Pending limit: overflow is Deferred, observable, and promoted in FIFO order. ---
@@ -1137,6 +1199,32 @@ bool FCustomNavCoordinatorReentryTest::RunTest(const FString& Parameters)
 	{
 		AddError(TEXT("Recreate: no mesh"));
 	}
+
+	// --- A listener that retries a synchronously failing region from OnRegionBuildFinished must not recurse. ---
+	const FCustomNavRegionRequest Failing = Env.MakeRequest(TEXT("Failing"));
+	Env.Provider->SetFailCollection(true);
+	Sub.RequestRegionBuild(Failing);
+	int32 FailCount = 0;
+	const FDelegateHandle ListenerHandle = Sub.OnRegionBuildFinished.AddLambda(
+		[&Sub, &FailCount, &Failing](const FCustomNavRegionKey& Key, const FCustomNavRegionStatus& Status)
+		{
+			if (Key == Failing.Key && Status.State == ECustomNavRegionState::Failed)
+			{
+				++FailCount;
+				Sub.RequestRegionBuild(Failing);
+				Sub.FlushPendingBuilds();
+			}
+		});
+	Sub.FlushPendingBuilds();
+	TestEqual(TEXT("Failing retry: one attempt per pass"), FailCount, 1);
+	TestEqual(TEXT("Failing retry: queued for the next pass"), Sub.GetRegionStatus(Failing.Key).State, ECustomNavRegionState::Pending);
+	Sub.FlushPendingBuilds();
+	TestEqual(TEXT("Failing retry: next pass tries again"), FailCount, 2);
+	Sub.OnRegionBuildFinished.Remove(ListenerHandle);
+	Env.Provider->SetFailCollection(false);
+	Sub.FlushPendingBuilds();
+	Env.RunAll();
+	TestEqual(TEXT("Failing retry: recovers"), Sub.GetRegionStatus(Failing.Key).State, ECustomNavRegionState::Ready);
 	return true;
 }
 
@@ -1158,6 +1246,12 @@ bool FCustomNavCoordinatorOriginShiftTest::RunTest(const FString& Parameters)
 	Sub.FlushPendingBuilds();
 	Env.RunAll();
 	TestEqual(TEXT("Built before the shift"), Sub.GetRegionStatus(Request.Key).State, ECustomNavRegionState::Ready);
+	const FCustomNavRegionMeshPtr MeshBefore = Sub.GetPublishedRegion(Request.Key);
+	if (!TestTrue(TEXT("Mesh before the shift"), MeshBefore.IsValid()))
+	{
+		return false;
+	}
+	const FBox BoxBefore = MeshBounds(*MeshBefore);
 
 	// Another world's shift is ignored.
 	FCoreDelegates::PostWorldOriginOffset.Broadcast(nullptr, FIntVector::ZeroValue, FIntVector(500, 0, 0));
@@ -1179,19 +1273,17 @@ bool FCustomNavCoordinatorOriginShiftTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Nothing published"), Status.PublishedRevision, uint64(0));
 	TestEqual(TEXT("Still pending"), Status.State, ECustomNavRegionState::Pending);
 
-	// Bounds followed the world: [-1000, 1000] moved by -1000 X is [-2000, 0]; the plane [-800, 800] stays in world space.
+	// Two shifts of +500 X moved everything by -1000 X: the bounds and the provider's world-space plane alike.
+	// The rebuilt mesh is the old one moved by the full offset.
 	Sub.FlushPendingBuilds();
 	Env.RunAll();
 	TestEqual(TEXT("Ready in the new frame"), Sub.GetRegionStatus(Request.Key).State, ECustomNavRegionState::Ready);
 	if (const FCustomNavRegionMeshPtr Mesh = Sub.GetPublishedRegion(Request.Key))
 	{
-		for (const FVector& V : Mesh->PolyVertices)
-		{
-			if (!TestTrue(FString::Printf(TEXT("Vertex inside the shifted bounds (x = %.1f)"), V.X), V.X <= 1.0 && V.X >= -801.0))
-			{
-				break;
-			}
-		}
+		const FVector Expected = FVector(-1000.0, 0.0, 0.0);
+		const FBox BoxAfter = MeshBounds(*Mesh);
+		TestTrue(FString::Printf(TEXT("Mesh followed the world: %s -> %s"), *BoxBefore.ToString(), *BoxAfter.ToString()),
+		         BoxAfter.Min.Equals(BoxBefore.Min + Expected, 1.0) && BoxAfter.Max.Equals(BoxBefore.Max + Expected, 1.0));
 	}
 	else
 	{

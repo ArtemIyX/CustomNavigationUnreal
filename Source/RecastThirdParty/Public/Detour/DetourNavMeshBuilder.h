@@ -19,7 +19,11 @@
 #ifndef DETOURNAVMESHBUILDER_H
 #define DETOURNAVMESHBUILDER_H
 
+#include "RecastThirdPartyNamespace.h"
 #include "DetourAlloc.h"
+
+CUSTOMNAV_RECAST_BEGIN
+
 
 /// Represents the source data used to build an navigation mesh tile.
 /// @ingroup detour
@@ -121,6 +125,8 @@ RECASTTHIRDPARTY_API bool dtNavMeshHeaderSwapEndian(unsigned char* data, const i
 ///  @param[in,out]	data		The tile data array.
 ///  @param[in]		dataSize	The size of the data array.
 RECASTTHIRDPARTY_API bool dtNavMeshDataSwapEndian(unsigned char* data, const int dataSize);
+
+CUSTOMNAV_RECAST_END
 
 #endif // DETOURNAVMESHBUILDER_H
 

@@ -76,6 +76,7 @@ protected:
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void PostRegisterAllComponents() override;
 	virtual void Destroyed() override;
+	virtual void ApplyWorldOffset(const FVector& InOffset, bool bWorldShift) override;
 
 private:
 	UCustomNavigationWorldSubsystem* BindToSubsystem();

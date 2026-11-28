@@ -27,8 +27,8 @@ namespace CustomNavigationPrivate
 
 FString FCustomNavBuildToken::ToString() const
 {
-	return FString::Printf(TEXT("world=%llu key=%s rev=%llu request=%llu instance=%llu origin=%llu"),
-	                       WorldLifetimeId, *Key.ToString(), DesiredRevision, RequestId, RegionInstanceId, OriginGeneration);
+	return FString::Printf(TEXT("world=%llu key=%s rev=%llu request=%llu instance=%llu origin=%llu inputs=%llu"),
+	                       WorldLifetimeId, *Key.ToString(), DesiredRevision, RequestId, RegionInstanceId, OriginGeneration, InputGeneration);
 }
 
 namespace CustomNavigation
@@ -192,7 +192,13 @@ namespace CustomNavigation
 				{
 					Diagnostics.Error(ECustomNavDiagnosticCode::InvalidBounds, StageValidate, TEXT("WorldBounds is smaller than one cell"));
 				}
-				else if (Width > MAX_int32 || Depth > MAX_int32 || Width * Depth > Settings.MaxGridCells)
+				else if (Width > CustomNavigation::MaxGridAxisCells || Depth > CustomNavigation::MaxGridAxisCells)
+				{
+					Diagnostics.Error(ECustomNavDiagnosticCode::GridTooLarge, StageValidate,
+					                  FString::Printf(TEXT("Grid %lld x %lld cells: each horizontal axis may have at most %lld cells (Recast polygon coordinates); increase CellSize or split the region"),
+					                                  Width, Depth, CustomNavigation::MaxGridAxisCells));
+				}
+				else if (Width * Depth > Settings.MaxGridCells)
 				{
 					Diagnostics.Error(ECustomNavDiagnosticCode::GridTooLarge, StageValidate,
 					                  FString::Printf(TEXT("Grid %lld x %lld = %lld cells exceeds MaxGridCells %lld; increase CellSize or split the region"),

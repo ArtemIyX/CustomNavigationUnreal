@@ -236,6 +236,16 @@ bool ACustomNavigationDebugActor::ShouldAutoBuildInEditor() const
 #endif
 }
 
+void ACustomNavigationDebugActor::ApplyWorldOffset(const FVector& InOffset, bool bWorldShift)
+{
+	Super::ApplyWorldOffset(InOffset, bWorldShift);
+	// The subsystem moves the test scene provider on a world shift; only the bounds cached for invalidation live here.
+	if (bWorldShift && TestSceneBounds.IsValid)
+	{
+		TestSceneBounds = TestSceneBounds.ShiftBy(InOffset);
+	}
+}
+
 void ACustomNavigationDebugActor::Destroyed()
 {
 	UnbindFromSubsystem();

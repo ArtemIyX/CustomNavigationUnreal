@@ -21,6 +21,9 @@
 #include "RecastAssert.h"
 
 #include <string.h> // for memcpy and memset
+#include "RecastThirdPartyNamespace.h"
+
+CUSTOMNAV_RECAST_BEGIN
 
 /// Sorts the given data in-place using insertion sort.
 ///
@@ -715,3 +718,5 @@ void rcMarkCylinderArea(rcContext* context, const float* position, const float r
 		}
 	}
 }
+
+CUSTOMNAV_RECAST_END

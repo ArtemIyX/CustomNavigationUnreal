@@ -8,6 +8,9 @@ THIRD_PARTY_INCLUDES_START
 #include "Recast/Recast.h"
 THIRD_PARTY_INCLUDES_END
 
+// The vendored Recast lives in its own namespace, apart from the engine Navmesh module (see RecastThirdPartyNamespace.h).
+using namespace CustomNavRecast;
+
 namespace CustomNavigationPrivate
 {
 	static const FName StageHeightfield(TEXT("Heightfield"));

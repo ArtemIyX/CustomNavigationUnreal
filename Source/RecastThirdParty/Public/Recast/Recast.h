@@ -19,6 +19,10 @@
 #ifndef RECAST_H
 #define RECAST_H
 
+#include "RecastThirdPartyNamespace.h"
+
+CUSTOMNAV_RECAST_BEGIN
+
 /// The value of PI used by Recast.
 static const float RC_PI = 3.14159265f;
 
@@ -1361,6 +1365,8 @@ RECASTTHIRDPARTY_API bool rcCopyPolyMesh(rcContext* ctx, const rcPolyMesh& src, 
 RECASTTHIRDPARTY_API bool rcMergePolyMeshDetails(rcContext* ctx, rcPolyMeshDetail** meshes, const int nmeshes, rcPolyMeshDetail& mesh);
 
 /// @}
+
+CUSTOMNAV_RECAST_END
 
 #endif // RECAST_H
 

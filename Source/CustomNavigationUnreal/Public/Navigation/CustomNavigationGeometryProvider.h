@@ -137,6 +137,13 @@ public:
 	 * the result bDynamicCorrectnessUnsupported instead of silently presenting possibly stale data as current.
 	 */
 	virtual bool ReportsGeometryChanges() const { return false; }
+
+	/**
+	 * Called on the game thread when the origin of a world this provider is registered with moves, before the regions
+	 * are rebuilt. Offset is what the world added to every position (old origin - new origin). Providers that read live
+	 * actor or component positions need nothing here; providers that keep world-space geometry must translate it.
+	 */
+	virtual void ApplyWorldOriginShift(const FVector& Offset) {}
 };
 
 /** Opaque registration id returned by RegisterGeometryProvider. */

@@ -25,6 +25,11 @@ namespace CustomNavigation
 {
 	/** Largest agent radius in cells (ceil(AgentRadius / CellSize)). Recast stores twice the erosion distance in a byte. */
 	inline constexpr int32 MaxErosionRadiusCells = 127;
+	/**
+	 * Largest grid size along X or Y, in cells. Recast stores polygon vertex coordinates as unsigned 16-bit values,
+	 * and a vertex on the far edge has the coordinate equal to the axis size; anything wider wraps around.
+	 */
+	inline constexpr int64 MaxGridAxisCells = 65535;
 }
 
 /**

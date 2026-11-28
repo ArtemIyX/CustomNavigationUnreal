@@ -182,6 +182,7 @@ void UCustomNavigationWorldSubsystem::MarkDirty(FRegionRecord& Record, EDirtyRea
 	// finish and publish it as stale. Any other input change makes its result wrong, not just old.
 	if (Reason == EDirtyReason::Inputs)
 	{
+		++Record.InputGeneration;
 		Record.bRunningProtected = false;
 		if (Record.RunningCancellation.IsValid())
 		{
@@ -190,7 +191,8 @@ void UCustomNavigationWorldSubsystem::MarkDirty(FRegionRecord& Record, EDirtyRea
 	}
 	else if (Record.RunningCancellation.IsValid() && !Record.bRunningProtected)
 	{
-		if (Policy.bPublishStaleUnderChurn && IsStarving(Record, Time))
+		// A job collected before an input change stays unprotected, even if its result is already waiting in the queue.
+		if (Policy.bPublishStaleUnderChurn && Record.RunningInputGeneration == Record.InputGeneration && IsStarving(Record, Time))
 		{
 			Record.bRunningProtected = true;
 		}
@@ -419,11 +421,14 @@ FCustomNavRegionMeshPtr UCustomNavigationWorldSubsystem::GetPublishedRegion(cons
 void UCustomNavigationWorldSubsystem::FlushPendingBuilds()
 {
 	check(IsInGameThread());
-	if (bCollecting)
+	if (bFlushing)
 	{
-		// Called by a provider from CollectGeometry: the outer pass owns the build slot and continues on its own.
+		// Called from a provider or an OnRegionBuildFinished listener inside a pass: that pass owns the build slot and
+		// continues on its own, and anything it does not start waits for the next tick. Recursion could otherwise grow
+		// without bound when a listener keeps retrying a region that fails synchronously.
 		return;
 	}
+	TGuardValue<bool> FlushGuard(bFlushing, true);
 	// Each region is collected at most once per pass. A region invalidated during its own collection is queued again
 	// and waits for the next pass, so a provider that always invalidates cannot keep the game thread in this loop.
 	TSet<FCustomNavRegionKey, DefaultKeyFuncs<FCustomNavRegionKey>, TInlineSetAllocator<8>> Attempted;
@@ -478,6 +483,7 @@ bool UCustomNavigationWorldSubsystem::TryStartBuild(const FCustomNavRegionKey& K
 	const uint64 InstanceId = Record->InstanceId;
 	const uint64 GenerationBefore = RegistryGeneration;
 	const uint64 OriginBefore = OriginGeneration;
+	const uint64 InputGenerationBefore = Record->InputGeneration;
 	Record->bPending = false;
 	Record = nullptr;
 
@@ -496,7 +502,6 @@ bool UCustomNavigationWorldSubsystem::TryStartBuild(const FCustomNavRegionKey& K
 
 	bool bCollectFailed = false;
 	bool bDynamicUnsupported = false;
-	bCollecting = true; // no early return until it is cleared below
 	for (const FProviderEntry& Entry : Ordered)
 	{
 		const FString Name = Entry.Provider->GetDebugName();
@@ -515,12 +520,11 @@ bool UCustomNavigationWorldSubsystem::TryStartBuild(const FCustomNavRegionKey& K
 		}
 	}
 	bCollectFailed |= Collector.HasConflict();
-	bCollecting = false;
 
 	// Providers may have removed the region, re-created it under the same key (same revision numbers, other bounds),
 	// changed it, or the world frame may have moved: then this collection belongs to nothing current.
 	Record = Regions.Find(Key);
-	if (!Record || bClosing || Record->InstanceId != InstanceId || OriginGeneration != OriginBefore)
+	if (!Record || bClosing || Record->InstanceId != InstanceId || OriginGeneration != OriginBefore || Record->InputGeneration != InputGenerationBefore)
 	{
 		return false;
 	}
@@ -547,6 +551,7 @@ bool UCustomNavigationWorldSubsystem::TryStartBuild(const FCustomNavRegionKey& K
 	Token.RequestId = NextRequestId++;
 	Token.RegionInstanceId = InstanceId;
 	Token.OriginGeneration = OriginBefore;
+	Token.InputGeneration = InputGenerationBefore;
 
 	TSharedPtr<FCustomNavBuildSnapshot, ESPMode::ThreadSafe> Snapshot = MakeShared<FCustomNavBuildSnapshot, ESPMode::ThreadSafe>();
 	const ECustomNavBuildStatus SnapshotStatus = CustomNavigation::BuildSnapshot(Token, Bounds, Settings, Collector.GetChunks(), *Snapshot, Diagnostics);
@@ -562,6 +567,7 @@ bool UCustomNavigationWorldSubsystem::TryStartBuild(const FCustomNavRegionKey& K
 	Record->RunningRequestId = Token.RequestId;
 	Record->RunningCancellation = Cancellation;
 	Record->RunningDispatchTime = DispatchTime;
+	Record->RunningInputGeneration = InputGenerationBefore;
 	// A region that already waited past the latency limit (long queue, deferral, churn) must not be cancelled again.
 	Record->bRunningProtected = IsStarving(*Record, DispatchTime);
 	Record->bRunningDynamicUnsupported = bDynamicUnsupported;
@@ -628,9 +634,10 @@ void UCustomNavigationWorldSubsystem::OnBuildCompleted(FCustomNavBuildResult&& R
 		bDynamicUnsupported = Record->bRunningDynamicUnsupported;
 	}
 
-	// Built from this region record, in the current world frame. A request id match already implies the record, but
-	// the frame can move under a running job.
-	const bool bSameInputs = Token.RegionInstanceId == Record->InstanceId && Token.OriginGeneration == OriginGeneration;
+	// Built from this region record, with its current inputs, in the current world frame. Checked for every result,
+	// because an input change cannot cancel a job whose result is already queued.
+	const bool bSameInputs = Token.RegionInstanceId == Record->InstanceId && Token.OriginGeneration == OriginGeneration
+		&& Token.InputGeneration == Record->InputGeneration;
 
 	// Starvation guard: an obsolete but successful build of a region whose geometry has been changing for too long
 	// replaces an older published mesh, flagged stale. Protection is dropped (and the job cancelled) as soon as
@@ -732,6 +739,13 @@ void UCustomNavigationWorldSubsystem::ApplyWorldOriginShift(const FVector& Offse
 	}
 	// Completions dispatched before this point carry the old generation and are discarded.
 	++OriginGeneration;
+	// Providers that keep world-space geometry move it first, so the rebuild collects it in the new frame.
+	// A copy: a provider may unregister itself in response.
+	const TArray<FProviderEntry> ProvidersToShift = Providers;
+	for (const FProviderEntry& Entry : ProvidersToShift)
+	{
+		Entry.Provider->ApplyWorldOriginShift(Offset);
+	}
 	for (TPair<FCustomNavRegionKey, FRegionRecord>& Pair : Regions)
 	{
 		FRegionRecord& Record = Pair.Value;

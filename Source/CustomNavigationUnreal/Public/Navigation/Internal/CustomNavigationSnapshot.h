@@ -24,6 +24,8 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavBuildToken
 	uint64 RegionInstanceId = 0;
 	/** World-origin generation at dispatch; the mesh is in that frame. */
 	uint64 OriginGeneration = 0;
+	/** Region input generation at dispatch: providers, bounds, settings. A result built from other inputs is never published. */
+	uint64 InputGeneration = 0;
 
 	FString ToString() const;
 };
