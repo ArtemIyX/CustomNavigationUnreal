@@ -10,6 +10,8 @@
 #include "DetourAlloc.h"
 #include "DetourAssert.h"
 
+using namespace CustomNavRecast;
+
 DEFINE_LOG_CATEGORY_STATIC(LogRecastAPITest, Log, All);
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(

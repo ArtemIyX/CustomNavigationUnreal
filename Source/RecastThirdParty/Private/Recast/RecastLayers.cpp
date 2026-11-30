@@ -24,6 +24,9 @@
 #include "Recast.h"
 #include "RecastAlloc.h"
 #include "RecastAssert.h"
+#include "RecastThirdPartyNamespace.h"
+
+CUSTOMNAV_RECAST_BEGIN
 
 
 // Must be 255 or smaller (not 256) because layer IDs are stored as
@@ -654,3 +657,5 @@ bool rcBuildHeightfieldLayers(rcContext* ctx, const rcCompactHeightfield& chf,
 	
 	return true;
 }
+
+CUSTOMNAV_RECAST_END

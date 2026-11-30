@@ -19,6 +19,11 @@
 #ifndef RECASTASSERT_H
 #define RECASTASSERT_H
 
+#include "RecastThirdPartyNamespace.h"
+#include <assert.h>
+
+CUSTOMNAV_RECAST_BEGIN
+
 /// An assertion failure callback function.
 /// @param[in]  expression  Asserted expression.
 /// @param[in]  file        Filename of the failed assertion.
@@ -37,7 +42,6 @@ RECASTTHIRDPARTY_API rcAssertFailFunc* rcAssertFailGetCustom();
 // From https://web.archive.org/web/20210117002833/http://cnicholson.net/2009/02/stupid-c-tricks-adventures-in-assert/
 #	define rcAssert(x) do { (void)sizeof(x); } while ((void)(__LINE__==-1), false)
 #else
-#	include <assert.h> 
 #	define rcAssert(expression) \
 		{ \
 			rcAssertFailFunc* failFunc = rcAssertFailGetCustom(); \
@@ -45,5 +49,7 @@ RECASTTHIRDPARTY_API rcAssertFailFunc* rcAssertFailGetCustom();
 			else if (!(expression)) { (*failFunc)(#expression, __FILE__, __LINE__); } \
 		}
 #endif // !defined(RC_DISABLE_ASSERTS)
+
+CUSTOMNAV_RECAST_END
 
 #endif // RECASTASSERT_H

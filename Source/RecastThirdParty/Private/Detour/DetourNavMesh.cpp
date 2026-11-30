@@ -26,6 +26,9 @@
 #include "DetourAlloc.h"
 #include "DetourAssert.h"
 #include <new>
+#include "RecastThirdPartyNamespace.h"
+
+CUSTOMNAV_RECAST_BEGIN
 
 
 inline bool overlapSlabs(const float* amin, const float* amax,
@@ -1595,3 +1598,4 @@ dtStatus dtNavMesh::getPolyArea(dtPolyRef ref, unsigned char* resultArea) const
 	return DT_SUCCESS;
 }
 
+CUSTOMNAV_RECAST_END

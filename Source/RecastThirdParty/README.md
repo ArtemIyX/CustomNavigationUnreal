@@ -6,11 +6,13 @@
 - Included components: Recast and Detour. DetourCrowd, DetourTileCache, DebugUtils and RecastDemo are not included.
 - License: see `License.txt` in this directory and the notices in the source files.
 
+For calling Recast and Detour from plugin code (pipeline, signatures, units, Detour setup) see [RECAST_API.md](RECAST_API.md). For the plugin API see the [plugin README](../../README.md).
+
 ## Source provenance and local changes
 
 The intended reference is v1.6.0, but the current files are **not an exact copy of that release**. A comparison against the release found differences beyond Unreal integration, including changes in Recast area processing and Detour navigation code. The exact origin of those differences has not been established; do not treat the release commit as a verified pin for the current source.
 
-The headers add `RECASTTHIRDPARTY_API` annotations to expose declarations through the Unreal module. Source files also have changes such as include ordering. The altered files have not yet been fully audited or individually marked; compare them against the reference before replacing or redistributing them, and preserve the upstream copyright and license notices.
+The headers add `RECASTTHIRDPARTY_API` annotations to expose declarations through the Unreal module. Every header and source file is wrapped in `namespace CustomNavRecast` (macros `CUSTOMNAV_RECAST_BEGIN` / `CUSTOMNAV_RECAST_END` from `Public/RecastThirdPartyNamespace.h`), with includes moved above the namespace; the placement `operator new` / `operator delete` in `RecastAlloc.h` stay global and take `CustomNavRecast::rcNewTag`. This keeps the symbols apart from the engine's `Navmesh` copy in monolithic builds. Reapply it after an update. Source files also have changes such as include ordering. The altered files have not yet been fully audited or individually marked; compare them against the reference before replacing or redistributing them, and preserve the upstream copyright and license notices.
 
 The module is a regular Unreal runtime module. UBT compiles the implementation files under `Private/Recast` and `Private/Detour`; no separate CMake build is required. Unity builds are disabled for this module. `NavigationTests` contains the `CustomNavigation.API` editor automation smoke test.
 

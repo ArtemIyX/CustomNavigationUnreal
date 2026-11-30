@@ -21,6 +21,9 @@
 #include "DetourAssert.h"
 #include "DetourCommon.h"
 #include <string.h>
+#include "RecastThirdPartyNamespace.h"
+
+CUSTOMNAV_RECAST_BEGIN
 
 #ifdef DT_POLYREF64
 // From Thomas Wang, https://gist.github.com/badboy/6267743
@@ -198,3 +201,5 @@ void dtNodeQueue::trickleDown(int i, dtNode* node)
 	}
 	bubbleUp(i, node);
 }
+
+CUSTOMNAV_RECAST_END

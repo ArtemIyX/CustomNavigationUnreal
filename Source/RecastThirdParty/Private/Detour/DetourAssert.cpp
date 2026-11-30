@@ -17,6 +17,9 @@
 //
 
 #include "DetourAssert.h"
+#include "RecastThirdPartyNamespace.h"
+
+CUSTOMNAV_RECAST_BEGIN
 
 #ifndef RC_DISABLE_ASSERTS
 
@@ -33,3 +36,5 @@ dtAssertFailFunc* dtAssertFailGetCustom()
 }
 
 #endif
+
+CUSTOMNAV_RECAST_END

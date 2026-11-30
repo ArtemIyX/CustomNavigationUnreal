@@ -19,6 +19,10 @@
 #ifndef DETOURSTATUS_H
 #define DETOURSTATUS_H
 
+#include "RecastThirdPartyNamespace.h"
+
+CUSTOMNAV_RECAST_BEGIN
+
 typedef unsigned int dtStatus;
 
 // High level status.
@@ -61,5 +65,7 @@ inline RECASTTHIRDPARTY_API bool dtStatusDetail(dtStatus status, unsigned int de
 {
 	return (status & detail) != 0;
 }
+
+CUSTOMNAV_RECAST_END
 
 #endif // DETOURSTATUS_H

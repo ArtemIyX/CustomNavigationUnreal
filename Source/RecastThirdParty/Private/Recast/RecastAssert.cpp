@@ -17,6 +17,9 @@
 //
 
 #include "RecastAssert.h"
+#include "RecastThirdPartyNamespace.h"
+
+CUSTOMNAV_RECAST_BEGIN
 
 static rcAssertFailFunc* sRecastAssertFailFunc = 0;
 
@@ -29,3 +32,5 @@ rcAssertFailFunc* rcAssertFailGetCustom()
 {
 	return sRecastAssertFailFunc;
 }
+
+CUSTOMNAV_RECAST_END

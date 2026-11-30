@@ -20,6 +20,9 @@
 #include "Recast.h"
 #include "RecastAlloc.h"
 #include "RecastAssert.h"
+#include "RecastThirdPartyNamespace.h"
+
+CUSTOMNAV_RECAST_BEGIN
 
 /// Check whether two bounding boxes overlap
 ///
@@ -560,3 +563,5 @@ bool rcRasterizeTriangles(rcContext* context,
 
 	return true;
 }
+
+CUSTOMNAV_RECAST_END

@@ -26,6 +26,9 @@
 #include "DetourAlloc.h"
 #include "DetourAssert.h"
 #include <new>
+#include "RecastThirdPartyNamespace.h"
+
+CUSTOMNAV_RECAST_BEGIN
 
 /// @class dtQueryFilter
 ///
@@ -3694,3 +3697,5 @@ bool dtNavMeshQuery::isInClosedList(dtPolyRef ref) const
 
 	return false;
 }
+
+CUSTOMNAV_RECAST_END

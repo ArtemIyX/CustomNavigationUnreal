@@ -23,6 +23,9 @@
 #include "Recast.h"
 #include "RecastAlloc.h"
 #include "RecastAssert.h"
+#include "RecastThirdPartyNamespace.h"
+
+CUSTOMNAV_RECAST_BEGIN
 
 
 static int getCornerHeight(int x, int y, int i, int dir,
@@ -1093,3 +1096,5 @@ bool rcBuildContours(rcContext* ctx, const rcCompactHeightfield& chf,
 	
 	return true;
 }
+
+CUSTOMNAV_RECAST_END

@@ -19,7 +19,11 @@
 #ifndef DETOURNODE_H
 #define DETOURNODE_H
 
+#include "RecastThirdPartyNamespace.h"
 #include "DetourNavMesh.h"
+
+CUSTOMNAV_RECAST_BEGIN
+
 
 enum dtNodeFlags
 {
@@ -164,5 +168,7 @@ private:
 	int m_size;
 };		
 
+
+CUSTOMNAV_RECAST_END
 
 #endif // DETOURNODE_H

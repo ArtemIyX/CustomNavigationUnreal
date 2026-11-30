@@ -7,7 +7,11 @@ Members in this module are wrappers around the standard math library
 #ifndef DETOURMATH_H
 #define DETOURMATH_H
 
+#include "RecastThirdPartyNamespace.h"
 #include <math.h>
+
+CUSTOMNAV_RECAST_BEGIN
+
 
 inline RECASTTHIRDPARTY_API float dtMathFabsf(float x) { return fabsf(x); }
 inline RECASTTHIRDPARTY_API float dtMathSqrtf(float x) { return sqrtf(x); }
@@ -26,5 +30,7 @@ inline RECASTTHIRDPARTY_API bool dtMathIsfinite(float x)
 	return true;
 #endif
 }
+
+CUSTOMNAV_RECAST_END
 
 #endif

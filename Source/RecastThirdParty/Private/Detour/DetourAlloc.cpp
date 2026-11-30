@@ -18,6 +18,9 @@
 
 #include "DetourAlloc.h"
 #include <stdlib.h>
+#include "RecastThirdPartyNamespace.h"
+
+CUSTOMNAV_RECAST_BEGIN
 
 static void *dtAllocDefault(size_t size, dtAllocHint)
 {
@@ -48,3 +51,5 @@ void dtFree(void* ptr)
 	if (ptr)
 		sFreeFunc(ptr);
 }
+
+CUSTOMNAV_RECAST_END

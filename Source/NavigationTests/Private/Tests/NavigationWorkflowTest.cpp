@@ -5,6 +5,8 @@
 #include "DetourNavMeshBuilder.h"
 #include "DetourNavMeshQuery.h"
 
+using namespace CustomNavRecast;
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FRecastHeightfieldWorkflowTest,
 	"CustomNavigation.Workflow.Recast.Heightfield",
