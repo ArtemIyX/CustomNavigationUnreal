@@ -42,6 +42,50 @@ namespace CustomNavigationTests
 		return Chunk;
 	}
 
+	/** NumFloors walkable planes, Spacing apart, the lowest at Z = 0. */
+	TArray<FCustomNavGeometryChunk> MakeFloorStack(int32 NumFloors, double HalfSize, double Spacing)
+	{
+		TArray<FCustomNavGeometryChunk> Chunks;
+		Chunks.Reserve(NumFloors);
+		for (int32 Floor = 0; Floor < NumFloors; ++Floor)
+		{
+			Chunks.Add(MakePlaneChunk(HalfSize, Floor * Spacing, true, static_cast<uint32>(Floor) + 1));
+		}
+		return Chunks;
+	}
+
+	/** Distance between neighbouring islands of MakeIslandGrid, in cells. */
+	constexpr int32 IslandPitchCells = 4;
+
+	/** IslandsPerRow^2 separate walkable squares of 3 x 3 cells with one empty cell between them, from the origin towards +X/+Y. */
+	FCustomNavGeometryChunk MakeIslandGrid(int32 IslandsPerRow, double CellSize)
+	{
+		const double Pitch = IslandPitchCells * CellSize;
+		// Edges inside cells, so each square covers exactly three cells per axis and the fourth stays empty.
+		const double Inset = 0.25 * CellSize;
+		const double Size = 2.5 * CellSize;
+		FCustomNavGeometryChunk Chunk;
+		Chunk.Key = FCustomNavSourceKey(TEXT("Test"), 1, 1);
+		Chunk.Revision = 1;
+		Chunk.Vertices.Reserve(IslandsPerRow * IslandsPerRow * 4);
+		Chunk.Indices.Reserve(IslandsPerRow * IslandsPerRow * 6);
+		for (int32 Row = 0; Row < IslandsPerRow; ++Row)
+		{
+			for (int32 Column = 0; Column < IslandsPerRow; ++Column)
+			{
+				const double X = Column * Pitch + Inset;
+				const double Y = Row * Pitch + Inset;
+				const int32 Base = Chunk.Vertices.Num();
+				Chunk.Vertices.Add(FVector(X, Y, 0.0));
+				Chunk.Vertices.Add(FVector(X + Size, Y, 0.0));
+				Chunk.Vertices.Add(FVector(X + Size, Y + Size, 0.0));
+				Chunk.Vertices.Add(FVector(X, Y + Size, 0.0));
+				Chunk.Indices.Append({Base, Base + 1, Base + 2, Base, Base + 2, Base + 3});
+			}
+		}
+		return Chunk;
+	}
+
 	FCustomNavBuildToken MakeToken()
 	{
 		FCustomNavBuildToken Token;
@@ -405,7 +449,7 @@ bool FCustomNavCollectorTest::RunTest(const FString& Parameters)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Recast limits: erosion radius and zero detail sampling
+// Recast limits: erosion radius, agent height, grid size and zero detail sampling
 // ---------------------------------------------------------------------------------------------------------------------
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCustomNavLimitsTest, "CustomNavigation.Build.Limits", CustomNavigationTests::Flags)
@@ -477,6 +521,58 @@ bool FCustomNavLimitsTest::RunTest(const FString& Parameters)
 		         RoundsUpResult.Diagnostics.Contains(ECustomNavDiagnosticCode::GridTooLarge));
 	}
 
+	// Recast addresses grid columns with a signed 32-bit index: the total is limited even when both axes and the budget fit.
+	{
+		FCustomNavBuildSettings Settings;
+		Settings.CellSize = 1.f;
+		Settings.MaxGridCells = MAX_int64;
+		const FBox AtLimit(FVector(0.0, 0.0, -100.0), FVector(65535.0, 32768.0, 100.0)); // 2147450880 cells
+		FCustomNavDiagnostics Diagnostics;
+		const ECustomNavBuildStatus AtLimitStatus = Snapshot({MakePlaneChunk(HalfSize)}, Diagnostics, AtLimit, Settings);
+		TestEqual(FString::Printf(TEXT("65535 x 32768 cells accepted\n%s"), *Diagnostics.ToString()), AtLimitStatus, ECustomNavBuildStatus::Success);
+
+		const FBox OverLimit(FVector(0.0, 0.0, -100.0), FVector(65535.0, 32769.0, 100.0)); // 2147516415 cells
+		Diagnostics = FCustomNavDiagnostics();
+		TestEqual(TEXT("65535 x 32769 cells rejected"), Snapshot({MakePlaneChunk(HalfSize)}, Diagnostics, OverLimit, Settings), ECustomNavBuildStatus::InvalidInput);
+		TestTrue(FString::Printf(TEXT("65535 x 32769 cells: GridTooLarge\n%s"), *Diagnostics.ToString()), Diagnostics.Contains(ECustomNavDiagnosticCode::GridTooLarge));
+	}
+
+	// Compact spans store the free space above them in a byte: 255 cells is the tallest agent whose spans still connect.
+	{
+		FCustomNavBuildSettings Settings;
+		Settings.CellHeight = 1.f;
+		Settings.AgentHeight = 255.f * Settings.CellHeight;
+		const FCustomNavBuildResult Result = BuildChunks({MakePlaneChunk(HalfSize)}, TestBounds(), Settings);
+		if (TestEqual(FString::Printf(TEXT("255 cells builds\n%s"), *Result.Diagnostics.ToString()), Result.Status, ECustomNavBuildStatus::Success)
+			&& TestTrue(TEXT("255 cells mesh"), Result.Mesh.IsValid()))
+		{
+			// Unconnected spans would all erode away; connected ones lose only the agent radius.
+			const double Expected = FMath::Square(2.0 * (HalfSize - Settings.AgentRadius));
+			const double Area = Result.Mesh->ComputeProjectedArea();
+			TestTrue(FString::Printf(TEXT("255 cells connected: area %.0f close to %.0f"), Area, Expected), FMath::Abs(Area - Expected) < Expected * 0.1);
+		}
+
+		// A snapshot that bypassed validation must not reach Recast and come back as an empty mesh.
+		FCustomNavBuildSnapshot TallSnapshot;
+		FCustomNavDiagnostics Diagnostics;
+		const ECustomNavBuildStatus TallStatus = CustomNavigation::BuildSnapshot(MakeToken(), TestBounds(), Settings, {MakePlaneChunk(HalfSize)}, TallSnapshot, Diagnostics);
+		TestEqual(FString::Printf(TEXT("255 cells snapshot\n%s"), *Diagnostics.ToString()), TallStatus, ECustomNavBuildStatus::Success);
+		TallSnapshot.Settings.AgentHeight = 300.f * Settings.CellHeight;
+		const FCustomNavBuildResult TallResult = FCustomNavRecastBuilder::Build(TallSnapshot);
+		TestEqual(TEXT("Worker rejects 300 cells"), TallResult.Status, ECustomNavBuildStatus::InvalidInput);
+		TestTrue(FString::Printf(TEXT("Worker: InvalidSettings\n%s"), *TallResult.Diagnostics.ToString()),
+		         TallResult.Diagnostics.Contains(ECustomNavDiagnosticCode::InvalidSettings));
+
+		Settings.AgentHeight = 256.f * Settings.CellHeight;
+		Diagnostics = FCustomNavDiagnostics();
+		TestEqual(TEXT("256 cells rejected"), Snapshot({MakePlaneChunk(HalfSize)}, Diagnostics, TestBounds(), Settings), ECustomNavBuildStatus::InvalidInput);
+		TestTrue(FString::Printf(TEXT("256 cells: InvalidSettings\n%s"), *Diagnostics.ToString()), Diagnostics.Contains(ECustomNavDiagnosticCode::InvalidSettings));
+
+		Settings.AgentHeight = 255.5f * Settings.CellHeight; // rounds up to 256
+		Diagnostics = FCustomNavDiagnostics();
+		TestEqual(TEXT("255.5 cells rejected"), Snapshot({MakePlaneChunk(HalfSize)}, Diagnostics, TestBounds(), Settings), ECustomNavBuildStatus::InvalidInput);
+	}
+
 	// DetailSampleDistance = 0 disables sampling; the detail mesh is then the polygon triangulated as is.
 	{
 		FCustomNavBuildSettings Settings;
@@ -489,6 +585,79 @@ bool FCustomNavLimitsTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("Zero sampling: detail triangles"), Mesh.DetailTriangles.Num() > 0 && Mesh.DetailTriangles.Num() == Mesh.DetailTrianglePolys.Num() * 3);
 			TestTrue(TEXT("Zero sampling: at least one triangle per polygon"), Mesh.DetailTrianglePolys.Num() >= Mesh.NumPolygons());
 		}
+	}
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Recast capacity: walkable spans per build and per column, watershed regions
+// ---------------------------------------------------------------------------------------------------------------------
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCustomNavCapacityTest, "CustomNavigation.Build.Capacity", CustomNavigationTests::Flags)
+
+bool FCustomNavCapacityTest::RunTest(const FString& Parameters)
+{
+	using namespace CustomNavigationTests;
+
+	// Neighbour links store a layer index in 6 bits and reserve 63 for "not connected": 63 stacked walkable spans at most.
+	{
+		FCustomNavBuildSettings Settings;
+		Settings.AgentHeight = 3.f * Settings.CellHeight;
+		Settings.AgentMaxClimb = Settings.CellHeight;
+		const double FloorHalfSize = 250.0;
+		const double Spacing = 50.0;
+		const FBox Tower(FVector(-300.0, -300.0, -100.0), FVector(300.0, 300.0, (CustomNavigation::MaxColumnSpans + 2) * Spacing));
+
+		const FCustomNavBuildResult Result = BuildChunks(MakeFloorStack(CustomNavigation::MaxColumnSpans, FloorHalfSize, Spacing), Tower, Settings);
+		if (TestEqual(FString::Printf(TEXT("63 floors build\n%s"), *Result.Diagnostics.ToString()), Result.Status, ECustomNavBuildStatus::Success)
+			&& TestTrue(TEXT("63 floors mesh"), Result.Mesh.IsValid()))
+		{
+			TestFalse(FString::Printf(TEXT("63 floors: no errors\n%s"), *Result.Diagnostics.ToString()), Result.Diagnostics.HasErrors());
+			// The top floor is the last layer of every column; an unlinked layer would erode away.
+			const double TopFloorZ = (CustomNavigation::MaxColumnSpans - 1) * Spacing;
+			TestTrue(TEXT("63 floors: top floor present"), MeshBounds(*Result.Mesh).Max.Z > TopFloorZ - 0.5 * Spacing);
+		}
+
+		const FCustomNavBuildResult Over = BuildChunks(MakeFloorStack(CustomNavigation::MaxColumnSpans + 1, FloorHalfSize, Spacing), Tower, Settings);
+		TestEqual(TEXT("64 floors rejected"), Over.Status, ECustomNavBuildStatus::InvalidInput);
+		TestTrue(FString::Printf(TEXT("64 floors: OutputTooLarge\n%s"), *Over.Diagnostics.ToString()), Over.Diagnostics.Contains(ECustomNavDiagnosticCode::OutputTooLarge));
+	}
+
+	// The offset of a column's first compact span is 24 bits wide. Reaching it takes about 350 MB of heightfield.
+	{
+		const FCustomNavBuildSettings Settings;
+		const double PlaneHalfSize = 28000.0;
+		const FBox Bounds = TestBounds(PlaneHalfSize);
+		int64 Width = 0;
+		int64 Depth = 0;
+		int64 HeightCells = 0;
+		TestTrue(TEXT("Span limit: grid size"), CustomNavigation::ComputeGridSize(Bounds, Settings, Width, Depth, HeightCells));
+		TestTrue(TEXT("Span limit: grid fits the cell budget"), Width * Depth <= Settings.MaxGridCells);
+		TestTrue(TEXT("Span limit: two floors exceed it"), 2 * Width * Depth > CustomNavigation::MaxCompactSpans);
+
+		const FCustomNavBuildResult Result = BuildChunks({MakePlaneChunk(PlaneHalfSize), MakePlaneChunk(PlaneHalfSize, 300.0, true, 2)}, Bounds, Settings);
+		TestEqual(TEXT("Too many spans rejected"), Result.Status, ECustomNavBuildStatus::InvalidInput);
+		TestTrue(FString::Printf(TEXT("Too many spans: OutputTooLarge\n%s"), *Result.Diagnostics.ToString()),
+		         Result.Diagnostics.Contains(ECustomNavDiagnosticCode::OutputTooLarge));
+	}
+
+	// Region ids from RC_BORDER_REG on mean "tile border" to the contour builder, which leaves them out of the mesh.
+	{
+		FCustomNavBuildSettings Settings;
+		// One region per island: nothing may erode, filter or merge the 3 x 3 squares away.
+		Settings.AgentRadius = 0.f;
+		Settings.MinRegionAreaCells = 0;
+		Settings.MergeRegionAreaCells = 0;
+		Settings.bFilterLedgeSpans = false;
+		const int32 IslandsPerRow = 182;
+		TestTrue(TEXT("Region limit: more islands than ids"), IslandsPerRow * IslandsPerRow > CustomNavigation::MaxWatershedRegions);
+		const double Extent = IslandsPerRow * IslandPitchCells * static_cast<double>(Settings.CellSize);
+		const FBox Bounds(FVector(0.0, 0.0, -100.0), FVector(Extent, Extent, 100.0));
+
+		const FCustomNavBuildResult Result = BuildChunks({MakeIslandGrid(IslandsPerRow, Settings.CellSize)}, Bounds, Settings);
+		TestEqual(TEXT("Too many regions rejected"), Result.Status, ECustomNavBuildStatus::InvalidInput);
+		TestTrue(FString::Printf(TEXT("Too many regions: OutputTooLarge\n%s"), *Result.Diagnostics.ToString()),
+		         Result.Diagnostics.Contains(ECustomNavDiagnosticCode::OutputTooLarge));
 	}
 	return true;
 }

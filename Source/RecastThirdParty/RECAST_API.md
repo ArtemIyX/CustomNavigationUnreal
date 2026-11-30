@@ -40,6 +40,12 @@ using namespace CustomNavRecast; // or qualify: CustomNavRecast::rcContext
   - `rcPolyMesh` indices are `unsigned short`; `RC_MESH_NULL_IDX = 0xffff` marks an unused polygon vertex.
   - At most 65 535 vertices per poly mesh.
   - `nvp` (verts per polygon) ≤ `DT_VERTS_PER_POLYGON = 6`.
+  - Grid columns are indexed as `int` (`x + y*w`): `w*h` must not exceed `INT_MAX`.
+  - `rcCompactCell` packs the first span index into 24 bits and the span count into 8 bits: at most 16 777 216 walkable spans per compact heightfield. `rcBuildCompactHeightfield` does not check this.
+  - `rcCompactSpan::h` (free space above the span) is clamped to 255, so with `walkableHeight` above 255 no span connects to a neighbour.
+  - Neighbour links store the layer index in 6 bits and `RC_NOT_CONNECTED = 0x3f`: at most 63 walkable spans per column can be linked. More only logs "too many layers", and 256 or more wrap the 8-bit span count.
+  - `rcErodeWalkableArea` stores distances doubled in a byte: `walkableRadius` ≤ 127.
+  - Region ids are `unsigned short`, and ids with `RC_BORDER_REG = 0x8000` set mean tile border: `rcBuildContours` skips them. `rcBuildRegions` only fails at id 0xFFFF, so with `borderSize = 0` regions past 32 767 are silently missing from the mesh.
 
 ## Recast build pipeline
 

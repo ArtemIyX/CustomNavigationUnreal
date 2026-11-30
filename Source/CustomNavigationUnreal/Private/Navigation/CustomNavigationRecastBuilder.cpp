@@ -107,6 +107,72 @@ namespace CustomNavigationPrivate
 		}
 		return Twice * 0.5;
 	}
+
+	static_assert(CustomNavigation::MaxColumnSpans == RC_NOT_CONNECTED, "Recast can link neighbour layers 0..RC_NOT_CONNECTED-1 only");
+	static_assert(CustomNavigation::MaxWatershedRegions == RC_BORDER_REG - 1, "Region ids with RC_BORDER_REG set are left out of the contours");
+
+	/** Walkable span counts of a heightfield, as rcBuildCompactHeightfield will lay them out. */
+	struct FWalkableSpanCounts
+	{
+		int64 Total = 0;
+		int32 MaxInColumn = 0;
+	};
+
+	[[nodiscard]] static FWalkableSpanCounts CountWalkableSpans(const rcHeightfield& Heightfield)
+	{
+		FWalkableSpanCounts Counts;
+		const int64 NumColumns = static_cast<int64>(Heightfield.width) * Heightfield.height;
+		for (int64 Column = 0; Column < NumColumns; ++Column)
+		{
+			int32 InColumn = 0;
+			for (const rcSpan* Span = Heightfield.spans[Column]; Span != nullptr; Span = Span->next)
+			{
+				if (Span->area != RC_NULL_AREA)
+				{
+					++InColumn;
+				}
+			}
+			Counts.Total += InColumn;
+			Counts.MaxInColumn = FMath::Max(Counts.MaxInColumn, InColumn);
+		}
+		return Counts;
+	}
+
+	/**
+	 * rcBuildCompactHeightfield packs span offsets and neighbour layer indices into bit fields without range checks.
+	 * Past these limits columns share spans, and erosion can follow the corrupted links out of the grid.
+	 */
+	[[nodiscard]] static bool FitsCompactHeightfield(const FWalkableSpanCounts& Counts, FCustomNavDiagnostics& Diagnostics)
+	{
+		if (Counts.Total > CustomNavigation::MaxCompactSpans)
+		{
+			Diagnostics.Error(ECustomNavDiagnosticCode::OutputTooLarge, StageCompact, FString::Printf(
+				TEXT("%lld walkable spans, Recast's compact heightfield holds at most %lld; increase CellSize or split the region"),
+				Counts.Total, CustomNavigation::MaxCompactSpans));
+			return false;
+		}
+		if (Counts.MaxInColumn > CustomNavigation::MaxColumnSpans)
+		{
+			Diagnostics.Error(ECustomNavDiagnosticCode::OutputTooLarge, StageCompact, FString::Printf(
+				TEXT("%d walkable spans stacked in one column, Recast links at most %d; split the region vertically"),
+				Counts.MaxInColumn, CustomNavigation::MaxColumnSpans));
+			return false;
+		}
+		return true;
+	}
+
+	/** Regions are built without a border, so a region id with RC_BORDER_REG set can only come from running out of ids. */
+	[[nodiscard]] static bool HasOverflowedRegionIds(const rcCompactHeightfield& Chf)
+	{
+		for (int32 SpanIndex = 0; SpanIndex < Chf.spanCount; ++SpanIndex)
+		{
+			if ((Chf.spans[SpanIndex].reg & RC_BORDER_REG) != 0)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
 }
 
 FCustomNavBuildResult FCustomNavRecastBuilder::Build(const FCustomNavBuildSnapshot& Snapshot, const FCustomNavCancellation* Cancellation)
@@ -178,12 +244,20 @@ FCustomNavBuildResult FCustomNavRecastBuilder::Build(const FCustomNavBuildSnapsh
 			TEXT("AgentRadius is %d cells, Recast erosion supports at most %d"), WalkableRadius, CustomNavigation::MaxErosionRadiusCells));
 		return Finish(ECustomNavBuildStatus::InvalidInput);
 	}
+	if (WalkableHeight > CustomNavigation::MaxWalkableHeightCells)
+	{
+		// Validation rejects this; compact spans clamp their clearance to a byte, so no two spans would ever connect.
+		Diag.Error(ECustomNavDiagnosticCode::InvalidSettings, StageCompact, FString::Printf(
+			TEXT("AgentHeight is %d cells, Recast compact spans store at most %d"), WalkableHeight, CustomNavigation::MaxWalkableHeightCells));
+		return Finish(ECustomNavBuildStatus::InvalidInput);
+	}
 
 	const float BMin[3] = {Snapshot.RecastBoundsMin.X, Snapshot.RecastBoundsMin.Y, Snapshot.RecastBoundsMin.Z};
 	const float BMax[3] = {Snapshot.RecastBoundsMax.X, Snapshot.RecastBoundsMax.Y, Snapshot.RecastBoundsMax.Z};
 	int GridW = 0, GridH = 0;
 	rcCalcGridSize(BMin, BMax, Cs, &GridW, &GridH);
-	if (GridW <= 0 || GridH <= 0 || static_cast<int64>(GridW) * GridH > S.MaxGridCells)
+	const int64 GridCells = static_cast<int64>(GridW) * GridH;
+	if (GridW <= 0 || GridH <= 0 || GridCells > S.MaxGridCells || GridCells > CustomNavigation::MaxGridTotalCells)
 	{
 		Diag.Error(ECustomNavDiagnosticCode::GridTooLarge, StageHeightfield, FString::Printf(TEXT("Grid %d x %d is empty or too large"), GridW, GridH));
 		return Finish(ECustomNavBuildStatus::InvalidInput);
@@ -269,6 +343,10 @@ FCustomNavBuildResult FCustomNavRecastBuilder::Build(const FCustomNavBuildSnapsh
 			Diag.Error(ECustomNavDiagnosticCode::AllocationFailed, StageCompact, TEXT("rcAllocCompactHeightfield failed"));
 			return Finish(ECustomNavBuildStatus::BuildFailed);
 		}
+		if (!FitsCompactHeightfield(CountWalkableSpans(*Solid), Diag))
+		{
+			return Finish(ECustomNavBuildStatus::InvalidInput);
+		}
 		if (!rcBuildCompactHeightfield(&Ctx, WalkableHeight, WalkableClimb, *Solid, *Chf))
 		{
 			return StageFailed(StageCompact, TEXT("rcBuildCompactHeightfield failed"));
@@ -314,6 +392,13 @@ FCustomNavBuildResult FCustomNavRecastBuilder::Build(const FCustomNavBuildSnapsh
 		if (!rcBuildRegions(&Ctx, *Chf, 0, S.MinRegionAreaCells, S.MergeRegionAreaCells))
 		{
 			return StageFailed(StageRegions, TEXT("rcBuildRegions failed"));
+		}
+		if (HasOverflowedRegionIds(*Chf))
+		{
+			// rcBuildRegions only fails at id 0xFFFF; the regions past the limit would silently be missing from the mesh.
+			Diag.Error(ECustomNavDiagnosticCode::OutputTooLarge, StageRegions, FString::Printf(
+				TEXT("Watershed produced more than %d regions; increase CellSize or split the region"), CustomNavigation::MaxWatershedRegions));
+			return Finish(ECustomNavBuildStatus::InvalidInput);
 		}
 	}
 	if (IsCancelled())

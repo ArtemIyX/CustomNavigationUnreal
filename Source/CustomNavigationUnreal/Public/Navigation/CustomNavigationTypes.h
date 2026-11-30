@@ -26,10 +26,26 @@ namespace CustomNavigation
 	/** Largest agent radius in cells (ceil(AgentRadius / CellSize)). Recast stores twice the erosion distance in a byte. */
 	inline constexpr int32 MaxErosionRadiusCells = 127;
 	/**
+	 * Largest agent height in cells (ceil(AgentHeight / CellHeight)). Recast clamps the free space above a compact span
+	 * to a byte, so a taller agent never fits between two spans and erosion removes the whole walkable area.
+	 */
+	inline constexpr int32 MaxWalkableHeightCells = 255;
+	/**
 	 * Largest grid size along X or Y, in cells. Recast stores polygon vertex coordinates as unsigned 16-bit values,
 	 * and a vertex on the far edge has the coordinate equal to the axis size; anything wider wraps around.
 	 */
 	inline constexpr int64 MaxGridAxisCells = 65535;
+	/** Largest grid size (width * depth), in cells. Recast addresses grid columns with a signed 32-bit index. */
+	inline constexpr int64 MaxGridTotalCells = MAX_int32;
+	/** Largest number of walkable spans in one build. Recast stores the offset of a column's first span in 24 bits. */
+	inline constexpr int64 MaxCompactSpans = 1ll << 24;
+	/**
+	 * Largest number of walkable spans stacked in one grid column. Recast stores the layer index of a neighbour span in
+	 * 6 bits and reserves the value 63 for "not connected", so higher spans would lose their connections.
+	 */
+	inline constexpr int32 MaxColumnSpans = 63;
+	/** Largest number of watershed regions. Recast treats region ids from 0x8000 as tile border and leaves them out of the mesh. */
+	inline constexpr int32 MaxWatershedRegions = 32767;
 }
 
 /**
@@ -54,7 +70,7 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavBuildSettings
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Agent", meta = (ClampMin = "0.0"))
 	float AgentRadius = 34.f;
 
-	/** Agent height [cm]. Spaces with a lower ceiling are not walkable. Must be at least 3 * CellHeight. */
+	/** Agent height [cm]. Spaces with a lower ceiling are not walkable. Must be at least 3 * CellHeight and at most 255 cells (ceil(AgentHeight / CellHeight)). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Agent", meta = (ClampMin = "0.0"))
 	float AgentHeight = 144.f;
 
@@ -133,7 +149,7 @@ enum class ECustomNavBuildStatus : uint8
 	NoGeometry,
 	/** Geometry was valid but nothing walkable remained after filtering. */
 	NoWalkableSurface,
-	/** Snapshot validation failed (bad indices, NaN, bad settings, too large...). */
+	/** Snapshot validation failed (bad indices, NaN, bad settings, too large...), or the voxelized input exceeds a Recast capacity limit. */
 	InvalidInput,
 	/** A provider failed or providers disagreed about a source. */
 	CollectionFailed,
@@ -200,6 +216,7 @@ enum class ECustomNavDiagnosticCode : uint8
 	RecastLog,
 	NoWalkableSurface,
 	Cancelled,
+	/** The voxelized input exceeds a Recast capacity limit: walkable spans, spans per column or watershed regions. */
 	OutputTooLarge,
 	// Scheduling and dynamic correctness (appended to keep existing values stable)
 	/** A provider cannot report its geometry changes, so the mesh may go out of date without notice. */

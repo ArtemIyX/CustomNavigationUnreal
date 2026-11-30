@@ -101,9 +101,11 @@ namespace CustomNavigation
 		{
 			Fail(FString::Printf(TEXT("AgentMaxClimb (%f) must be lower than AgentHeight (%f)"), S.AgentMaxClimb, S.AgentHeight));
 		}
-		if (S.CellHeight > 0.f && FMath::IsFinite(S.AgentHeight) && FMath::CeilToDouble(S.AgentHeight / S.CellHeight) > MaxHeightCells)
+		if (S.CellHeight > 0.f && FMath::IsFinite(S.AgentHeight)
+			&& FMath::CeilToDouble(S.AgentHeight / S.CellHeight) > CustomNavigation::MaxWalkableHeightCells)
 		{
-			Fail(TEXT("AgentHeight / CellHeight exceeds the Recast span height limit (8191)"));
+			Fail(FString::Printf(TEXT("AgentHeight / CellHeight must be at most %d cells (Recast span clearance limit), got %.0f"),
+			                     CustomNavigation::MaxWalkableHeightCells, FMath::CeilToDouble(S.AgentHeight / S.CellHeight)));
 		}
 		if (S.CellSize > 0.f && FMath::IsFinite(S.AgentRadius) && S.AgentRadius >= 0.f
 			&& FMath::CeilToDouble(S.AgentRadius / S.CellSize) > CustomNavigation::MaxErosionRadiusCells)
@@ -197,6 +199,12 @@ namespace CustomNavigation
 					Diagnostics.Error(ECustomNavDiagnosticCode::GridTooLarge, StageValidate,
 					                  FString::Printf(TEXT("Grid %lld x %lld cells: each horizontal axis may have at most %lld cells (Recast polygon coordinates); increase CellSize or split the region"),
 					                                  Width, Depth, CustomNavigation::MaxGridAxisCells));
+				}
+				else if (Width * Depth > CustomNavigation::MaxGridTotalCells)
+				{
+					Diagnostics.Error(ECustomNavDiagnosticCode::GridTooLarge, StageValidate,
+					                  FString::Printf(TEXT("Grid %lld x %lld = %lld cells: Recast supports at most %lld (32-bit column index); increase CellSize or split the region"),
+					                                  Width, Depth, Width * Depth, CustomNavigation::MaxGridTotalCells));
 				}
 				else if (Width * Depth > Settings.MaxGridCells)
 				{

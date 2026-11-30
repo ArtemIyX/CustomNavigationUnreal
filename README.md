@@ -119,7 +119,7 @@ Rules:
 | `Success` | A mesh was published. |
 | `NoGeometry` | Providers gave no usable triangles. |
 | `NoWalkableSurface` | The geometry was valid, but nothing walkable is left. |
-| `InvalidInput` | Snapshot validation failed. |
+| `InvalidInput` | Snapshot validation failed, or the voxelized input exceeds a Recast capacity limit (`OutputTooLarge`). |
 | `CollectionFailed` | A provider failed, or providers conflicted. |
 | `BuildFailed` | A Recast stage or an allocation failed. |
 | `Cancelled` | The build was cancelled. |
@@ -228,11 +228,23 @@ Build settings in centimeters are converted to Recast voxel units:
 
 `MaxSimplificationError` is in cells. `DetailSampleDistance` and `DetailSampleMaxError` are in cm. `DetailSampleDistance = 0` turns detail sampling off: each polygon is triangulated as is (the vendored Recast is patched here, upstream read out of bounds in this case).
 
-Each horizontal grid axis is limited to **65535 cells** (`CustomNavigation::MaxGridAxisCells`): Recast stores polygon vertex coordinates as 16-bit values, so a wider axis would wrap geometry back toward the region origin. Validation rejects it with `GridTooLarge`, even when the total cell count fits `MaxGridCells`. The worker checks the grid size `rcCalcGridSize` returns from the float bounds again, because rounding can add a cell to an axis that validation (in double precision) accepted.
+Each horizontal grid axis is limited to **65535 cells** (`CustomNavigation::MaxGridAxisCells`): Recast stores polygon vertex coordinates as 16-bit values, so a wider axis would wrap geometry back toward the region origin. Validation rejects it with `GridTooLarge`, even when the total cell count fits `MaxGridCells`. The worker checks the grid size `rcCalcGridSize` returns from the float bounds again, because rounding can add a cell to an axis that validation (in double precision) accepted. The whole grid is limited to **2147483647 cells** (`CustomNavigation::MaxGridTotalCells`), because Recast indexes grid columns with a signed 32-bit int; this only matters when `MaxGridCells` is raised that far.
 
 `walkableRadius` is limited to **127 cells**: Recast stores the erosion distance doubled in a byte, so 128 cells would wrap to 0 and erode nothing. Validation rejects a larger `AgentRadius / CellSize` with `InvalidSettings`; raise `CellSize` for very wide agents.
 
-**World origin shift.** On `FCoreDelegates::PostWorldOriginOffset` for its own world (or a direct `ApplyWorldOriginShift` call), the subsystem calls `ICustomNavGeometryProvider::ApplyWorldOriginShift(Offset)` once on every registered provider instance (also when it is registered under several handles), moves every region's bounds with the world, drops all published meshes (they are in the old frame), rebuilds every region and discards builds that started before the shift. `GetOriginGeneration()` counts the shifts. Providers that read live actor or component positions need nothing; providers that keep world-space geometry must translate it in that hook. The hardcoded provider does so, and the debug actor moves its cached test scene bounds in `ApplyWorldOffset`. The hook runs after the region bounds have moved, so bounds a provider passes to `RequestRegionBuild` from it must already be in the new frame and are kept as they are; collection is held until every provider has been notified (a `FlushPendingBuilds` from the hook returns at once, the build starts on the next pass).
+`walkableHeight` is limited to **255 cells** (`CustomNavigation::MaxWalkableHeightCells`): compact spans store the free space above them in a byte, so a taller agent never fits between two spans, no span connects to its neighbours and erosion removes the whole walkable area. Validation rejects a larger `AgentHeight / CellHeight` with `InvalidSettings`; raise `CellHeight` for very tall agents.
+
+Some limits are only known after voxelization, so the worker checks them before Recast packs the data into bit fields without range checks:
+
+| Limit | Constant | Why |
+|---|---|---|
+| 16777216 walkable spans per build | `MaxCompactSpans` | The offset of a column's first compact span is 24 bits wide. |
+| 63 walkable spans stacked in one column | `MaxColumnSpans` | Neighbour links store the layer index in 6 bits, and 63 means "not connected". |
+| 32767 watershed regions | `MaxWatershedRegions` | Higher ids carry Recast's tile border flag and are left out of the contours. |
+
+Past any of them the outcome is `InvalidInput` with `OutputTooLarge`, instead of a corrupt mesh or one with silently missing parts. Increase `CellSize` or split the region.
+
+**World origin shift.** On `FCoreDelegates::PostWorldOriginOffset` for its own world (or a direct `ApplyWorldOriginShift` call), the subsystem calls `ICustomNavGeometryProvider::ApplyWorldOriginShift(Offset)` once on every registered provider instance (also when it is registered under several handles), moves every region's bounds with the world, drops all published meshes (they are in the old frame), rebuilds every region and discards builds that started before the shift. `GetOriginGeneration()` counts the shifts. Providers that read live actor or component positions need nothing; providers that keep world-space geometry must translate it in that hook. The hardcoded provider does so, and the debug actor moves its cached test scene bounds and centre in `ApplyWorldOffset`. The hook runs after the region bounds have moved, so bounds a provider passes to `RequestRegionBuild` from it must already be in the new frame and are kept as they are; collection is held until every provider has been notified (a `FlushPendingBuilds` from the hook returns at once, the build starts on the next pass).
 
 ## Validation and diagnostics
 
@@ -240,9 +252,9 @@ Validation runs on the game thread before any worker is launched. Each failure y
 
 | Code | Cause |
 |---|---|
-| `InvalidSettings` | Cell size ≤ 0; agent height below 3 cells; climb ≥ height; slope outside 0..89; verts per polygon outside 3..6; detail sampling distance below 0.9 × cell size; and similar range checks. |
+| `InvalidSettings` | Cell size ≤ 0; agent height below 3 or above 255 cells; agent radius above 127 cells; climb ≥ height; slope outside 0..89; verts per polygon outside 3..6; detail sampling distance below 0.9 × cell size; and similar range checks. |
 | `InvalidBounds` | The bounds are not set, or have zero size on some axis. |
-| `GridTooLarge` | The XY cell count exceeds `MaxGridCells`, an axis exceeds 65535 cells, or the height exceeds 8191 cells. |
+| `GridTooLarge` | The XY cell count exceeds `MaxGridCells` or 2147483647, an axis exceeds 65535 cells, or the height exceeds 8191 cells. |
 | `NonFiniteVertex` | A vertex is NaN or infinite. |
 | `IndexOutOfRange` | An index is outside the vertex array. |
 | `BadIndexCount` | The index count is not a multiple of 3. |
@@ -253,6 +265,7 @@ Validation runs on the game thread before any worker is launched. Each failure y
 Not every problem fails validation:
 - Degenerate triangles are dropped with a `DegenerateTriangleDropped` warning.
 - If nothing usable remains, the outcome is `NoGeometry`.
+- Valid input can still exceed a Recast capacity limit once voxelized. The worker then returns `InvalidInput` with `OutputTooLarge` (see the capacity limits above).
 
 `FCustomNavDiagnostics` holds at most 64 entries. Further entries are only counted (`DroppedCount`). Each entry carries severity, code, stage, message, source key and triangle index. On the worker, Recast warnings and errors arrive as `RecastLog` entries, tagged with the stage. Build results also carry `StageTimingsMs`.
 
@@ -289,7 +302,8 @@ Close the editor, build the editor target, then run:
 | `CustomNavigation.Build.Coordinates` | Axis swap, round trip, winding after the rewind |
 | `CustomNavigation.Build.Validation` | Every validation code, degenerate handling, bounded diagnostics |
 | `CustomNavigation.Build.Collector` | Duplicate, priority and conflict rules |
-| `CustomNavigation.Build.Limits` | Erosion radius 127 cells builds with real clearance, 128 is rejected; `DetailSampleDistance = 0` builds a detail mesh; an axis over 65535 cells is rejected even within the cell budget; an axis that float rounding turns into 65536 cells is rejected by the worker |
+| `CustomNavigation.Build.Limits` | Erosion radius 127 cells builds with real clearance, 128 is rejected; `DetailSampleDistance = 0` builds a detail mesh; an axis over 65535 cells is rejected even within the cell budget; an axis that float rounding turns into 65536 cells is rejected by the worker; a grid over 2147483647 cells is rejected; agent height 255 cells builds a connected mesh, 256 is rejected by validation and by the worker |
+| `CustomNavigation.Build.Capacity` | 63 stacked floors build with the top floor present, 64 fail; two floors over a 2947 × 2947 grid exceed 16777216 walkable spans (needs about 350 MB); 33124 separate islands exceed 32767 regions. Each failure is `InvalidInput` with `OutputTooLarge` |
 | `CustomNavigation.Build.Recast` | Plane area (erosion), CCW polygons, +Z detail mesh, far-from-origin build, downward, wall-only and null-area input, obstacle, default scene, cancellation, malformed snapshot |
 | `CustomNavigation.Coordinator.Publish` | Pending, building and ready; request sharing; invalidation by bounds; stale access; mesh outliving the world |
 | `CustomNavigation.Coordinator.StaleResult` | Result N discarded after a change, N+1 published, removed region not resurrected |
