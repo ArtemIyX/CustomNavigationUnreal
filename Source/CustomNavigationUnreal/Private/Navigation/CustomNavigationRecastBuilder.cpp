@@ -188,6 +188,14 @@ FCustomNavBuildResult FCustomNavRecastBuilder::Build(const FCustomNavBuildSnapsh
 		Diag.Error(ECustomNavDiagnosticCode::GridTooLarge, StageHeightfield, FString::Printf(TEXT("Grid %d x %d is empty or too large"), GridW, GridH));
 		return Finish(ECustomNavBuildStatus::InvalidInput);
 	}
+	if (GridW > CustomNavigation::MaxGridAxisCells || GridH > CustomNavigation::MaxGridAxisCells)
+	{
+		// Validation checks the same limit in double precision; the float bounds can still round an axis up by a cell.
+		Diag.Error(ECustomNavDiagnosticCode::GridTooLarge, StageHeightfield, FString::Printf(
+			TEXT("Grid %d x %d: each horizontal axis may have at most %lld cells (Recast polygon coordinates)"),
+			GridW, GridH, CustomNavigation::MaxGridAxisCells));
+		return Finish(ECustomNavBuildStatus::InvalidInput);
+	}
 
 	// 1. Heightfield
 	FHeightfieldPtr Solid(rcAllocHeightfield());

@@ -450,6 +450,19 @@ bool FCustomNavLimitsTest::RunTest(const FString& Parameters)
 		Diagnostics = FCustomNavDiagnostics();
 		TestEqual(FString::Printf(TEXT("65535 cells accepted\n%s"), *Diagnostics.ToString()),
 		          Snapshot({MakePlaneChunk(HalfSize)}, Diagnostics, AtLimit, Settings), ECustomNavBuildStatus::Success);
+
+		// 65535.499 cells: validation (double) rounds to 65535, but the float Recast bounds are +-32767.75 and
+		// rcCalcGridSize rounds to 65536. The worker must reject the grid it would actually build.
+		const FBox RoundsUp(FVector(-32767.7495, -50.0, -100.0), FVector(32767.7495, 50.0, 100.0));
+		FCustomNavBuildSnapshot RoundsUpSnapshot;
+		Diagnostics = FCustomNavDiagnostics();
+		TestEqual(FString::Printf(TEXT("65535.499 cells pass validation\n%s"), *Diagnostics.ToString()),
+		          CustomNavigation::BuildSnapshot(MakeToken(), RoundsUp, Settings, {MakePlaneChunk(HalfSize)}, RoundsUpSnapshot, Diagnostics),
+		          ECustomNavBuildStatus::Success);
+		const FCustomNavBuildResult RoundsUpResult = FCustomNavRecastBuilder::Build(RoundsUpSnapshot);
+		TestEqual(TEXT("Worker rejects the rounded-up axis"), RoundsUpResult.Status, ECustomNavBuildStatus::InvalidInput);
+		TestTrue(FString::Printf(TEXT("Worker: GridTooLarge\n%s"), *RoundsUpResult.Diagnostics.ToString()),
+		         RoundsUpResult.Diagnostics.Contains(ECustomNavDiagnosticCode::GridTooLarge));
 	}
 
 	// DetailSampleDistance = 0 disables sampling; the detail mesh is then the polygon triangulated as is.
@@ -1241,6 +1254,9 @@ bool FCustomNavCoordinatorOriginShiftTest::RunTest(const FString& Parameters)
 	UCustomNavigationWorldSubsystem& Sub = *Env.Subsystem;
 	UWorld* World = Env.World.GetTestWorld();
 	const FCustomNavRegionRequest Request = Env.MakeRequest();
+	// The same instance under a second handle: it must still be shifted only once.
+	const FCustomNavGeometryProviderHandle SecondHandle = Sub.RegisterGeometryProvider(Env.Provider.ToSharedRef());
+	TestTrue(TEXT("Second handle for the same provider"), SecondHandle.IsValid());
 
 	Sub.RequestRegionBuild(Request);
 	Sub.FlushPendingBuilds();
@@ -1274,7 +1290,7 @@ bool FCustomNavCoordinatorOriginShiftTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Still pending"), Status.State, ECustomNavRegionState::Pending);
 
 	// Two shifts of +500 X moved everything by -1000 X: the bounds and the provider's world-space plane alike.
-	// The rebuilt mesh is the old one moved by the full offset.
+	// The rebuilt mesh is the old one moved by the full offset, once, although the provider has two handles.
 	Sub.FlushPendingBuilds();
 	Env.RunAll();
 	TestEqual(TEXT("Ready in the new frame"), Sub.GetRegionStatus(Request.Key).State, ECustomNavRegionState::Ready);

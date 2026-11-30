@@ -740,11 +740,19 @@ void UCustomNavigationWorldSubsystem::ApplyWorldOriginShift(const FVector& Offse
 	// Completions dispatched before this point carry the old generation and are discarded.
 	++OriginGeneration;
 	// Providers that keep world-space geometry move it first, so the rebuild collects it in the new frame.
-	// A copy: a provider may unregister itself in response.
+	// A copy: a provider may unregister itself in response. The same instance may be registered under several
+	// handles; it is shifted once, or its geometry would move by a multiple of the offset.
 	const TArray<FProviderEntry> ProvidersToShift = Providers;
+	TSet<const ICustomNavGeometryProvider*> ShiftedProviders;
+	ShiftedProviders.Reserve(ProvidersToShift.Num());
 	for (const FProviderEntry& Entry : ProvidersToShift)
 	{
-		Entry.Provider->ApplyWorldOriginShift(Offset);
+		bool bAlreadyShifted = false;
+		ShiftedProviders.Add(Entry.Provider.Get(), &bAlreadyShifted);
+		if (!bAlreadyShifted)
+		{
+			Entry.Provider->ApplyWorldOriginShift(Offset);
+		}
 	}
 	for (TPair<FCustomNavRegionKey, FRegionRecord>& Pair : Regions)
 	{

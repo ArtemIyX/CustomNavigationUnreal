@@ -228,11 +228,11 @@ Build settings in centimeters are converted to Recast voxel units:
 
 `MaxSimplificationError` is in cells. `DetailSampleDistance` and `DetailSampleMaxError` are in cm. `DetailSampleDistance = 0` turns detail sampling off: each polygon is triangulated as is (the vendored Recast is patched here, upstream read out of bounds in this case).
 
-Each horizontal grid axis is limited to **65535 cells** (`CustomNavigation::MaxGridAxisCells`): Recast stores polygon vertex coordinates as 16-bit values, so a wider axis would wrap geometry back toward the region origin. Validation rejects it with `GridTooLarge`, even when the total cell count fits `MaxGridCells`.
+Each horizontal grid axis is limited to **65535 cells** (`CustomNavigation::MaxGridAxisCells`): Recast stores polygon vertex coordinates as 16-bit values, so a wider axis would wrap geometry back toward the region origin. Validation rejects it with `GridTooLarge`, even when the total cell count fits `MaxGridCells`. The worker checks the grid size `rcCalcGridSize` returns from the float bounds again, because rounding can add a cell to an axis that validation (in double precision) accepted.
 
 `walkableRadius` is limited to **127 cells**: Recast stores the erosion distance doubled in a byte, so 128 cells would wrap to 0 and erode nothing. Validation rejects a larger `AgentRadius / CellSize` with `InvalidSettings`; raise `CellSize` for very wide agents.
 
-**World origin shift.** On `FCoreDelegates::PostWorldOriginOffset` for its own world (or a direct `ApplyWorldOriginShift` call), the subsystem calls `ICustomNavGeometryProvider::ApplyWorldOriginShift(Offset)` on every registered provider, moves every region's bounds with the world, drops all published meshes (they are in the old frame), rebuilds every region and discards builds that started before the shift. `GetOriginGeneration()` counts the shifts. Providers that read live actor or component positions need nothing; providers that keep world-space geometry must translate it in that hook. The hardcoded provider does so, and the debug actor moves its cached test scene bounds in `ApplyWorldOffset`.
+**World origin shift.** On `FCoreDelegates::PostWorldOriginOffset` for its own world (or a direct `ApplyWorldOriginShift` call), the subsystem calls `ICustomNavGeometryProvider::ApplyWorldOriginShift(Offset)` once on every registered provider instance (also when it is registered under several handles), moves every region's bounds with the world, drops all published meshes (they are in the old frame), rebuilds every region and discards builds that started before the shift. `GetOriginGeneration()` counts the shifts. Providers that read live actor or component positions need nothing; providers that keep world-space geometry must translate it in that hook. The hardcoded provider does so, and the debug actor moves its cached test scene bounds in `ApplyWorldOffset`.
 
 ## Validation and diagnostics
 
@@ -289,7 +289,7 @@ Close the editor, build the editor target, then run:
 | `CustomNavigation.Build.Coordinates` | Axis swap, round trip, winding after the rewind |
 | `CustomNavigation.Build.Validation` | Every validation code, degenerate handling, bounded diagnostics |
 | `CustomNavigation.Build.Collector` | Duplicate, priority and conflict rules |
-| `CustomNavigation.Build.Limits` | Erosion radius 127 cells builds with real clearance, 128 is rejected; `DetailSampleDistance = 0` builds a detail mesh; an axis over 65535 cells is rejected even within the cell budget |
+| `CustomNavigation.Build.Limits` | Erosion radius 127 cells builds with real clearance, 128 is rejected; `DetailSampleDistance = 0` builds a detail mesh; an axis over 65535 cells is rejected even within the cell budget; an axis that float rounding turns into 65536 cells is rejected by the worker |
 | `CustomNavigation.Build.Recast` | Plane area (erosion), CCW polygons, +Z detail mesh, far-from-origin build, downward, wall-only and null-area input, obstacle, default scene, cancellation, malformed snapshot |
 | `CustomNavigation.Coordinator.Publish` | Pending, building and ready; request sharing; invalidation by bounds; stale access; mesh outliving the world |
 | `CustomNavigation.Coordinator.StaleResult` | Result N discarded after a change, N+1 published, removed region not resurrected |
@@ -297,7 +297,7 @@ Close the editor, build the editor target, then run:
 | `CustomNavigation.Coordinator.Failures` | Invalid settings or geometry (no worker), provider failure and retry, duplicates and conflict, empty input |
 | `CustomNavigation.Coordinator.Scheduling` | Debounce, max latency under constant changes, starvation guard (stale publish), pending limit with `Deferred`, provider without change reports, provider leaving during a protected build (result discarded), provider leaving after the result was queued (not published even under churn) |
 | `CustomNavigation.Coordinator.ProviderReentry` | Provider that invalidates during collection (no loop), nested `FlushPendingBuilds`, region removed and re-created during its own collection, failure listener retrying synchronously (one attempt per pass) |
-| `CustomNavigation.Coordinator.OriginShift` | Origin shift drops published meshes, discards an in-flight build, moves bounds and provider geometry (rebuilt mesh follows by the full offset); other worlds ignored |
+| `CustomNavigation.Coordinator.OriginShift` | Origin shift drops published meshes, discards an in-flight build, moves bounds and provider geometry (rebuilt mesh follows by the full offset, once for a provider registered twice); other worlds ignored |
 | `CustomNavigation.Coordinator.AsyncSmoke` | Real path: the job runs on the `CustomNavBuild` thread and the ticker applies the result |
 | `CustomNavigation.API.*`, `CustomNavigation.Workflow.*` | Raw Recast and Detour smoke tests |
 
