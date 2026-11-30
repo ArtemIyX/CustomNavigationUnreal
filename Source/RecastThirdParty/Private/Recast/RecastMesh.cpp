@@ -22,6 +22,9 @@
 #include "Recast.h"
 #include "RecastAlloc.h"
 #include "RecastAssert.h"
+#include "RecastThirdPartyNamespace.h"
+
+CUSTOMNAV_RECAST_BEGIN
 
 struct rcEdge
 {
@@ -1539,3 +1542,5 @@ bool rcCopyPolyMesh(rcContext* ctx, const rcPolyMesh& src, rcPolyMesh& dst)
 	
 	return true;
 }
+
+CUSTOMNAV_RECAST_END

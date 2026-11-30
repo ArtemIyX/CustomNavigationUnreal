@@ -26,6 +26,9 @@
 #include "DetourMath.h"
 #include "DetourAlloc.h"
 #include "DetourAssert.h"
+#include "RecastThirdPartyNamespace.h"
+
+CUSTOMNAV_RECAST_BEGIN
 
 static unsigned short MESH_NULL_IDX = 0xffff;
 
@@ -800,3 +803,5 @@ bool dtNavMeshDataSwapEndian(unsigned char* data, const int /*dataSize*/)
 	
 	return true;
 }
+
+CUSTOMNAV_RECAST_END

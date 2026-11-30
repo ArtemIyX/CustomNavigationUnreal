@@ -19,8 +19,12 @@
 #ifndef DETOURNAVMESHQUERY_H
 #define DETOURNAVMESHQUERY_H
 
+#include "RecastThirdPartyNamespace.h"
 #include "DetourNavMesh.h"
 #include "DetourStatus.h"
+
+CUSTOMNAV_RECAST_BEGIN
+
 
 
 // Define DT_VIRTUAL_QUERYFILTER if you wish to derive a custom filter from dtQueryFilter.
@@ -586,5 +590,7 @@ RECASTTHIRDPARTY_API dtNavMeshQuery* dtAllocNavMeshQuery();
 ///  @param[in]		query		A query object allocated using #dtAllocNavMeshQuery
 /// @ingroup detour
 RECASTTHIRDPARTY_API void dtFreeNavMeshQuery(dtNavMeshQuery* query);
+
+CUSTOMNAV_RECAST_END
 
 #endif // DETOURNAVMESHQUERY_H

@@ -19,7 +19,11 @@
 #ifndef DETOURALLOCATOR_H
 #define DETOURALLOCATOR_H
 
+#include "RecastThirdPartyNamespace.h"
 #include <stddef.h>
+
+CUSTOMNAV_RECAST_BEGIN
+
 
 /// Provides hint values to the memory allocator on how long the
 /// memory is expected to be used.
@@ -57,5 +61,7 @@ RECASTTHIRDPARTY_API void* dtAlloc(size_t size, dtAllocHint hint);
 ///  @param[in]		ptr		A pointer to a memory block previously allocated using #dtAlloc.
 /// @see dtAlloc
 RECASTTHIRDPARTY_API void dtFree(void* ptr);
+
+CUSTOMNAV_RECAST_END
 
 #endif

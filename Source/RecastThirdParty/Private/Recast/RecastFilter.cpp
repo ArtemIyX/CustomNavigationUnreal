@@ -20,6 +20,9 @@
 #include "RecastAssert.h"
 
 #include <stdlib.h>
+#include "RecastThirdPartyNamespace.h"
+
+CUSTOMNAV_RECAST_BEGIN
 
 namespace
 {
@@ -199,3 +202,5 @@ void rcFilterWalkableLowHeightSpans(rcContext* context, const int walkableHeight
 		}
 	}
 }
+
+CUSTOMNAV_RECAST_END

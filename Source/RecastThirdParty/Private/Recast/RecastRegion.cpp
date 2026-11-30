@@ -24,6 +24,9 @@
 #include "Recast.h"
 #include "RecastAlloc.h"
 #include "RecastAssert.h"
+#include "RecastThirdPartyNamespace.h"
+
+CUSTOMNAV_RECAST_BEGIN
 
 namespace
 {
@@ -1818,3 +1821,5 @@ bool rcBuildLayerRegions(rcContext* ctx, rcCompactHeightfield& chf,
 	
 	return true;
 }
+
+CUSTOMNAV_RECAST_END

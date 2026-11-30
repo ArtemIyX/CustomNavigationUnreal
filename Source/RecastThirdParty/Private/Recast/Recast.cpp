@@ -24,6 +24,9 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdarg.h>
+#include "RecastThirdPartyNamespace.h"
+
+CUSTOMNAV_RECAST_BEGIN
 
 namespace
 {
@@ -540,3 +543,5 @@ bool rcBuildCompactHeightfield(rcContext* context, const int walkableHeight, con
 
 	return true;
 }
+
+CUSTOMNAV_RECAST_END

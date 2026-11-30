@@ -19,8 +19,12 @@
 #ifndef DETOURCOMMON_H
 #define DETOURCOMMON_H
 
+#include "RecastThirdPartyNamespace.h"
 #include "DetourMath.h"
 #include <stddef.h>
+
+CUSTOMNAV_RECAST_BEGIN
+
 
 /**
 @defgroup detour Detour
@@ -522,6 +526,8 @@ TypeToRetrieveAs* dtGetThenAdvanceBufferPointer(unsigned char*& buffer, const si
 
 
 /// @}
+
+CUSTOMNAV_RECAST_END
 
 #endif // DETOURCOMMON_H
 

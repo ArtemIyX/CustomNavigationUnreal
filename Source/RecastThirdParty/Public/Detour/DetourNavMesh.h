@@ -19,8 +19,13 @@
 #ifndef DETOURNAVMESH_H
 #define DETOURNAVMESH_H
 
+#include "RecastThirdPartyNamespace.h"
 #include "DetourAlloc.h"
 #include "DetourStatus.h"
+#include <stdint.h>
+
+CUSTOMNAV_RECAST_BEGIN
+
 
 // Undefine (or define in a build config) the following line to use 64bit polyref.
 // Generally not needed, useful for very large worlds.
@@ -31,7 +36,6 @@
 // TODO: figure out a multiplatform version of uint64_t
 // - maybe: https://code.google.com/p/msinttypes/
 // - or: http://www.azillionmonkeys.com/qed/pstdint.h
-#include <stdint.h>
 #endif
 
 // Note: If you want to use 64-bit refs, change the types of both dtPolyRef & dtTileRef.
@@ -682,6 +686,8 @@ RECASTTHIRDPARTY_API dtNavMesh* dtAllocNavMesh();
 ///  @param[in]	navmesh		A navigation mesh allocated using #dtAllocNavMesh
 ///  @ingroup detour
 RECASTTHIRDPARTY_API void dtFreeNavMesh(dtNavMesh* navmesh);
+
+CUSTOMNAV_RECAST_END
 
 #endif // DETOURNAVMESH_H
 

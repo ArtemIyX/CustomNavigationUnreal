@@ -18,6 +18,9 @@
 
 #include "DetourCommon.h"
 #include "DetourMath.h"
+#include "RecastThirdPartyNamespace.h"
+
+CUSTOMNAV_RECAST_BEGIN
 
 //////////////////////////////////////////////////////////////////////////////////////////
 
@@ -385,3 +388,4 @@ bool dtIntersectSegSeg2D(const float* ap, const float* aq,
 	return true;
 }
 
+CUSTOMNAV_RECAST_END
