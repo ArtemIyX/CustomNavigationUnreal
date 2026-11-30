@@ -737,9 +737,27 @@ void UCustomNavigationWorldSubsystem::ApplyWorldOriginShift(const FVector& Offse
 	{
 		return;
 	}
+	// No collection until every provider has moved its geometry: a FlushPendingBuilds from a provider callback below
+	// returns at once, and the regions it queued are built on the next scheduler pass.
+	TGuardValue<bool> FlushGuard(bFlushing, true);
 	// Completions dispatched before this point carry the old generation and are discarded.
 	++OriginGeneration;
-	// Providers that keep world-space geometry move it first, so the rebuild collects it in the new frame.
+	// Regions move first. A provider callback may then request a region with bounds that are already in the new
+	// frame; those are stored as they are and never shifted a second time.
+	for (TPair<FCustomNavRegionKey, FRegionRecord>& Pair : Regions)
+	{
+		FRegionRecord& Record = Pair.Value;
+		if (Record.WorldBounds.IsValid)
+		{
+			Record.WorldBounds = Record.WorldBounds.ShiftBy(Offset);
+		}
+		// Published meshes are in the old frame: never hand them out, not even as stale.
+		Record.Published.Reset();
+		Record.PublishedRevision = 0;
+		Record.bPublishedDynamicUnsupported = false;
+		MarkDirty(Record, EDirtyReason::Inputs);
+	}
+	// Providers that keep world-space geometry move it before the rebuild collects it.
 	// A copy: a provider may unregister itself in response. The same instance may be registered under several
 	// handles; it is shifted once, or its geometry would move by a multiple of the offset.
 	const TArray<FProviderEntry> ProvidersToShift = Providers;
@@ -753,19 +771,6 @@ void UCustomNavigationWorldSubsystem::ApplyWorldOriginShift(const FVector& Offse
 		{
 			Entry.Provider->ApplyWorldOriginShift(Offset);
 		}
-	}
-	for (TPair<FCustomNavRegionKey, FRegionRecord>& Pair : Regions)
-	{
-		FRegionRecord& Record = Pair.Value;
-		if (Record.WorldBounds.IsValid)
-		{
-			Record.WorldBounds = Record.WorldBounds.ShiftBy(Offset);
-		}
-		// Published meshes are in the old frame: never hand them out, not even as stale.
-		Record.Published.Reset();
-		Record.PublishedRevision = 0;
-		Record.bPublishedDynamicUnsupported = false;
-		MarkDirty(Record, EDirtyReason::Inputs);
 	}
 	UE_LOG(LogCustomNavigation, Log, TEXT("World origin shifted by %s: %d regions moved and rebuilding"), *Offset.ToString(), Regions.Num());
 }

@@ -139,8 +139,9 @@ public:
 	virtual bool ReportsGeometryChanges() const { return false; }
 
 	/**
-	 * Called on the game thread when the origin of a world this provider is registered with moves, before the regions
-	 * are rebuilt. Offset is what the world added to every position (old origin - new origin). Providers that read live
+	 * Called on the game thread when the origin of a world this provider is registered with moves, after the regions'
+	 * bounds have moved and before they are rebuilt. Bounds passed to RequestRegionBuild from here must already be in
+	 * the new frame; a FlushPendingBuilds from here returns at once and the build starts on the next scheduler pass. Offset is what the world added to every position (old origin - new origin). Providers that read live
 	 * actor or component positions need nothing here; providers that keep world-space geometry must translate it.
 	 */
 	virtual void ApplyWorldOriginShift(const FVector& Offset) {}

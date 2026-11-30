@@ -86,17 +86,29 @@ namespace CustomNavigationTests
 		}
 
 		TFunction<void()> OnCollect;
+		TFunction<void(const FVector&)> OnShift;
 		int32 CollectCount = 0;
+		FBox LastCollectBounds = FBox(ForceInit);
 
 		virtual ECustomNavCollectStatus CollectGeometry(const FCustomNavGeometryRequest& Request, FCustomNavGeometryCollector& Collector,
 		                                                FCustomNavDiagnostics& Diagnostics) override
 		{
 			++CollectCount;
+			LastCollectBounds = Request.WorldBounds;
 			if (OnCollect)
 			{
 				OnCollect();
 			}
 			return FCustomNavHardcodedGeometryProvider::CollectGeometry(Request, Collector, Diagnostics);
+		}
+
+		virtual void ApplyWorldOriginShift(const FVector& Offset) override
+		{
+			FCustomNavHardcodedGeometryProvider::ApplyWorldOriginShift(Offset);
+			if (OnShift)
+			{
+				OnShift(Offset);
+			}
 		}
 	};
 
@@ -1305,6 +1317,36 @@ bool FCustomNavCoordinatorOriginShiftTest::RunTest(const FString& Parameters)
 	{
 		AddError(TEXT("No mesh after the shift"));
 	}
+
+	// --- A provider re-submits already-rebased bounds and flushes from its shift callback. ---
+	// The region is moved before the callback, so the submitted bounds are kept exactly, and nothing is collected
+	// until the shift has finished.
+	TSharedRef<FCallbackProvider> Rebaser = MakeShared<FCallbackProvider>();
+	FCallbackProvider* RebaserPtr = &Rebaser.Get();
+	const FCustomNavGeometryProviderHandle RebaserHandle = Sub.RegisterGeometryProvider(Rebaser);
+	FCustomNavRegionRequest Rebased = Request;
+	Rebased.WorldBounds = TestBounds().ShiftBy(FVector(-1500.0, 0.0, 0.0)); // three shifts of +500 X in total
+	int32 CollectsDuringShift = -1;
+	RebaserPtr->OnShift = [&Sub, &Rebased, &CollectsDuringShift, RebaserPtr](const FVector&)
+	{
+		const int32 CollectsBefore = RebaserPtr->CollectCount;
+		Sub.RequestRegionBuild(Rebased);
+		Sub.FlushPendingBuilds();
+		CollectsDuringShift = RebaserPtr->CollectCount - CollectsBefore;
+	};
+	FCoreDelegates::PostWorldOriginOffset.Broadcast(World, FIntVector(1000, 0, 0), FIntVector(1500, 0, 0));
+	RebaserPtr->OnShift = nullptr;
+	TestEqual(TEXT("Rebased: no collection inside the shift"), CollectsDuringShift, 0);
+	TestEqual(TEXT("Rebased: pending after the shift"), Sub.GetRegionStatus(Request.Key).State, ECustomNavRegionState::Pending);
+	const int32 CollectsBeforeFlush = RebaserPtr->CollectCount;
+	Sub.FlushPendingBuilds();
+	TestEqual(TEXT("Rebased: collected on the next pass"), RebaserPtr->CollectCount, CollectsBeforeFlush + 1);
+	TestTrue(FString::Printf(TEXT("Rebased: exact submitted bounds %s, collected %s"), *Rebased.WorldBounds.ToString(),
+	                         *RebaserPtr->LastCollectBounds.ToString()),
+	         RebaserPtr->LastCollectBounds == Rebased.WorldBounds);
+	Env.RunAll();
+	TestEqual(TEXT("Rebased: ready"), Sub.GetRegionStatus(Request.Key).State, ECustomNavRegionState::Ready);
+	Sub.UnregisterGeometryProvider(RebaserHandle);
 	return true;
 }
 
