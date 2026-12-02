@@ -11,7 +11,9 @@
 
 ACustomNavigationDebugActor::ACustomNavigationDebugActor()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	// Ticks only to poll box sources for changes (bAutoDetectBoxChanges).
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = true;
 
 	BuildVolume = CreateDefaultSubobject<UBoxComponent>(TEXT("BuildVolume"));
 	BuildVolume->SetBoxExtent(FVector(2200.0, 2200.0, 500.0));
@@ -60,6 +62,7 @@ void ACustomNavigationDebugActor::UnbindFromSubsystem()
 			{
 				Subsystem->UnregisterGeometryProvider(TestSceneHandle);
 			}
+			ReleaseBoxProvider(Subsystem);
 			if (RequestedKey.RegionId != NAME_None)
 			{
 				Subsystem->RemoveRegion(RequestedKey);
@@ -73,6 +76,7 @@ void ACustomNavigationDebugActor::UnbindFromSubsystem()
 	TestSceneBounds = FBox(ForceInit);
 	RequestedKey = FCustomNavRegionKey();
 	TestSceneBuiltHalfSize = -1.0;
+	ReleaseBoxProvider(nullptr);
 }
 
 void ACustomNavigationDebugActor::RefreshTestScene(UCustomNavigationWorldSubsystem& Subsystem)
@@ -142,6 +146,8 @@ void ACustomNavigationDebugActor::BuildNavigation()
 	RequestedKey = Key;
 
 	RefreshTestScene(*Subsystem);
+	RefreshBoxSources(*Subsystem);
+	UpdateTickInterval();
 
 	FCustomNavRegionRequest Request;
 	Request.Key = Key;

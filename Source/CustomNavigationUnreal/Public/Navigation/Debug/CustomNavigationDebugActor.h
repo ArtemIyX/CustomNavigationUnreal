@@ -6,12 +6,14 @@
 #include "GameFramework/Actor.h"
 #include "Navigation/CustomNavigationTypes.h"
 #include "Navigation/CustomNavigationGeometryProvider.h"
+#include "Navigation/CustomNavigationBoxProviderFilter.h"
 #include "CustomNavigationDebugActor.generated.h"
 
 class UBoxComponent;
 class UCustomNavigationDebugComponent;
 class UCustomNavigationWorldSubsystem;
 class FCustomNavHardcodedGeometryProvider;
+class FCustomNavBoxGeometryProvider;
 
 /**
  * Drop-in test actor: defines a build volume, optionally registers a hardcoded test scene as a geometry provider,
@@ -19,7 +21,9 @@ class FCustomNavHardcodedGeometryProvider;
  *
  * Editor worlds: builds when the level is loaded (or the actor is streamed in / placed) and after every move or property change.
  * PIE / game: builds on BeginPlay. The drawing follows the Navigation show flag (P in the editor).
- * Nothing else in the world is used as geometry yet: only providers registered with the subsystem contribute.
+ * Box components of the actors in BoxSourceActors (and boxes registered at runtime) are used as geometry too. With
+ * bAutoDetectBoxChanges they are checked for moves, resizes and destruction while the actor ticks, also in the editor.
+ * Nothing else in the world is used as geometry: only providers registered with the subsystem contribute.
  */
 UCLASS(hidecategories = (Input, Collision, Replication, HLOD, Physics, Networking, LevelInstance, Cooking))
 class CUSTOMNAVIGATIONUNREAL_API ACustomNavigationDebugActor : public AActor
@@ -29,9 +33,28 @@ class CUSTOMNAVIGATIONUNREAL_API ACustomNavigationDebugActor : public AActor
 public:
 	ACustomNavigationDebugActor();
 
-	/** Requests a build of this actor's region (async). The drawing updates when the result is published. */
+	/**
+	 * Requests a build of this actor's region (async). The drawing updates when the result is published.
+	 * Also picks up added, removed, moved and resized boxes, so call it after changing them.
+	 */
 	UFUNCTION(BlueprintCallable, Category = "Custom Navigation")
 	void BuildNavigation();
+
+	/** Uses every box component of the actor as geometry (adds it to BoxSourceActors) and rebuilds. */
+	UFUNCTION(BlueprintCallable, Category = "Custom Navigation|Boxes")
+	void RegisterBoxActor(AActor* Actor);
+
+	/** Removes the actor from BoxSourceActors and rebuilds. */
+	UFUNCTION(BlueprintCallable, Category = "Custom Navigation|Boxes")
+	void UnregisterBoxActor(AActor* Actor);
+
+	/** Uses one box component as geometry and rebuilds. Kept as a weak reference, not saved. */
+	UFUNCTION(BlueprintCallable, Category = "Custom Navigation|Boxes")
+	void RegisterBoxComponent(UBoxComponent* Box);
+
+	/** Stops using a box registered with RegisterBoxComponent and rebuilds. */
+	UFUNCTION(BlueprintCallable, Category = "Custom Navigation|Boxes")
+	void UnregisterBoxComponent(UBoxComponent* Box);
 
 	/** Removes the region and the drawing. */
 	UFUNCTION(BlueprintCallable, Category = "Custom Navigation")
@@ -55,6 +78,23 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Custom Navigation", meta = (ClampMin = "0.0", EditCondition = "bUseHardcodedTestScene"))
 	float TestSceneHalfSize = 0.f;
 
+	/** Actors whose box components are navigation geometry. This actor's own build volume is never used. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Custom Navigation|Boxes")
+	TArray<TObjectPtr<AActor>> BoxSourceActors;
+
+	/** Which boxes are used and with which area id. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Custom Navigation|Boxes")
+	FCustomNavBoxProviderFilter BoxFilter;
+
+	/** Checks the boxes every BoxPollInterval seconds (also in the editor) and rebuilds when one moved, was resized or destroyed. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Custom Navigation|Boxes")
+	bool bAutoDetectBoxChanges = true;
+
+	/** Seconds between box checks; 0 = every frame. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Custom Navigation|Boxes",
+		meta = (ClampMin = "0.0", EditCondition = "bAutoDetectBoxChanges"))
+	float BoxPollInterval = 0.2f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Custom Navigation")
 	bool bBuildOnBeginPlay = true;
 
@@ -77,6 +117,8 @@ protected:
 	virtual void PostRegisterAllComponents() override;
 	virtual void Destroyed() override;
 	virtual void ApplyWorldOffset(const FVector& InOffset, bool bWorldShift) override;
+	virtual void Tick(float DeltaSeconds) override;
+	virtual bool ShouldTickIfViewportsOnly() const override;
 
 private:
 	UCustomNavigationWorldSubsystem* BindToSubsystem();
@@ -84,6 +126,12 @@ private:
 	void RefreshTestScene(UCustomNavigationWorldSubsystem& Subsystem);
 	void HandleRegionBuildFinished(const FCustomNavRegionKey& Key, const FCustomNavRegionStatus& Status);
 	bool ShouldAutoBuildInEditor() const;
+	void RefreshBoxSources(UCustomNavigationWorldSubsystem& Subsystem);
+	void CollectWantedBoxes(TArray<UBoxComponent*>& OutBoxes) const;
+	void SyncBoxRegistrations(const TArray<UBoxComponent*>& WantedBoxes);
+	void InvalidateChangedBoxes(UCustomNavigationWorldSubsystem& Subsystem);
+	void ReleaseBoxProvider(UCustomNavigationWorldSubsystem* Subsystem);
+	void UpdateTickInterval();
 
 	UPROPERTY(VisibleAnywhere, Category = "Custom Navigation")
 	TObjectPtr<UBoxComponent> BuildVolume;
@@ -99,4 +147,7 @@ private:
 	FVector TestSceneCenter = FVector::ZeroVector;
 	double TestSceneBuiltHalfSize = -1.0;
 	FCustomNavRegionKey RequestedKey;
+	TSharedPtr<FCustomNavBoxGeometryProvider> BoxProvider;
+	FCustomNavGeometryProviderHandle BoxProviderHandle;
+	TArray<TWeakObjectPtr<UBoxComponent>> RuntimeBoxes;
 };

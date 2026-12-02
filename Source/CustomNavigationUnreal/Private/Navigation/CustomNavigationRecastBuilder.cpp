@@ -19,6 +19,7 @@ namespace CustomNavigationPrivate
 	static const FName StageFilter(TEXT("Filter"));
 	static const FName StageCompact(TEXT("CompactHeightfield"));
 	static const FName StageErode(TEXT("Erode"));
+	static const FName StageSolidVolumes(TEXT("SolidVolumes"));
 	static const FName StageDistanceField(TEXT("DistanceField"));
 	static const FName StageRegions(TEXT("Regions"));
 	static const FName StageContours(TEXT("Contours"));
@@ -95,6 +96,26 @@ namespace CustomNavigationPrivate
 		FName Stage;
 		double Start;
 	};
+
+	/**
+	 * Removes walkable spans inside closed solids. The prism starts one cell below the solid, so the floor it stands on is
+	 * caught despite rasterization rounding, and ends two cells below its top, so the top surface stays walkable.
+	 */
+	static void MarkSolidVolumes(rcContext& Context, const TArray<FCustomNavSnapshotVolume>& Volumes, const float CellHeight, rcCompactHeightfield& Chf)
+	{
+		static constexpr float BottomPaddingCells = 1.f;
+		static constexpr float TopKeepCells = 2.f;
+		for (const FCustomNavSnapshotVolume& Volume : Volumes)
+		{
+			const float MinY = Volume.MinY - BottomPaddingCells * CellHeight;
+			const float MaxY = Volume.MaxY - TopKeepCells * CellHeight;
+			if (MaxY < MinY)
+			{
+				continue;
+			}
+			rcMarkConvexPolyArea(&Context, Volume.Footprint.GetData(), Volume.NumFootprintVertices(), MinY, MaxY, RC_NULL_AREA, Chf);
+		}
+	}
 
 	static double SignedAreaXY(const TArray<FVector>& Verts, const int32* Indices, int32 Count)
 	{
@@ -373,6 +394,13 @@ FCustomNavBuildResult FCustomNavRecastBuilder::Build(const FCustomNavBuildSnapsh
 	if (IsCancelled())
 	{
 		return Finish(ECustomNavBuildStatus::Cancelled);
+	}
+
+	// 6b. Insides of closed solids (after erosion, like Recast's convex volumes, so they do not erode the floor around them)
+	if (Snapshot.SolidVolumes.Num() > 0)
+	{
+		FStageScope Scope(Timings, Ctx, StageSolidVolumes);
+		MarkSolidVolumes(Ctx, Snapshot.SolidVolumes, S.CellHeight, *Chf);
 	}
 
 	// 7. Distance field + watershed regions

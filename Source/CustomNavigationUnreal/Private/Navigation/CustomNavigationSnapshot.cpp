@@ -23,6 +23,40 @@ namespace CustomNavigationPrivate
 	{
 		return FMath::IsFinite(V.X) && FMath::IsFinite(V.Y) && FMath::IsFinite(V.Z);
 	}
+
+	static constexpr int32 MinFootprintPoints = 3;
+
+	static bool IsValidVolume(const FCustomNavSolidVolume& Volume)
+	{
+		if (Volume.Footprint.Num() < MinFootprintPoints || !FMath::IsFinite(Volume.MinZ) || !FMath::IsFinite(Volume.MaxZ) || Volume.MaxZ < Volume.MinZ)
+		{
+			return false;
+		}
+		for (const FVector2D& Point : Volume.Footprint)
+		{
+			if (!FMath::IsFinite(Point.X) || !FMath::IsFinite(Point.Y))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	static FCustomNavSnapshotVolume ToSnapshotVolume(const FCustomNavSolidVolume& Volume, const FVector& Origin)
+	{
+		FCustomNavSnapshotVolume Out;
+		Out.Footprint.Reserve(Volume.Footprint.Num() * 3);
+		for (const FVector2D& Point : Volume.Footprint)
+		{
+			const FVector3f R = CustomNavigation::WorldToRecast(FVector(Point.X, Point.Y, Origin.Z), Origin);
+			Out.Footprint.Add(R.X);
+			Out.Footprint.Add(0.f);
+			Out.Footprint.Add(R.Z);
+		}
+		Out.MinY = static_cast<float>(Volume.MinZ - Origin.Z);
+		Out.MaxY = static_cast<float>(Volume.MaxZ - Origin.Z);
+		return Out;
+	}
 }
 
 FString FCustomNavBuildToken::ToString() const
@@ -259,6 +293,14 @@ namespace CustomNavigation
 					                  FString::Printf(TEXT("Vertex %d is not finite"), VertIndex), Source);
 				}
 			}
+			for (int32 VolumeIndex = 0; VolumeIndex < Chunk.SolidVolumes.Num(); ++VolumeIndex)
+			{
+				if (!IsValidVolume(Chunk.SolidVolumes[VolumeIndex]))
+				{
+					Diagnostics.Error(ECustomNavDiagnosticCode::InvalidSolidVolume, StageValidate,
+					                  FString::Printf(TEXT("Solid volume %d is malformed"), VolumeIndex), Source);
+				}
+			}
 			for (int32 i = 0; i < Chunk.Indices.Num(); ++i)
 			{
 				const int32 Index = Chunk.Indices[i];
@@ -306,6 +348,10 @@ namespace CustomNavigation
 		int32 DroppedDegenerate = 0;
 		for (const FCustomNavGeometryChunk& Chunk : Chunks)
 		{
+			for (const FCustomNavSolidVolume& Volume : Chunk.SolidVolumes)
+			{
+				Out.SolidVolumes.Add(ToSnapshotVolume(Volume, Out.WorldOrigin));
+			}
 			const int32 NumTris = Chunk.Indices.Num() / 3;
 			if (NumTris == 0)
 			{
