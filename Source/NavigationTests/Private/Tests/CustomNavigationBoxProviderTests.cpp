@@ -676,6 +676,14 @@ bool FCustomNavBoxObstacleOnlyTest::RunTest(const FString& Parameters)
 	constexpr double TallHalfHeight = 1.0e12;
 	constexpr double TallHalfSize = 100.0;
 	const FVector2D TallCenter(-700.0, 0.0);
+	// Pitched by 3 degrees (no flat-topped volume possible), its top still lies within the step height everywhere.
+	constexpr double TiltedPitchDegrees = 3.0;
+	constexpr double TiltedHalfSize = 150.0;
+	constexpr double TiltedHalfHeight = 10.0;
+	constexpr double TiltedCenterZ = 15.0;
+	constexpr double TiltedProbeMinZ = -FloorLevelMaxZ;
+	constexpr double TiltedProbeMaxZ = 60.0;
+	const FVector2D TiltedCenter(0.0, -700.0);
 
 	UBoxComponent* Floor = Env.SpawnBox(FTransform(FVector(0.0, 0.0, -10.0)), FVector(1000.0, 1000.0, 10.0));
 	TestTrue(TEXT("Floor registers"), Env.Provider->RegisterBox(Floor));
@@ -690,6 +698,10 @@ bool FCustomNavBoxObstacleOnlyTest::RunTest(const FString& Parameters)
 	UBoxComponent* Obstacle = Env.SpawnBox(FTransform(FVector(0.0, 0.0, ObstacleHalfHeight)),
 		FVector(ObstacleHalfSize, ObstacleHalfSize, ObstacleHalfHeight));
 	TestTrue(TEXT("Obstacle registers"), Obstacles->RegisterBox(Obstacle));
+	UBoxComponent* Tilted = Env.SpawnBox(
+		FTransform(FRotator(TiltedPitchDegrees, 0.0, 0.0), FVector(TiltedCenter, TiltedCenterZ)),
+		FVector(TiltedHalfSize, TiltedHalfSize, TiltedHalfHeight));
+	TestTrue(TEXT("Tilted obstacle registers"), Obstacles->RegisterBox(Tilted));
 	Env.Subsystem->RegisterGeometryProvider(Obstacles); // invalidates everything, so its pending changes do not matter
 
 	Env.RequestRegion();
@@ -711,6 +723,14 @@ bool FCustomNavBoxObstacleOnlyTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Floor walkable at +X of the obstacle"), IsFloorWalkable(*Mesh, FVector2D(Clear, 0.0)));
 	TestTrue(TEXT("Floor walkable at +Y of the obstacle"), IsFloorWalkable(*Mesh, FVector2D(0.0, Clear)));
 	TestTrue(TEXT("Floor walkable at -Y of the obstacle"), IsFloorWalkable(*Mesh, FVector2D(0.0, -Clear)));
+
+	for (const double OffsetX : {-TiltedHalfSize * 0.5, 0.0, TiltedHalfSize * 0.5})
+	{
+		TestFalse(FString::Printf(TEXT("Tilted obstacle-only box not walkable at X offset %.0f"), OffsetX),
+			IsCovered(*Mesh, TiltedCenter + FVector2D(OffsetX, 0.0), TiltedProbeMinZ, TiltedProbeMaxZ));
+	}
+	TestTrue(TEXT("Floor walkable beside the tilted obstacle"),
+		IsFloorWalkable(*Mesh, TiltedCenter + FVector2D(0.0, TiltedHalfSize + Settings.AgentRadius + ClearSlack)));
 
 	TestFalse(TEXT("No floor navmesh inside the tall box"), IsFloorWalkable(*Mesh, TallCenter));
 	TestTrue(TEXT("Floor walkable beside the tall box"),

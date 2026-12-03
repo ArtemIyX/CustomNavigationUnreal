@@ -22,6 +22,14 @@ public:
 	[[nodiscard]] static bool MakeSolidVolume(
 		const FTransform& BoxToWorld, const FVector& Extent, FCustomNavSolidVolume& OutVolume);
 
+	/**
+	 * Vertical prism around any box: the convex hull of its corners seen from above, from its lowest to its highest
+	 * corner. Covers tilted boxes too, but also the space under a raised side, so it is meant for obstacle-only boxes.
+	 * Returns false only for a box that is flat when seen from above.
+	 */
+	[[nodiscard]] static bool MakeHullVolume(
+		const FTransform& BoxToWorld, const FVector& Extent, FCustomNavSolidVolume& OutVolume);
+
 	/** World-space axis-aligned bounds of the box. */
 	[[nodiscard]] static FBox ComputeBounds(const FTransform& BoxToWorld, const FVector& Extent);
 
@@ -36,4 +44,8 @@ private:
 
 	static FVector GetCornerSign(int32 Corner);
 	static int32 FindVerticalAxis(const FTransform& BoxToWorld);
+	/** Convex hull (Andrew's monotone chain), counter-clockwise, without collinear points. Sorts Points. */
+	static void ComputeConvexHull(TArray<FVector2D>& Points, TArray<FVector2D>& OutHull);
+	static double Cross(const FVector2D& Origin, const FVector2D& A, const FVector2D& B);
+	static bool IsLexicallyLess(const FVector2D& A, const FVector2D& B);
 };

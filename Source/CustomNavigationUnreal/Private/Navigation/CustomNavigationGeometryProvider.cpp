@@ -171,12 +171,15 @@ bool FCustomNavGeometryCollector::AddOrientedBox(const FCustomNavSourceKey& Key,
 		Areas.Init(Area, Indices.Num() / 3);
 	}
 	TArray<FCustomNavSolidVolume> Volumes;
+	// An obstacle-only box must not get a walkable top: Recast's low-hanging-obstacle filter would make a low top
+	// walkable again, and a normal solid volume keeps its top. A tilted one has no flat top, so its hull is used.
+	const bool bIsObstacleOnly = Area == CustomNavigation::Area::Null;
 	FCustomNavSolidVolume Volume;
-	if (FCustomNavBoxGeometry::MakeSolidVolume(BoxToWorld, Extent, Volume))
+	const bool bHasVolume = FCustomNavBoxGeometry::MakeSolidVolume(BoxToWorld, Extent, Volume)
+		|| (bIsObstacleOnly && FCustomNavBoxGeometry::MakeHullVolume(BoxToWorld, Extent, Volume));
+	if (bHasVolume)
 	{
-		// An obstacle-only box must not get a walkable top: Recast's low-hanging-obstacle filter would make a low top
-		// walkable again, and a normal solid volume keeps its top.
-		Volume.bSolidTop = Area == CustomNavigation::Area::Null;
+		Volume.bSolidTop = bIsObstacleOnly;
 		Volumes.Add(MoveTemp(Volume));
 	}
 	return AddChunkWithVolumes(Key, Revision, Vertices, Indices, Areas, Volumes);

@@ -116,6 +116,71 @@ bool FCustomNavBoxGeometry::MakeSolidVolume(
 	return true;
 }
 
+bool FCustomNavBoxGeometry::MakeHullVolume(
+	const FTransform& BoxToWorld, const FVector& Extent, FCustomNavSolidVolume& OutVolume)
+{
+	static constexpr int32 MinHullPoints = 3;
+	TArray<FVector2D> Points;
+	Points.Reserve(NumCorners);
+	double MinZ = TNumericLimits<double>::Max();
+	double MaxZ = TNumericLimits<double>::Lowest();
+	for (int32 Corner = 0; Corner < NumCorners; ++Corner)
+	{
+		const FVector Point = BoxToWorld.TransformPosition(GetCornerSign(Corner) * Extent);
+		Points.Add(FVector2D(Point));
+		MinZ = FMath::Min(MinZ, Point.Z);
+		MaxZ = FMath::Max(MaxZ, Point.Z);
+	}
+	ComputeConvexHull(Points, OutVolume.Footprint);
+	if (OutVolume.Footprint.Num() < MinHullPoints)
+	{
+		return false;
+	}
+	OutVolume.MinZ = MinZ;
+	OutVolume.MaxZ = MaxZ;
+	return true;
+}
+
+double FCustomNavBoxGeometry::Cross(const FVector2D& Origin, const FVector2D& A, const FVector2D& B)
+{
+	return (A.X - Origin.X) * (B.Y - Origin.Y) - (A.Y - Origin.Y) * (B.X - Origin.X);
+}
+
+bool FCustomNavBoxGeometry::IsLexicallyLess(const FVector2D& A, const FVector2D& B)
+{
+	return A.X < B.X || (A.X == B.X && A.Y < B.Y);
+}
+
+void FCustomNavBoxGeometry::ComputeConvexHull(TArray<FVector2D>& Points, TArray<FVector2D>& OutHull)
+{
+	Points.Sort(&FCustomNavBoxGeometry::IsLexicallyLess);
+	const int32 Num = Points.Num();
+	OutHull.Reset(Num + 1);
+	// Lower chain left to right, then upper chain right to left; a non-left turn drops the middle point.
+	for (int32 Index = 0; Index < Num; ++Index)
+	{
+		while (OutHull.Num() >= 2 && Cross(OutHull[OutHull.Num() - 2], OutHull.Last(), Points[Index]) <= 0.0)
+		{
+			OutHull.Pop(EAllowShrinking::No);
+		}
+		OutHull.Add(Points[Index]);
+	}
+	const int32 LowerNum = OutHull.Num() + 1;
+	for (int32 Index = Num - 2; Index >= 0; --Index)
+	{
+		while (OutHull.Num() >= LowerNum && Cross(OutHull[OutHull.Num() - 2], OutHull.Last(), Points[Index]) <= 0.0)
+		{
+			OutHull.Pop(EAllowShrinking::No);
+		}
+		OutHull.Add(Points[Index]);
+	}
+	// The last point repeats the first one.
+	if (OutHull.Num() > 1)
+	{
+		OutHull.Pop(EAllowShrinking::No);
+	}
+}
+
 FBox FCustomNavBoxGeometry::ComputeBounds(const FTransform& BoxToWorld, const FVector& Extent)
 {
 	FBox Bounds(ForceInit);
