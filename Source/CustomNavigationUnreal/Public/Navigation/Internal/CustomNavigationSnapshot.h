@@ -60,7 +60,7 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavBuildSnapshot
 	/** One area id per triangle (always filled; defaults to CustomNavigation::Area::Walkable). */
 	TArray<uint8> TriangleAreas;
 
-	/** Insides of closed solids; walkable spans inside them are removed after erosion. */
+	/** Closed solids; walkable spans inside them are removed (solid tops before erosion, the others after it). */
 	TArray<FCustomNavSnapshotVolume> SolidVolumes;
 
 	/** Source keys and revisions that went into this snapshot (diagnostics only). */

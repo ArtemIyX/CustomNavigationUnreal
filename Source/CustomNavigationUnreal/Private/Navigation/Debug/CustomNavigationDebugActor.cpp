@@ -13,7 +13,7 @@ ACustomNavigationDebugActor::ACustomNavigationDebugActor()
 {
 	// Ticks only to poll box sources for changes (bAutoDetectBoxChanges).
 	PrimaryActorTick.bCanEverTick = true;
-	// Enabled by UpdateTickInterval once the boxes have a provider to poll.
+	// Enabled by UpdateTickInterval while bAutoDetectBoxChanges is on.
 	PrimaryActorTick.bStartWithTickEnabled = false;
 
 	BuildVolume = CreateDefaultSubobject<UBoxComponent>(TEXT("BuildVolume"));

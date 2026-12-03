@@ -12,7 +12,8 @@ struct FCustomNavSnapshotVolume;
 /**
  * Brings provider geometry into a snapshot clipped to the region plus a few cells, in double precision. Recast turns
  * triangle and prism bounds into grid indices with unchecked float->int casts, so huge geometry must never reach it
- * as it is.
+ * as it is. One clipper serves a whole snapshot and keeps its polygon buffers, since a large mesh can send many
+ * triangles across the edge of the region.
  */
 class FCustomNavSnapshotClipper
 {
@@ -31,7 +32,8 @@ public:
 	 * Appends the part of the triangle (A, B, C) inside the clip bounds as a fan with its own vertices, with the same
 	 * winding as the fast path. Returns the number of triangles appended.
 	 */
-	int32 AppendClippedTriangle(const FVector& A, const FVector& B, const FVector& C, uint8 Area, FCustomNavBuildSnapshot& Out) const;
+	int32 AppendClippedTriangle(
+		const FVector& A, const FVector& B, const FVector& C, uint8 Area, FCustomNavBuildSnapshot& Out);
 
 	/** Appends one triangle of existing vertex indices; the axis swap mirrors the space, so B and C trade places. */
 	static void AppendTriangleIndices(int32 A, int32 B, int32 C, uint8 Area, FCustomNavBuildSnapshot& Out);
@@ -39,4 +41,8 @@ public:
 private:
 	FBox ClipBounds;
 	FVector Origin;
+	/** Buffers of AppendClippedTriangle, kept between calls so that clipping does not allocate per triangle. */
+	TArray<FVector> TrianglePoints;
+	TArray<FVector> ClippedPolygon;
+	TArray<FVector> ClipScratch;
 };

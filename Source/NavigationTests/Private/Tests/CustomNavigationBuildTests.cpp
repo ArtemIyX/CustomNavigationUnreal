@@ -86,6 +86,48 @@ namespace CustomNavigationTests
 		return Chunk;
 	}
 
+	/** Distance between neighbouring strips of MakeStripFloor, in cells. */
+	constexpr int32 StripPitchCells = 16;
+	/** Width of one strip of MakeStripFloor, in cells; the cells between two strips hold no span at all. */
+	constexpr int32 StripWidthCells = 12;
+
+	/** Walkable strips along X across the square of HalfSize, StripPitchCells apart from -HalfSize towards +Y. */
+	FCustomNavGeometryChunk MakeStripFloor(double HalfSize, double CellSize)
+	{
+		const double Pitch = StripPitchCells * CellSize;
+		// Edges inside cells, so each strip covers exactly StripWidthCells cells across and the rest stay empty.
+		const double Inset = 0.25 * CellSize;
+		const double Width = (StripWidthCells - 0.5) * CellSize;
+		const int32 NumStrips = FMath::FloorToInt32(2.0 * HalfSize / Pitch);
+		FCustomNavGeometryChunk Chunk;
+		Chunk.Key = FCustomNavSourceKey(TEXT("Test"), 1, 1);
+		Chunk.Revision = 1;
+		Chunk.Vertices.Reserve(NumStrips * 4);
+		Chunk.Indices.Reserve(NumStrips * 6);
+		for (int32 Strip = 0; Strip < NumStrips; ++Strip)
+		{
+			const double Y = -HalfSize + Strip * Pitch + Inset;
+			const int32 Base = Chunk.Vertices.Num();
+			Chunk.Vertices.Add(FVector(-HalfSize, Y, 0.0));
+			Chunk.Vertices.Add(FVector(HalfSize, Y, 0.0));
+			Chunk.Vertices.Add(FVector(HalfSize, Y + Width, 0.0));
+			Chunk.Vertices.Add(FVector(-HalfSize, Y + Width, 0.0));
+			Chunk.Indices.Append({Base, Base + 1, Base + 2, Base, Base + 2, Base + 3});
+		}
+		return Chunk;
+	}
+
+	/** Obstacle-only solid (bSolidTop) over a convex footprint. */
+	FCustomNavSolidVolume MakeSolidTop(const TArray<FVector2D>& Footprint, double MinZ, double MaxZ)
+	{
+		FCustomNavSolidVolume Volume;
+		Volume.Footprint = Footprint;
+		Volume.MinZ = MinZ;
+		Volume.MaxZ = MaxZ;
+		Volume.bSolidTop = true;
+		return Volume;
+	}
+
 	FCustomNavBuildToken MakeToken()
 	{
 		FCustomNavBuildToken Token;
@@ -892,6 +934,66 @@ bool FCustomNavRecastBuilderTest::RunTest(const FString& Parameters)
 		Broken.Indices = {0, 1, 2};
 		const FCustomNavBuildResult Result = FCustomNavRecastBuilder::Build(Broken);
 		TestEqual(TEXT("Malformed snapshot"), Result.Status, ECustomNavBuildStatus::InvalidInput);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCustomNavSolidTopCostTest, "CustomNavigation.Build.SolidTopCost", CustomNavigationTests::Flags)
+
+/**
+ * Cost of the solid-top pass on a large grid: a footprint wider than the region, a second one over cells the first one
+ * already cleared, and empty columns between the floor strips. The timing is reported, not checked.
+ */
+bool FCustomNavSolidTopCostTest::RunTest(const FString& Parameters)
+{
+	using namespace CustomNavigationTests;
+	static constexpr int32 GridCells = 1024;
+	static constexpr double DiamondRadiusScale = 1.5;
+	static constexpr double SolidHalfHeight = 20.0;
+	static constexpr double InnerMinXScale = -0.45;
+	static constexpr double InnerMaxXScale = 0.3;
+	static constexpr double InnerMinYScale = -0.35;
+	static constexpr double InnerMaxYScale = 0.25;
+	static constexpr double VertexToleranceCells = 2.0;
+	FCustomNavBuildSettings Settings;
+	// Polygons are enough to see where the floor is left; the detail mesh would only lengthen the build.
+	Settings.bBuildDetailMesh = false;
+	const double HalfSize = 0.5 * GridCells * Settings.CellSize;
+	const double Radius = DiamondRadiusScale * HalfSize;
+
+	FCustomNavGeometryChunk Chunk = MakeStripFloor(HalfSize, Settings.CellSize);
+	// Wider than the region: the snapshot clips it to an octagon that leaves only the corners of the grid outside.
+	const TArray<FVector2D> Diamond = {
+		FVector2D(Radius, 0.0), FVector2D(0.0, Radius), FVector2D(-Radius, 0.0), FVector2D(0.0, -Radius)};
+	Chunk.SolidVolumes.Add(MakeSolidTop(Diamond, -SolidHalfHeight, SolidHalfHeight));
+	const FVector2D InnerMin(InnerMinXScale * HalfSize, InnerMinYScale * HalfSize);
+	const FVector2D InnerMax(InnerMaxXScale * HalfSize, InnerMaxYScale * HalfSize);
+	const TArray<FVector2D> Inner = {
+		InnerMin, FVector2D(InnerMax.X, InnerMin.Y), InnerMax, FVector2D(InnerMin.X, InnerMax.Y)};
+	Chunk.SolidVolumes.Add(MakeSolidTop(Inner, -SolidHalfHeight, SolidHalfHeight));
+
+	const FCustomNavBuildResult Result = BuildChunks({Chunk}, TestBounds(HalfSize), Settings);
+	if (!TestEqual(FString::Printf(TEXT("Strip floor builds\n%s"), *Result.Diagnostics.ToString()), Result.Status,
+			ECustomNavBuildStatus::Success)
+		|| !TestTrue(TEXT("Mesh set"), Result.Mesh.IsValid()))
+	{
+		return false;
+	}
+	const FCustomNavRegionMesh& Mesh = *Result.Mesh;
+	TestTrue(TEXT("Solid volume stage timed"), Mesh.StageTimingsMs.Contains(TEXT("SolidVolumes")));
+	AddInfo(FString::Printf(TEXT("Solid volumes on %d x %d cells: %.2f ms of %.2f ms in all"), GridCells, GridCells,
+		Mesh.StageTimingsMs.FindRef(TEXT("SolidVolumes")), Result.TotalBuildMs));
+
+	TestTrue(TEXT("Corners outside the footprint stay walkable"), Mesh.NumPolygons() > 0);
+	const double MinFootprintDistance = Radius - VertexToleranceCells * Settings.CellSize;
+	for (const FVector& Vertex : Mesh.PolyVertices)
+	{
+		const double Distance = FMath::Abs(Vertex.X) + FMath::Abs(Vertex.Y);
+		if (!TestTrue(FString::Printf(TEXT("Vertex (%.0f, %.0f) outside the footprint"), Vertex.X, Vertex.Y),
+				Distance >= MinFootprintDistance))
+		{
+			break;
+		}
 	}
 	return true;
 }

@@ -1,7 +1,7 @@
 // Created by Stalker7274
 
 #include "Navigation/Internal/CustomNavigationRecastBuilder.h"
-#include "Navigation/CustomNavigationSolidTopMarker.h"
+#include "Navigation/Internal/CustomNavigationSolidTopMarker.h"
 #include "HAL/PlatformTime.h"
 #include "Algo/Reverse.h"
 
@@ -98,34 +98,50 @@ namespace CustomNavigationPrivate
 		double Start;
 	};
 
+	/** Solid prisms start one cell below the solid, so the floor it stands on is caught despite rasterization rounding. */
+	static constexpr float SolidBottomPaddingCells = 1.f;
+
 	/**
-	 * Removes walkable spans inside closed solids whose bSolidTop equals bSolidTops. The prism starts one cell below the
-	 * solid, so the floor it stands on is caught despite rasterization rounding. It ends two cells below the top, so the
-	 * top surface stays walkable, or one cell above it for solid tops, so the top surface goes too. Solid tops are marked
-	 * in every cell they overlap (see FCustomNavSolidTopMarker), the others by cell centre. The snapshot already
-	 * clipped every solid to the region, so the bounds are safe for Recast's float->int casts.
+	 * Removes the walkable spans inside solid-top volumes (obstacle-only boxes) in every cell their footprint overlaps
+	 * (see FCustomNavSolidTopMarker). The prism ends one cell above the top, so the top surface goes too. Returns false
+	 * when the build is cancelled part way.
 	 */
-	static void MarkSolidVolumes(rcContext& Context, const TArray<FCustomNavSnapshotVolume>& Volumes, const bool bSolidTops,
-	                             const float CellHeight, rcCompactHeightfield& Chf)
+	[[nodiscard]] static bool MarkSolidTopVolumes(const TArray<FCustomNavSnapshotVolume>& Volumes,
+		const FCustomNavCancellation* Cancellation, rcCompactHeightfield& Chf)
 	{
-		static constexpr float BottomPaddingCells = 1.f;
-		static constexpr float TopKeepCells = 2.f;
-		static constexpr float SolidTopPaddingCells = 1.f;
+		static constexpr float TopPaddingCells = 1.f;
+		FCustomNavSolidTopMarker Marker(Chf, Cancellation);
 		for (const FCustomNavSnapshotVolume& Volume : Volumes)
 		{
-			if (Volume.bSolidTop != bSolidTops)
+			if (!Volume.bSolidTop)
 			{
 				continue;
 			}
-			const float MinY = Volume.MinY - BottomPaddingCells * CellHeight;
-			const float MaxY = Volume.bSolidTop ? Volume.MaxY + SolidTopPaddingCells * CellHeight : Volume.MaxY - TopKeepCells * CellHeight;
-			if (MaxY < MinY)
+			const float MinY = Volume.MinY - SolidBottomPaddingCells * Chf.ch;
+			const float MaxY = Volume.MaxY + TopPaddingCells * Chf.ch;
+			if (!Marker.Mark(Volume, MinY, MaxY))
 			{
-				continue;
+				return false;
 			}
-			if (Volume.bSolidTop)
+		}
+		return true;
+	}
+
+	/**
+	 * Removes the walkable spans inside closed solids without a solid top, by cell centre. The prism ends two cells below
+	 * the top, so the top surface stays walkable. The snapshot already clipped every solid to the region, so the bounds
+	 * are safe for Recast's float->int casts.
+	 */
+	static void MarkClosedSolidVolumes(
+		rcContext& Context, const TArray<FCustomNavSnapshotVolume>& Volumes, rcCompactHeightfield& Chf)
+	{
+		static constexpr float TopKeepCells = 2.f;
+		for (const FCustomNavSnapshotVolume& Volume : Volumes)
+		{
+			const float MinY = Volume.MinY - SolidBottomPaddingCells * Chf.ch;
+			const float MaxY = Volume.MaxY - TopKeepCells * Chf.ch;
+			if (Volume.bSolidTop || MaxY < MinY)
 			{
-				FCustomNavSolidTopMarker::Mark(Volume, MinY, MaxY, Chf);
 				continue;
 			}
 			rcMarkConvexPolyArea(&Context, Volume.Footprint.GetData(), Volume.NumFootprintVertices(), MinY, MaxY, RC_NULL_AREA, Chf);
@@ -393,16 +409,18 @@ FCustomNavBuildResult FCustomNavRecastBuilder::Build(const FCustomNavBuildSnapsh
 	{
 		return NoWalkable(StageCompact, TEXT("No walkable spans (no upward-facing surfaces within the slope limit, or the agent does not fit)"));
 	}
-	if (IsCancelled())
-	{
-		return Finish(ECustomNavBuildStatus::Cancelled);
-	}
 
 	// 5b. Solids with removed tops (obstacle-only boxes): before erosion, so the agent radius is kept away from them
+	bool bSolidTopsMarked = true;
 	if (Snapshot.SolidVolumes.Num() > 0)
 	{
 		FStageScope Scope(Timings, Ctx, StageSolidVolumes);
-		MarkSolidVolumes(Ctx, Snapshot.SolidVolumes, true, S.CellHeight, *Chf);
+		bSolidTopsMarked = MarkSolidTopVolumes(Snapshot.SolidVolumes, Cancellation, *Chf);
+	}
+	// A cancelled pass stops part way, so erosion must not run on its partly marked spans.
+	if (IsCancelled() || !bSolidTopsMarked)
+	{
+		return Finish(ECustomNavBuildStatus::Cancelled);
 	}
 
 	// 6. Erode by agent radius
@@ -422,7 +440,7 @@ FCustomNavBuildResult FCustomNavRecastBuilder::Build(const FCustomNavBuildSnapsh
 	if (Snapshot.SolidVolumes.Num() > 0)
 	{
 		FStageScope Scope(Timings, Ctx, StageSolidVolumes);
-		MarkSolidVolumes(Ctx, Snapshot.SolidVolumes, false, S.CellHeight, *Chf);
+		MarkClosedSolidVolumes(Ctx, Snapshot.SolidVolumes, *Chf);
 	}
 
 	// 7. Distance field + watershed regions

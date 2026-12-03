@@ -9,15 +9,17 @@ void FCustomNavPolygonClipper::ClipToAxis(
 	const int32 Num = In.Num();
 	for (int32 Index = 0; Index < Num; ++Index)
 	{
+		const int32 NextIndex = Index + 1 < Num ? Index + 1 : 0;
 		const FVector& A = In[Index];
-		const FVector& B = In[(Index + 1) % Num];
+		const FVector& B = In[NextIndex];
 		const double DistA = bKeepAbove ? A[Axis] - Limit : Limit - A[Axis];
 		const double DistB = bKeepAbove ? B[Axis] - Limit : Limit - B[Axis];
 		if (DistA >= 0.0)
 		{
 			Out.Add(A);
 		}
-		if ((DistA >= 0.0) != (DistB >= 0.0))
+		// Only a strict crossing is cut: an end on the plane is already kept as a vertex, and cutting there would add it twice.
+		if ((DistA > 0.0 && DistB < 0.0) || (DistA < 0.0 && DistB > 0.0))
 		{
 			const double T = DistA / (DistA - DistB);
 			FVector Cut = A + (B - A) * T;
@@ -27,26 +29,30 @@ void FCustomNavPolygonClipper::ClipToAxis(
 	}
 }
 
-void FCustomNavPolygonClipper::ClipToAxes(
-	const TArray<FVector>& Polygon, const FBox& Box, const int32 NumAxes, TArray<FVector>& OutPolygon)
+void FCustomNavPolygonClipper::ClipToAxes(const TArray<FVector>& Polygon, const FBox& Box, const int32 NumAxes,
+	TArray<FVector>& OutPolygon, TArray<FVector>& Scratch)
 {
-	TArray<FVector> Scratch;
-	OutPolygon = Polygon;
+	check(&Polygon != &OutPolygon && &Polygon != &Scratch && &OutPolygon != &Scratch);
+	// The first step reads the input itself, so it is never copied.
+	const TArray<FVector>* Source = &Polygon;
 	for (int32 Axis = 0; Axis < NumAxes; ++Axis)
 	{
-		ClipToAxis(OutPolygon, Axis, Box.Min[Axis], true, Scratch);
+		ClipToAxis(*Source, Axis, Box.Min[Axis], true, Scratch);
 		ClipToAxis(Scratch, Axis, Box.Max[Axis], false, OutPolygon);
+		Source = &OutPolygon;
 	}
 }
 
-void FCustomNavPolygonClipper::ClipToBox(const TArray<FVector>& Polygon, const FBox& Box, TArray<FVector>& OutPolygon)
+void FCustomNavPolygonClipper::ClipToBox(
+	const TArray<FVector>& Polygon, const FBox& Box, TArray<FVector>& OutPolygon, TArray<FVector>& Scratch)
 {
 	static constexpr int32 NumAxes = 3;
-	ClipToAxes(Polygon, Box, NumAxes, OutPolygon);
+	ClipToAxes(Polygon, Box, NumAxes, OutPolygon, Scratch);
 }
 
-void FCustomNavPolygonClipper::ClipToBoxXY(const TArray<FVector>& Polygon, const FBox& Box, TArray<FVector>& OutPolygon)
+void FCustomNavPolygonClipper::ClipToBoxXY(
+	const TArray<FVector>& Polygon, const FBox& Box, TArray<FVector>& OutPolygon, TArray<FVector>& Scratch)
 {
 	static constexpr int32 NumHorizontalAxes = 2;
-	ClipToAxes(Polygon, Box, NumHorizontalAxes, OutPolygon);
+	ClipToAxes(Polygon, Box, NumHorizontalAxes, OutPolygon, Scratch);
 }

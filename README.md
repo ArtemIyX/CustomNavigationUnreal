@@ -243,7 +243,7 @@ if (Boxes->GatherChanges(Dirty) > 0)
   - the build was cancelled.
 
   Only a result for the current revision is published.
-- **Cancellation is cooperative.** It is checked between Recast stages, never in the middle of one.
+- **Cancellation is cooperative.** It is checked between Recast stages, and once per row of cells while solid tops are marked, because that pass can cover the whole grid; a build cancelled there stops before erosion. No other stage is interrupted once started.
 - **Teardown**: `Deinitialize` cancels jobs, stops the ticker, drops its reference to the completion queue and clears everything. A job that finishes later pushes into a queue only it still references, and the result is freed with the job, even if the subsystem was already garbage collected. Module shutdown stops the build thread and waits for the running job, because it executes this module's code; queued jobs are dropped unrun.
 - The global Recast allocator and logging are not changed. Recast messages go to the build's diagnostics through a per-build `rcContext`.
 
@@ -355,6 +355,10 @@ Close the editor, build the editor target, then run:
 | `CustomNavigation.Build.Limits` | Erosion radius 127 cells builds with real clearance, 128 is rejected; `DetailSampleDistance = 0` builds a detail mesh; an axis over 65535 cells is rejected even within the cell budget; an axis that float rounding turns into 65536 cells is rejected by the worker; a grid over 2147483647 cells is rejected; agent height 255 cells builds a connected mesh, 256 is rejected by validation and by the worker |
 | `CustomNavigation.Build.Capacity` | 63 stacked floors build with the top floor present, 64 fail; two floors over a 2947 × 2947 grid exceed 16777216 walkable spans (needs about 350 MB); 33124 separate islands exceed 32767 regions. Each failure is `InvalidInput` with `OutputTooLarge` |
 | `CustomNavigation.Build.Recast` | Plane area (erosion), CCW polygons, +Z detail mesh, far-from-origin build, downward, wall-only and null-area input, obstacle, default scene, cancellation, malformed snapshot |
+| `CustomNavigation.Build.SolidTopCost` | Floor strips over a 1024 × 1024 grid with empty columns between them, under an obstacle-only volume wider than the region and a second one over cells the first already cleared: only the floor outside the footprint stays walkable; logs the time of the solid-volume stage |
+| `CustomNavigation.Build.SolidTopMarker.Geometry` | Solid-top marking on a small grid: a strip thinner than a cell on a cell boundary clears both columns; a footprint on cell boundaries, a triangle and a footprint past the grid edge clear exactly the cells they overlap with positive area, none they only touch |
+| `CustomNavigation.Build.SolidTopMarker.Spans` | Only spans within the height range are cleared, also two in one column; one marker serves a second, smaller footprint over cells already cleared; a cancelled build stops before the first row and reports it |
+| `CustomNavigation.Build.SolidTopMarker.Cost` | A diamond over a 1024 × 1024 grid with every fourth row and column empty, then a rectangle over it: every floor cell matches an exact reference; logs the time of both |
 | `CustomNavigation.Coordinator.Publish` | Pending, building and ready; request sharing; invalidation by bounds; stale access; mesh outliving the world |
 | `CustomNavigation.Coordinator.StaleResult` | Result N discarded after a change, N+1 published, removed region not resurrected |
 | `CustomNavigation.Coordinator.Teardown` | World destroyed during a build; the job runs after the subsystem is garbage collected |
@@ -385,4 +389,4 @@ Coordinator tests swap in a manual executor (`SetBuildExecutorForTesting`, `SetA
 - **Box transforms.** A tilted box (no axis vertical, even slightly) is still a correct closed obstacle, but gets no solid volume, so a small walkable patch can remain on the floor inside it; an obstacle-only box gets a hull volume instead (see [Box provider](#box-provider)), so it never keeps a walkable top, but it also blocks walkable space under its raised side. A box under a parent with non-uniform scale and a rotated child is sheared in Unreal, which `FTransform` cannot express: the provider uses the component's `FTransform`, not the true sheared shape.
 - **Small box tops vanish.** After erosion by `AgentRadius`, a top smaller than `MinRegionAreaCells` is dropped by Recast; this is normal Recast behaviour.
 - **Box changes are polled.** The provider learns about changes only when its owner calls `GatherChanges`; the debug actor does it every `BoxPollInterval`.
-- Cancellation granularity is one Recast stage.
+- Cancellation granularity is one Recast stage (one row of cells while solid tops are marked).

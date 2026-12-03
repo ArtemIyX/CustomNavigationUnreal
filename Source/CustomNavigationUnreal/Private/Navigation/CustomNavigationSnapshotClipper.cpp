@@ -8,13 +8,19 @@
 namespace CustomNavigationClipperPrivate
 {
 	/**
-	 * Cells of slack around the region kept when geometry is clipped; covers the padding MarkSolidVolumes adds. Applied
-	 * per axis (CellSize horizontally, CellHeight vertically): one shared margin from the larger cell would still let a
-	 * solid reach billions of height cells when CellSize is huge and CellHeight small.
+	 * Cells of slack around the region kept when geometry is clipped; covers the padding the builder adds around solid
+	 * volumes. Applied per axis (CellSize horizontally, CellHeight vertically): one shared margin from the larger cell
+	 * would still let a solid reach billions of height cells when CellSize is huge and CellHeight small.
 	 */
 	static constexpr double ClipMarginCells = 4.0;
 
 	static constexpr int32 MinPolygonPoints = 3;
+
+	static constexpr int32 NumTrianglePoints = 3;
+
+	/** A convex polygon gains at most one vertex per clip plane: four for a footprint, six for a triangle. */
+	static constexpr int32 HorizontalClipPlanes = 4;
+	static constexpr int32 BoxClipPlanes = 6;
 
 	/** Squared length of the cross product below which a clipped piece counts as degenerate (area < ~0.00005 cm^2). */
 	static constexpr double DegenerateCrossSizeSquared = 1e-8;
@@ -27,6 +33,9 @@ FCustomNavSnapshotClipper::FCustomNavSnapshotClipper(
 	using namespace CustomNavigationClipperPrivate;
 	const double HorizontalMargin = ClipMarginCells * Settings.CellSize;
 	ClipBounds = RegionBounds.ExpandBy(FVector(HorizontalMargin, HorizontalMargin, ClipMarginCells * Settings.CellHeight));
+	TrianglePoints.Reserve(NumTrianglePoints);
+	ClippedPolygon.Reserve(NumTrianglePoints + BoxClipPlanes);
+	ClipScratch.Reserve(NumTrianglePoints + BoxClipPlanes);
 }
 
 bool FCustomNavSnapshotClipper::ToSnapshotVolume(const FCustomNavSolidVolume& Volume, FCustomNavSnapshotVolume& Out) const
@@ -45,7 +54,10 @@ bool FCustomNavSnapshotClipper::ToSnapshotVolume(const FCustomNavSolidVolume& Vo
 		Footprint.Emplace(Point.X, Point.Y, 0.0);
 	}
 	TArray<FVector> Polygon;
-	FCustomNavPolygonClipper::ClipToBoxXY(Footprint, ClipBounds, Polygon);
+	TArray<FVector> Scratch;
+	Polygon.Reserve(Footprint.Num() + HorizontalClipPlanes);
+	Scratch.Reserve(Footprint.Num() + HorizontalClipPlanes);
+	FCustomNavPolygonClipper::ClipToBoxXY(Footprint, ClipBounds, Polygon, Scratch);
 	if (Polygon.Num() < MinPolygonPoints)
 	{
 		return false;
@@ -91,25 +103,37 @@ void FCustomNavSnapshotClipper::AppendTriangleIndices(
 }
 
 int32 FCustomNavSnapshotClipper::AppendClippedTriangle(
-	const FVector& A, const FVector& B, const FVector& C, const uint8 Area, FCustomNavBuildSnapshot& Out) const
+	const FVector& A, const FVector& B, const FVector& C, const uint8 Area, FCustomNavBuildSnapshot& Out)
 {
 	using namespace CustomNavigationClipperPrivate;
-	const TArray<FVector> Triangle = {A, B, C};
-	TArray<FVector> Polygon;
-	FCustomNavPolygonClipper::ClipToBox(Triangle, ClipBounds, Polygon);
-	if (Polygon.Num() < MinPolygonPoints)
+	// Most triangles of a large mesh around a small region lie wholly outside it; the box test skips clipping them.
+	FBox TriangleBounds(ForceInit);
+	TriangleBounds += A;
+	TriangleBounds += B;
+	TriangleBounds += C;
+	if (!TriangleBounds.Intersect(ClipBounds))
+	{
+		return 0;
+	}
+	TrianglePoints.Reset();
+	TrianglePoints.Add(A);
+	TrianglePoints.Add(B);
+	TrianglePoints.Add(C);
+	FCustomNavPolygonClipper::ClipToBox(TrianglePoints, ClipBounds, ClippedPolygon, ClipScratch);
+	if (ClippedPolygon.Num() < MinPolygonPoints)
 	{
 		return 0;
 	}
 	const int32 Base = Out.NumVertices();
-	for (const FVector& Point : Polygon)
+	for (const FVector& Point : ClippedPolygon)
 	{
 		AppendVertex(Point, Out);
 	}
+	const FVector& First = ClippedPolygon[0];
 	int32 NumAppended = 0;
-	for (int32 Index = 1; Index + 1 < Polygon.Num(); ++Index)
+	for (int32 Index = 1; Index + 1 < ClippedPolygon.Num(); ++Index)
 	{
-		const FVector Cross = FVector::CrossProduct(Polygon[Index] - Polygon[0], Polygon[Index + 1] - Polygon[0]);
+		const FVector Cross = FVector::CrossProduct(ClippedPolygon[Index] - First, ClippedPolygon[Index + 1] - First);
 		// A sliver left by the cut is not an input error, so it is dropped without a diagnostic.
 		if (Cross.SizeSquared() < DegenerateCrossSizeSquared)
 		{

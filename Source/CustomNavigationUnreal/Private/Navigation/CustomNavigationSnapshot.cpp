@@ -330,7 +330,7 @@ namespace CustomNavigation
 		Out.TriangleAreas.Reserve(static_cast<int32>(TotalTriangles));
 		Out.Sources.Reserve(Chunks.Num());
 
-		const FCustomNavSnapshotClipper Clipper(Out.WorldBounds, Out.WorldOrigin, Settings);
+		FCustomNavSnapshotClipper Clipper(Out.WorldBounds, Out.WorldOrigin, Settings);
 		int32 DroppedDegenerate = 0;
 		for (const FCustomNavGeometryChunk& Chunk : Chunks)
 		{
