@@ -650,4 +650,72 @@ bool FCustomNavBoxShallowRampTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Obstacle-only box within step height: no walkable top, floor blocked inside and kept clear by the agent radius.
+// A box far taller than the region: clipped before Recast, so it still blocks the floor.
+// ---------------------------------------------------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavBoxObstacleOnlyTest, "CustomNavigation.Boxes.ObstacleOnly", CustomNavigationBoxTests::Flags)
+
+bool FCustomNavBoxObstacleOnlyTest::RunTest(const FString& Parameters)
+{
+	using namespace CustomNavigationBoxTests;
+	FBoxEnv Env;
+	if (!Env.Init(*this))
+	{
+		return false;
+	}
+	const FCustomNavBuildSettings Settings;
+	// 30 cm high and broad: lower than the step height, so Recast's low-hanging-obstacle filter would make its top walkable.
+	constexpr double ObstacleHalfSize = 300.0;
+	constexpr double ObstacleHalfHeight = 15.0;
+	constexpr double ObstacleTopMinZ = 20.0;
+	constexpr double ObstacleTopMaxZ = 50.0;
+	constexpr double ClearSlack = 60.0;
+	// Far beyond float->int range of Recast's height grid at 10 cm cells.
+	constexpr double TallHalfHeight = 1.0e12;
+	constexpr double TallHalfSize = 100.0;
+	const FVector2D TallCenter(-700.0, 0.0);
+
+	UBoxComponent* Floor = Env.SpawnBox(FTransform(FVector(0.0, 0.0, -10.0)), FVector(1000.0, 1000.0, 10.0));
+	TestTrue(TEXT("Floor registers"), Env.Provider->RegisterBox(Floor));
+	UBoxComponent* Tall = Env.SpawnBox(FTransform(FVector(TallCenter, 0.0)), FVector(TallHalfSize, TallHalfSize, TallHalfHeight));
+	TestTrue(TEXT("Tall box registers"), Env.Provider->RegisterBox(Tall));
+
+	const TSharedRef<FCustomNavBoxGeometryProvider> Obstacles = MakeShared<FCustomNavBoxGeometryProvider>(TEXT("Obstacles"));
+	FCustomNavBoxProviderFilter ObstacleFilter;
+	ObstacleFilter.Area = CustomNavigation::Area::Null;
+	Obstacles->SetFilter(ObstacleFilter);
+	Obstacles->SetReportsGeometryChanges(true);
+	UBoxComponent* Obstacle = Env.SpawnBox(FTransform(FVector(0.0, 0.0, ObstacleHalfHeight)),
+		FVector(ObstacleHalfSize, ObstacleHalfSize, ObstacleHalfHeight));
+	TestTrue(TEXT("Obstacle registers"), Obstacles->RegisterBox(Obstacle));
+	Env.Subsystem->RegisterGeometryProvider(Obstacles); // invalidates everything, so its pending changes do not matter
+
+	Env.RequestRegion();
+	const FCustomNavRegionMeshPtr Mesh = Env.Rebuild();
+	if (!TestTrue(FString::Printf(
+					  TEXT("Obstacles build\n%s"), *Env.Subsystem->GetRegionStatus(Env.Key).LastDiagnostics.ToString()),
+			Mesh.IsValid()))
+	{
+		return false;
+	}
+
+	TestFalse(TEXT("Obstacle-only top is not walkable"),
+		IsCovered(*Mesh, FVector2D(0.0, 0.0), ObstacleTopMinZ, ObstacleTopMaxZ));
+	TestFalse(TEXT("No floor navmesh inside the obstacle"), IsFloorWalkable(*Mesh, FVector2D(0.0, 0.0)));
+	TestFalse(TEXT("No floor navmesh near the obstacle edge"), IsFloorWalkable(*Mesh, FVector2D(ObstacleHalfSize - 20.0, 0.0)));
+	TestFalse(TEXT("Agent radius kept clear of the obstacle"),
+		IsFloorWalkable(*Mesh, FVector2D(0.0, ObstacleHalfSize + Settings.AgentRadius * 0.5)));
+	const double Clear = ObstacleHalfSize + Settings.AgentRadius + ClearSlack;
+	TestTrue(TEXT("Floor walkable at +X of the obstacle"), IsFloorWalkable(*Mesh, FVector2D(Clear, 0.0)));
+	TestTrue(TEXT("Floor walkable at +Y of the obstacle"), IsFloorWalkable(*Mesh, FVector2D(0.0, Clear)));
+	TestTrue(TEXT("Floor walkable at -Y of the obstacle"), IsFloorWalkable(*Mesh, FVector2D(0.0, -Clear)));
+
+	TestFalse(TEXT("No floor navmesh inside the tall box"), IsFloorWalkable(*Mesh, TallCenter));
+	TestTrue(TEXT("Floor walkable beside the tall box"),
+		IsFloorWalkable(*Mesh, TallCenter + FVector2D(0.0, TallHalfSize + Settings.AgentRadius + ClearSlack)));
+	return true;
+}
+
 #endif

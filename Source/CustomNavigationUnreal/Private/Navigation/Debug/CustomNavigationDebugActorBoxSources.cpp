@@ -57,6 +57,7 @@ void ACustomNavigationDebugActor::UnregisterBoxComponent(UBoxComponent* Box)
 
 void ACustomNavigationDebugActor::RefreshBoxSources(UCustomNavigationWorldSubsystem& Subsystem)
 {
+	CompactRuntimeBoxes();
 	TSet<UBoxComponent*> WantedBoxes;
 	CollectWantedBoxes(WantedBoxes);
 	if (WantedBoxes.Num() == 0 && !BoxProvider.IsValid())
@@ -84,6 +85,17 @@ void ACustomNavigationDebugActor::RefreshBoxSources(UCustomNavigationWorldSubsys
 		return;
 	}
 	InvalidateChangedBoxes(Subsystem);
+}
+
+void ACustomNavigationDebugActor::CompactRuntimeBoxes()
+{
+	for (int32 Index = RuntimeBoxes.Num() - 1; Index >= 0; --Index)
+	{
+		if (!RuntimeBoxes[Index].IsValid())
+		{
+			RuntimeBoxes.RemoveAtSwap(Index);
+		}
+	}
 }
 
 void ACustomNavigationDebugActor::CollectWantedBoxes(TSet<UBoxComponent*>& OutBoxes) const
@@ -155,6 +167,22 @@ void ACustomNavigationDebugActor::ReleaseBoxProvider(UCustomNavigationWorldSubsy
 	}
 	BoxProviderHandle.Reset();
 	BoxProvider.Reset();
+}
+
+void ACustomNavigationDebugActor::SetAutoDetectBoxChanges(const bool bInAutoDetect)
+{
+	bAutoDetectBoxChanges = bInAutoDetect;
+	if (BoxProvider.IsValid())
+	{
+		BoxProvider->SetReportsGeometryChanges(bAutoDetectBoxChanges);
+	}
+	UpdateTickInterval();
+}
+
+void ACustomNavigationDebugActor::SetBoxPollInterval(const float InInterval)
+{
+	BoxPollInterval = FMath::Max(0.f, InInterval);
+	UpdateTickInterval();
 }
 
 void ACustomNavigationDebugActor::UpdateTickInterval()

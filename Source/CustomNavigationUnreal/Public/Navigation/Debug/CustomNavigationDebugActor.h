@@ -86,14 +86,26 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Custom Navigation|Boxes")
 	FCustomNavBoxProviderFilter BoxFilter;
 
-	/** Checks the boxes every BoxPollInterval seconds (also in the editor) and rebuilds when one moved, was resized or destroyed. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Custom Navigation|Boxes")
+	/**
+	 * Checks the boxes every BoxPollInterval seconds (also in the editor) and rebuilds when one moved, was resized or
+	 * destroyed. Blueprint writes go through SetAutoDetectBoxChanges, so polling starts and stops at once.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, BlueprintSetter = SetAutoDetectBoxChanges,
+		Category = "Custom Navigation|Boxes")
 	bool bAutoDetectBoxChanges = true;
 
-	/** Seconds between box checks; 0 = every frame. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Custom Navigation|Boxes",
-		meta = (ClampMin = "0.0", EditCondition = "bAutoDetectBoxChanges"))
+	/** Seconds between box checks; 0 = every frame. Blueprint writes go through SetBoxPollInterval. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, BlueprintSetter = SetBoxPollInterval,
+		Category = "Custom Navigation|Boxes", meta = (ClampMin = "0.0", EditCondition = "bAutoDetectBoxChanges"))
 	float BoxPollInterval = 0.2f;
+
+	/** Starts or stops polling the boxes and tells the provider whether its changes are reported. */
+	UFUNCTION(BlueprintSetter)
+	void SetAutoDetectBoxChanges(bool bInAutoDetect);
+
+	/** Changes the time between box checks; negative values count as 0. */
+	UFUNCTION(BlueprintSetter)
+	void SetBoxPollInterval(float InInterval);
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Custom Navigation")
 	bool bBuildOnBeginPlay = true;
@@ -128,6 +140,8 @@ private:
 	void HandleRegionBuildFinished(const FCustomNavRegionKey& Key, const FCustomNavRegionStatus& Status);
 	bool ShouldAutoBuildInEditor() const;
 	void RefreshBoxSources(UCustomNavigationWorldSubsystem& Subsystem);
+	/** Drops runtime boxes that were destroyed; the provider still reports their last bounds. */
+	void CompactRuntimeBoxes();
 	void CollectWantedBoxes(TSet<UBoxComponent*>& OutBoxes) const;
 	void SyncBoxRegistrations(const TSet<UBoxComponent*>& WantedBoxes);
 	void InvalidateChangedBoxes(UCustomNavigationWorldSubsystem& Subsystem);

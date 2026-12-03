@@ -98,17 +98,25 @@ namespace CustomNavigationPrivate
 	};
 
 	/**
-	 * Removes walkable spans inside closed solids. The prism starts one cell below the solid, so the floor it stands on is
-	 * caught despite rasterization rounding, and ends two cells below its top, so the top surface stays walkable.
+	 * Removes walkable spans inside closed solids whose bSolidTop equals bSolidTops. The prism starts one cell below the
+	 * solid, so the floor it stands on is caught despite rasterization rounding. It ends two cells below the top, so the
+	 * top surface stays walkable, or one cell above it for solid tops, so the top surface goes too. The snapshot already
+	 * clipped every solid to the region, so the bounds are safe for Recast's float->int casts.
 	 */
-	static void MarkSolidVolumes(rcContext& Context, const TArray<FCustomNavSnapshotVolume>& Volumes, const float CellHeight, rcCompactHeightfield& Chf)
+	static void MarkSolidVolumes(rcContext& Context, const TArray<FCustomNavSnapshotVolume>& Volumes, const bool bSolidTops,
+	                             const float CellHeight, rcCompactHeightfield& Chf)
 	{
 		static constexpr float BottomPaddingCells = 1.f;
 		static constexpr float TopKeepCells = 2.f;
+		static constexpr float SolidTopPaddingCells = 1.f;
 		for (const FCustomNavSnapshotVolume& Volume : Volumes)
 		{
+			if (Volume.bSolidTop != bSolidTops)
+			{
+				continue;
+			}
 			const float MinY = Volume.MinY - BottomPaddingCells * CellHeight;
-			const float MaxY = Volume.MaxY - TopKeepCells * CellHeight;
+			const float MaxY = Volume.bSolidTop ? Volume.MaxY + SolidTopPaddingCells * CellHeight : Volume.MaxY - TopKeepCells * CellHeight;
 			if (MaxY < MinY)
 			{
 				continue;
@@ -383,6 +391,13 @@ FCustomNavBuildResult FCustomNavRecastBuilder::Build(const FCustomNavBuildSnapsh
 		return Finish(ECustomNavBuildStatus::Cancelled);
 	}
 
+	// 5b. Solids with removed tops (obstacle-only boxes): before erosion, so the agent radius is kept away from them
+	if (Snapshot.SolidVolumes.Num() > 0)
+	{
+		FStageScope Scope(Timings, Ctx, StageSolidVolumes);
+		MarkSolidVolumes(Ctx, Snapshot.SolidVolumes, true, S.CellHeight, *Chf);
+	}
+
 	// 6. Erode by agent radius
 	{
 		FStageScope Scope(Timings, Ctx, StageErode);
@@ -400,7 +415,7 @@ FCustomNavBuildResult FCustomNavRecastBuilder::Build(const FCustomNavBuildSnapsh
 	if (Snapshot.SolidVolumes.Num() > 0)
 	{
 		FStageScope Scope(Timings, Ctx, StageSolidVolumes);
-		MarkSolidVolumes(Ctx, Snapshot.SolidVolumes, S.CellHeight, *Chf);
+		MarkSolidVolumes(Ctx, Snapshot.SolidVolumes, false, S.CellHeight, *Chf);
 	}
 
 	// 7. Distance field + watershed regions

@@ -17,6 +17,8 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavSnapshotVolume
 	float MinY = 0.f;
 	/** Top of the solid along Recast Y [cm]. */
 	float MaxY = 0.f;
+	/** The top surface is removed too (see FCustomNavSolidVolume::bSolidTop). */
+	bool bSolidTop = false;
 
 	int32 NumFootprintVertices() const { return Footprint.Num() / 3; }
 };

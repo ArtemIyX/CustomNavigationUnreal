@@ -42,20 +42,74 @@ namespace CustomNavigationPrivate
 		return true;
 	}
 
-	static FCustomNavSnapshotVolume ToSnapshotVolume(const FCustomNavSolidVolume& Volume, const FVector& Origin)
+	/** Cells of slack around the region kept when a solid is clipped; covers the padding MarkSolidVolumes adds. */
+	static constexpr double VolumeClipMarginCells = 4.0;
+
+	/** One Sutherland-Hodgman step: keeps the part of a convex polygon with Point[Axis] <= Limit (or >= with bKeepAbove). */
+	static void ClipPolygonToAxis(const TArray<FVector2D>& In, const int32 Axis, const double Limit, const bool bKeepAbove, TArray<FVector2D>& Out)
 	{
-		FCustomNavSnapshotVolume Out;
-		Out.Footprint.Reserve(Volume.Footprint.Num() * 3);
-		for (const FVector2D& Point : Volume.Footprint)
+		Out.Reset();
+		const int32 Num = In.Num();
+		for (int32 Index = 0; Index < Num; ++Index)
+		{
+			const FVector2D& A = In[Index];
+			const FVector2D& B = In[(Index + 1) % Num];
+			const double DistA = bKeepAbove ? A[Axis] - Limit : Limit - A[Axis];
+			const double DistB = bKeepAbove ? B[Axis] - Limit : Limit - B[Axis];
+			if (DistA >= 0.0)
+			{
+				Out.Add(A);
+			}
+			if ((DistA >= 0.0) != (DistB >= 0.0))
+			{
+				const double T = DistA / (DistA - DistB);
+				FVector2D Cut = A + (B - A) * T;
+				Cut[Axis] = Limit; // exact on the clip line
+				Out.Add(Cut);
+			}
+		}
+	}
+
+	/**
+	 * Clips a solid to the region (plus a few cells) in double precision and converts it to Recast space. Recast turns
+	 * the prism bounds into grid indices with unchecked float->int casts, so a huge solid must never reach it as it is.
+	 * Returns false if nothing of the solid is near the region.
+	 */
+	static bool ToSnapshotVolume(const FCustomNavSolidVolume& Volume, const FBox& Bounds, const FVector& Origin, const double Margin,
+	                             FCustomNavSnapshotVolume& Out)
+	{
+		const FBox Clip = Bounds.ExpandBy(Margin);
+		const double MinZ = FMath::Max(Volume.MinZ, Clip.Min.Z);
+		const double MaxZ = FMath::Min(Volume.MaxZ, Clip.Max.Z);
+		if (MaxZ < MinZ)
+		{
+			return false;
+		}
+		TArray<FVector2D> Polygon = Volume.Footprint;
+		TArray<FVector2D> Scratch;
+		static constexpr int32 AxisX = 0;
+		static constexpr int32 AxisY = 1;
+		ClipPolygonToAxis(Polygon, AxisX, Clip.Min.X, true, Scratch);
+		ClipPolygonToAxis(Scratch, AxisX, Clip.Max.X, false, Polygon);
+		ClipPolygonToAxis(Polygon, AxisY, Clip.Min.Y, true, Scratch);
+		ClipPolygonToAxis(Scratch, AxisY, Clip.Max.Y, false, Polygon);
+		if (Polygon.Num() < MinFootprintPoints)
+		{
+			return false;
+		}
+
+		Out.Footprint.Reset(Polygon.Num() * 3);
+		for (const FVector2D& Point : Polygon)
 		{
 			const FVector3f R = CustomNavigation::WorldToRecast(FVector(Point.X, Point.Y, Origin.Z), Origin);
 			Out.Footprint.Add(R.X);
 			Out.Footprint.Add(0.f);
 			Out.Footprint.Add(R.Z);
 		}
-		Out.MinY = static_cast<float>(Volume.MinZ - Origin.Z);
-		Out.MaxY = static_cast<float>(Volume.MaxZ - Origin.Z);
-		return Out;
+		Out.MinY = static_cast<float>(MinZ - Origin.Z);
+		Out.MaxY = static_cast<float>(MaxZ - Origin.Z);
+		Out.bSolidTop = Volume.bSolidTop;
+		return true;
 	}
 }
 
@@ -345,12 +399,17 @@ namespace CustomNavigation
 		Out.TriangleAreas.Reserve(static_cast<int32>(TotalTriangles));
 		Out.Sources.Reserve(Chunks.Num());
 
+		const double VolumeClipMargin = VolumeClipMarginCells * FMath::Max(Settings.CellSize, Settings.CellHeight);
 		int32 DroppedDegenerate = 0;
 		for (const FCustomNavGeometryChunk& Chunk : Chunks)
 		{
 			for (const FCustomNavSolidVolume& Volume : Chunk.SolidVolumes)
 			{
-				Out.SolidVolumes.Add(ToSnapshotVolume(Volume, Out.WorldOrigin));
+				FCustomNavSnapshotVolume SnapshotVolume;
+				if (ToSnapshotVolume(Volume, Out.WorldBounds, Out.WorldOrigin, VolumeClipMargin, SnapshotVolume))
+				{
+					Out.SolidVolumes.Add(MoveTemp(SnapshotVolume));
+				}
 			}
 			const int32 NumTris = Chunk.Indices.Num() / 3;
 			if (NumTris == 0)

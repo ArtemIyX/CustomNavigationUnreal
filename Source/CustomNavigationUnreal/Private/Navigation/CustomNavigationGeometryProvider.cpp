@@ -174,6 +174,9 @@ bool FCustomNavGeometryCollector::AddOrientedBox(const FCustomNavSourceKey& Key,
 	FCustomNavSolidVolume Volume;
 	if (FCustomNavBoxGeometry::MakeSolidVolume(BoxToWorld, Extent, Volume))
 	{
+		// An obstacle-only box must not get a walkable top: Recast's low-hanging-obstacle filter would make a low top
+		// walkable again, and a normal solid volume keeps its top.
+		Volume.bSolidTop = Area == CustomNavigation::Area::Null;
 		Volumes.Add(MoveTemp(Volume));
 	}
 	return AddChunkWithVolumes(Key, Revision, Vertices, Indices, Areas, Volumes);
@@ -363,6 +366,6 @@ FString FCustomNavHardcodedGeometryProvider::GetDebugName() const
 bool FCustomNavSolidVolume::Equals(const FCustomNavSolidVolume& Other) const
 {
 	// Bitwise, like the triangle payload: equal means exactly the same data.
-	return MinZ == Other.MinZ && MaxZ == Other.MaxZ && Footprint.Num() == Other.Footprint.Num()
+	return MinZ == Other.MinZ && MaxZ == Other.MaxZ && bSolidTop == Other.bSolidTop && Footprint.Num() == Other.Footprint.Num()
 		&& FMemory::Memcmp(Footprint.GetData(), Other.Footprint.GetData(), Footprint.Num() * sizeof(FVector2D)) == 0;
 }

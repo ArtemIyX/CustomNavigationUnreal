@@ -9,7 +9,7 @@
  *
  * Recast rasterizes surfaces, not volumes: a floor that runs under a closed box stays walkable inside it, with the box
  * top as its ceiling. Walkable spans whose surface lies inside the prism are removed after erosion, so the inside of
- * the solid never becomes navmesh. The top surface of the solid itself stays walkable.
+ * the solid never becomes navmesh. The top surface of the solid itself stays walkable, unless bSolidTop is set.
  */
 struct CUSTOMNAVIGATIONUNREAL_API FCustomNavSolidVolume
 {
@@ -19,6 +19,11 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavSolidVolume
 	double MinZ = 0.0;
 	/** Top of the solid [cm]. */
 	double MaxZ = 0.0;
+	/**
+	 * The top surface is removed too, and the floor around the solid keeps the agent radius away from it, as around
+	 * a wall. Set for obstacle-only boxes, whose top would otherwise become walkable when it is within step height.
+	 */
+	bool bSolidTop = false;
 
 	bool Equals(const FCustomNavSolidVolume& Other) const;
 };
