@@ -51,7 +51,8 @@ struct FCustomNavBuildCompletionQueue
  *
  * Pure function: touches only the snapshot, its own Recast allocations and a per-build rcContext.
  * Safe to call from any thread, and concurrently with other builds (no global Recast state is changed).
- * Cancellation is checked between stages; a stage already running is not interrupted.
+ * Cancellation is checked between stages, and once per row of cells while solid tops are marked, since that pass can
+ * cover the whole grid; any other stage runs to its end once started.
  */
 class CUSTOMNAVIGATIONUNREAL_API FCustomNavRecastBuilder
 {

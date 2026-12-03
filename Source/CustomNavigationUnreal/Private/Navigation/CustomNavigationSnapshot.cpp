@@ -1,6 +1,7 @@
 // Created by Stalker7274
 
 #include "Navigation/Internal/CustomNavigationSnapshot.h"
+#include "Navigation/CustomNavigationSnapshotClipper.h"
 
 namespace CustomNavigationPrivate
 {
@@ -22,6 +23,24 @@ namespace CustomNavigationPrivate
 	static bool IsFiniteVector(const FVector& V)
 	{
 		return FMath::IsFinite(V.X) && FMath::IsFinite(V.Y) && FMath::IsFinite(V.Z);
+	}
+
+	static constexpr int32 MinFootprintPoints = 3;
+
+	static bool IsValidVolume(const FCustomNavSolidVolume& Volume)
+	{
+		if (Volume.Footprint.Num() < MinFootprintPoints || !FMath::IsFinite(Volume.MinZ) || !FMath::IsFinite(Volume.MaxZ) || Volume.MaxZ < Volume.MinZ)
+		{
+			return false;
+		}
+		for (const FVector2D& Point : Volume.Footprint)
+		{
+			if (!FMath::IsFinite(Point.X) || !FMath::IsFinite(Point.Y))
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 }
 
@@ -259,6 +278,14 @@ namespace CustomNavigation
 					                  FString::Printf(TEXT("Vertex %d is not finite"), VertIndex), Source);
 				}
 			}
+			for (int32 VolumeIndex = 0; VolumeIndex < Chunk.SolidVolumes.Num(); ++VolumeIndex)
+			{
+				if (!IsValidVolume(Chunk.SolidVolumes[VolumeIndex]))
+				{
+					Diagnostics.Error(ECustomNavDiagnosticCode::InvalidSolidVolume, StageValidate,
+					                  FString::Printf(TEXT("Solid volume %d is malformed"), VolumeIndex), Source);
+				}
+			}
 			for (int32 i = 0; i < Chunk.Indices.Num(); ++i)
 			{
 				const int32 Index = Chunk.Indices[i];
@@ -303,9 +330,18 @@ namespace CustomNavigation
 		Out.TriangleAreas.Reserve(static_cast<int32>(TotalTriangles));
 		Out.Sources.Reserve(Chunks.Num());
 
+		FCustomNavSnapshotClipper Clipper(Out.WorldBounds, Out.WorldOrigin, Settings);
 		int32 DroppedDegenerate = 0;
 		for (const FCustomNavGeometryChunk& Chunk : Chunks)
 		{
+			for (const FCustomNavSolidVolume& Volume : Chunk.SolidVolumes)
+			{
+				FCustomNavSnapshotVolume SnapshotVolume;
+				if (Clipper.ToSnapshotVolume(Volume, SnapshotVolume))
+				{
+					Out.SolidVolumes.Add(MoveTemp(SnapshotVolume));
+				}
+			}
 			const int32 NumTris = Chunk.Indices.Num() / 3;
 			if (NumTris == 0)
 			{
@@ -314,10 +350,7 @@ namespace CustomNavigation
 			const int32 Base = Out.NumVertices();
 			for (const FVector& V : Chunk.Vertices)
 			{
-				const FVector3f R = WorldToRecast(V, Out.WorldOrigin);
-				Out.Vertices.Add(R.X);
-				Out.Vertices.Add(R.Y);
-				Out.Vertices.Add(R.Z);
+				Clipper.AppendVertex(V, Out);
 			}
 
 			int32 KeptInChunk = 0;
@@ -336,12 +369,17 @@ namespace CustomNavigation
 					                    Chunk.Key.ToString(), TriIndex);
 					continue;
 				}
-				// Axis swap mirrors the space: (A, B, C) -> (A, C, B) keeps "up" faces up.
-				Out.Indices.Add(Base + IA);
-				Out.Indices.Add(Base + IC);
-				Out.Indices.Add(Base + IB);
-				Out.TriangleAreas.Add(Chunk.TriangleAreas.Num() ? Chunk.TriangleAreas[TriIndex] : CustomNavigation::Area::Walkable);
-				++KeptInChunk;
+				const uint8 Area = Chunk.TriangleAreas.Num() ? Chunk.TriangleAreas[TriIndex] : CustomNavigation::Area::Walkable;
+				const FVector& A = Chunk.Vertices[IA];
+				const FVector& B = Chunk.Vertices[IB];
+				const FVector& C = Chunk.Vertices[IC];
+				if (Clipper.IsInside(A) && Clipper.IsInside(B) && Clipper.IsInside(C))
+				{
+					FCustomNavSnapshotClipper::AppendTriangleIndices(Base + IA, Base + IB, Base + IC, Area, Out);
+					++KeptInChunk;
+					continue;
+				}
+				KeptInChunk += Clipper.AppendClippedTriangle(A, B, C, Area, Out);
 			}
 			if (KeptInChunk > 0)
 			{

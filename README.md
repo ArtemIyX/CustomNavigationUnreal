@@ -2,7 +2,7 @@
 
 Builds a Recast navmesh for a world-space volume from geometry supplied by **providers**, asynchronously, without touching Unreal's own navigation system. The result is an immutable, Unreal-space mesh (polygons and a detail mesh) that you can draw or query.
 
-Current scope: one region is built in one piece (no tiles), there is no Detour navmesh or path queries yet, and geometry comes only from registered providers. The level is not scanned.
+Current scope: one region is built in one piece (no tiles), there is no Detour navmesh or path queries yet, and geometry comes only from registered providers. The level is not scanned. A ready-made provider turns registered `UBoxComponent`s into navigation geometry (see [Box provider](#box-provider)).
 
 | Module | Type | Contents |
 |---|---|---|
@@ -18,6 +18,15 @@ Current scope: one region is built in one piece (no tiles), there is no Detour n
 4. `LastBuildSummary` (Details panel) shows the outcome, polygon count, warnings and the first error.
 
 Drawing uses `UCustomNavigationDebugComponent` (a `UDebugDrawComponent`). Like the engine navmesh, it follows the **Navigation** show flag: press `P` in an editor viewport (in PIE or game, use the `show Navigation` console command). Set `bAlwaysDraw` on the component to ignore the flag.
+
+## Demo level
+
+Open **`/CustomNavigationUnreal/Demo/L_CustomNavigationDemo`** (Content Browser → Plugins → CustomNavigationUnreal Content → Demo; enable *Show Plugin Content* in the view options). It has:
+
+- seven `ACustomNavigationDemoBox` actors (folder *Boxes*): the floor, a straight wall, a pillar turned by 45° with a walkable top, a platform scaled ×3 along Y with a walkable top, a 30 cm step that agents can climb, a block turned by 30° and scaled 2 × 0.5, and a tilted box that shows a known limitation;
+- one `ACustomNavigationDebugActor` (*CustomNavigation*) with `bUseHardcodedTestScene` off, every box in `BoxSourceActors` and `bAlwaysDraw` on the draw component, so the navmesh is visible in the editor and in game without the Navigation show flag.
+
+Move, rotate, scale or resize a box (in the editor, in PIE or from code) and the navmesh rebuilds at the next poll (`BoxPollInterval`), after the scheduler's debounce and the build itself. In game the world settings use `GameModeBase`, so you fly its default pawn (WASD, mouse, E and Q) from a start point above the floor. `Scripts/create_demo_level.py` recreates the level (instructions at the top of the file).
 
 ## Concepts
 
@@ -166,12 +175,49 @@ Contract:
 - **Changes**: call `InvalidateGeometry(OldBounds)` and `InvalidateGeometry(NewBounds)`, or `InvalidateAll()`. Without this the subsystem never learns a mesh is out of date.
 - **`ReportsGeometryChanges()`**: return `true` only if every change to your geometry is followed by such an invalidation. The default is `false`: the provider is still used, but every build that includes it gets the warning `ProviderChangesNotReported`, and its published mesh has `bDynamicCorrectnessUnsupported = true` (valid for static geometry only).
 - A provider may call back into the subsystem from `CollectGeometry`, for example to invalidate. The subsystem re-checks its state afterwards. If the region's revision changed during collection, the collected data is dropped and collection runs again later.
-- `FCustomNavGeometryCollector` helpers: `AddBox` (12 triangles, outward winding, walkable top) and `AddPlane` (an upward rectangle).
+- `FCustomNavGeometryCollector` helpers: `AddBox` (12 triangles, outward winding, walkable top), `AddOrientedBox` (the same for a box with any transform, plus a solid volume, see [Box provider](#box-provider)) and `AddPlane` (an upward rectangle).
 
 `FCustomNavHardcodedGeometryProvider` is a ready-made provider for tests and samples:
 - Methods: `AddPlane`, `AddBox`, `AddTriangles`, `AddDefaultTestScene(Center, HalfSize)`, `Clear`, `SetFailCollection`, `SetReportsGeometryChanges` (default `true`).
 - Each `Add*` returns a part id. Ids keep increasing after `Clear()`.
 - After changing it while it is registered, call `InvalidateGeometry` or `InvalidateAll`.
+
+## Box provider
+
+`FCustomNavBoxGeometryProvider` turns explicitly registered `UBoxComponent`s into closed boxes: 8 corners from the real unscaled extent and the full component transform (location, rotation, non-uniform and mirroring scale), 12 triangles wound outward.
+
+```cpp
+#include "Navigation/CustomNavigationBoxGeometryProvider.h"
+
+TSharedRef<FCustomNavBoxGeometryProvider> Boxes = MakeShared<FCustomNavBoxGeometryProvider>(TEXT("MyBoxes"));
+Boxes->RegisterActor(SomeActor);          // every UBoxComponent of the actor
+Boxes->RegisterBox(SomeBoxComponent);     // or one component
+Boxes->SetReportsGeometryChanges(true);   // only if you really call GatherChanges after changes (below)
+Subsystem->RegisterGeometryProvider(Boxes);
+
+// After boxes were added, removed, moved, rotated, scaled or resized (or every tick: it is cheap):
+TArray<FBox> Dirty;
+if (Boxes->GatherChanges(Dirty) > 0)
+{
+	for (const FBox& Bounds : Dirty)
+	{
+		Subsystem->InvalidateGeometry(Bounds);
+	}
+}
+```
+
+- **Registration**: `RegisterBox`, `RegisterActor`, `UnregisterBox`, `UnregisterActor`, `Clear`, `IsRegistered`, `NumBoxes`, `GetRegisteredBoxes`. Registering `nullptr` or the same box twice returns `false`. Everything runs on the game thread; the provider holds weak pointers only.
+- **Rebuild requests**: `GatherChanges` compares every box with the state it reported last time and returns the old and the new world bounds of each change, plus the last bounds of unregistered, destroyed or filtered-out boxes. Pass them all to `InvalidateGeometry`. `CollectGeometry` also records the state it captured as reported: if a box changed after the last `GatherChanges`, the old and new bounds are queued and returned by the next `GatherChanges`, so a region that does not contain the box any more is still rebuilt. The queue holds at most 256 bounds (a moved box queues two); beyond that it is merged into one bounding box. When a build captured a state newer than the last poll, the next `GatherChanges` returns it once more even if nothing moved since, which costs one extra rebuild. A negative `BoxExtent` component is used as its absolute value. After a world origin shift the provider moves its reported and queued bounds into the new frame instead of reporting every box as moved; the subsystem rebuilds every region anyway. Every invalidation bumps the region revision, so a build started before a change is discarded and can never be published over a newer one.
+- **Collection** copies transforms and extents into the collector on the game thread; the worker never sees a component. Each box gets the key `{Domain, object identity of the component, 0}` (the object index and its serial number, so renaming a component keeps its key and a new component with an old name gets a new one) and a revision hashed from its transform, extent and area. Boxes outside the request bounds are skipped.
+- **Invalid components** are skipped without an error: null, pending kill or being destroyed, not registered with the world (`UnregisterComponent`). Destroyed boxes are dropped from the list by the next `GatherChanges`.
+- **Filter** (`FCustomNavBoxProviderFilter`, `SetFilter`): `bSkipWithoutCollision` (default on: a box with `NoCollision` is ignored), `bSkipHiddenInGame` (default off), `Area` (area id for all box triangles, default `Walkable`).
+- **Solid volumes.** Recast only sees surfaces, so a closed box would leave a walkable island on the floor inside it. For a box with one axis vertical within numerical precision (any yaw, and 90° pitch or roll; a box tilted even by a fraction of a degree gets none), `AddOrientedBox` also records an `FCustomNavSolidVolume`: the box footprint as a vertical prism. After erosion the builder marks walkable spans inside it as null area (`rcMarkConvexPolyArea`), from one cell below the box bottom up to two cells below its top, so the floor inside is removed and the top stays walkable. A box with `Area` = `Null` (obstacle only) gets a volume with `bSolidTop`, and when it is tilted, a volume over the convex hull of its corners seen from above, from its lowest to its highest corner (this also blocks the space under its raised side): it is marked before erosion and up to one cell above its top, so its top is never walkable (Recast's low-hanging-obstacle filter would otherwise make a top within `AgentMaxClimb` walkable again) and the floor around it keeps `AgentRadius` clear, as around a wall. It is marked in every cell its footprint overlaps with positive area (the footprint clipped to the cell has a non-zero area), not with `rcMarkConvexPolyArea`, which tests only cell centres while the rasterized top covers every cell the box touches: otherwise a strip thinner than a cell, between two cell centres or centred on a cell boundary, would stay walkable. Cells that only share an edge or a corner with the footprint are left alone. When the snapshot is frozen every volume is clipped in double precision to the region plus four cells on each axis (`4 * CellSize` horizontally, `4 * CellHeight` vertically; footprint by Sutherland–Hodgman, height by clamping), because Recast turns the prism bounds into grid indices with unchecked float→int casts; a volume that does not reach the region is dropped. Triangles are clipped to the same bounds for the same reason (the rasterizer casts triangle bounds the same way): a triangle with a corner outside is cut against the six planes in double precision and appended as a fan with its own vertices and the same winding; slivers left by the cut are dropped silently, and the unused corners outside are clamped to the bounds. A malformed volume fails validation with `InvalidSolidVolume`.
+
+### Debug drawing and the debug actor
+
+`ACustomNavigationDebugActor` can use the box provider instead of (or together with) its hardcoded scene: add actors to `BoxSourceActors`, or call `RegisterBoxActor`, `UnregisterBoxActor`, `RegisterBoxComponent`, `UnregisterBoxComponent` from code or Blueprint. With `bAutoDetectBoxChanges` the actor polls the boxes every `BoxPollInterval` seconds (also in the editor viewport) and invalidates only the changed area. Blueprint writes to `bAutoDetectBoxChanges` and `BoxPollInterval` go through `SetAutoDetectBoxChanges` and `SetBoxPollInterval`, so polling starts, stops or changes its interval at once. Destroyed boxes registered with `RegisterBoxComponent` are dropped from the actor's list at the next refresh. When the actor has no boxes left it unregisters its box provider (which rebuilds the regions the boxes were in) and registers a new one when boxes come back, so an empty provider never adds `ProviderChangesNotReported` to builds while `bAutoDetectBoxChanges` is off. Boxes and actors from another world (for example another PIE instance) are ignored, and the actor's own build volume is never registered as a box. Drawing is toggled with the **Navigation** show flag (`P` in the editor, `show Navigation` in game) or permanently with `bAlwaysDraw` on its `DebugDraw` component.
+
+`ACustomNavigationDemoBox` is a box component plus a cube mesh that follows its extent, tinted by `Color`. Use it to try things out; `SetBoxExtent` resizes both.
 
 ## Threads and lifetime
 
@@ -197,7 +243,7 @@ Contract:
   - the build was cancelled.
 
   Only a result for the current revision is published.
-- **Cancellation is cooperative.** It is checked between Recast stages, never in the middle of one.
+- **Cancellation is cooperative.** It is checked between Recast stages, and once per row of cells while solid tops are marked, because that pass can cover the whole grid; a build cancelled there stops before erosion. No other stage is interrupted once started.
 - **Teardown**: `Deinitialize` cancels jobs, stops the ticker, drops its reference to the completion queue and clears everything. A job that finishes later pushes into a queue only it still references, and the result is freed with the job, even if the subsystem was already garbage collected. Module shutdown stops the build thread and waits for the running job, because it executes this module's code; queued jobs are dropped unrun.
 - The global Recast allocator and logging are not changed. Recast messages go to the build's diagnostics through a per-build `rcContext`.
 
@@ -261,6 +307,7 @@ Validation runs on the game thread before any worker is launched. Each failure y
 | `BadAreaCount` | The area array size does not match the triangle count. |
 | `InvalidAreaId` | An area id is above 63. |
 | `TooManyVertices`, `TooManyTriangles` | The input exceeds `MaxInputVertices` or `MaxInputTriangles`. |
+| `InvalidSolidVolume` | A solid volume is malformed (too few footprint points, a non-finite value, or a top below its bottom). |
 
 Not every problem fails validation:
 - Degenerate triangles are dropped with a `DegenerateTriangleDropped` warning.
@@ -281,9 +328,12 @@ Not every problem fails validation:
 | `Settings` | `FCustomNavBuildSettings` for the request. |
 | `bUseHardcodedTestScene`, `TestSceneHalfSize` | Built-in test provider; a half size of 0 means 90 % of the volume. |
 | `bBuildOnBeginPlay`, `bAutoRebuildInEditor` | When builds happen automatically: on BeginPlay in game worlds; in editor worlds on level load, placement, move and property change. An unchanged scene and an identical request start no new build. |
+| `BoxSourceActors` | Actors whose `UBoxComponent`s are navigation geometry (the actor's own `BuildVolume` never is). |
+| `BoxFilter` | `FCustomNavBoxProviderFilter` for those boxes. |
+| `bAutoDetectBoxChanges`, `BoxPollInterval` | Poll the boxes and rebuild only the changed area; when off, changes are picked up by `BuildNavigation()` only. |
 | `LastBuildSummary` | Result of the last finished build. |
 
-Each actor registers its test provider under its own domain (`DebugActor_<path>`), so several actors never conflict. `EndPlay` and `Destroyed` unregister the provider and remove the region.
+Each actor registers its test provider under its own domain (`DebugActor_<path>`, boxes under `DebugBoxes_<path>`), so several actors never conflict. `EndPlay` and `Destroyed` unregister the provider and remove the region.
 
 `UCustomNavigationDebugComponent` can be used on its own: call `SetMesh(Mesh)`.
 - Properties: `bDrawFill`, `bDrawPolygonEdges`, `bPreferDetailMesh`, `DrawOffsetZ`, `FillAlpha`, `EdgeColor`, `bAlwaysDraw`.
@@ -299,12 +349,16 @@ Close the editor, build the editor target, then run:
 
 | Test | Covers |
 |---|---|
-| `CustomNavigation.Build.Coordinates` | Axis swap, round trip, winding after the rewind |
+| `CustomNavigation.Build.Coordinates` | Axis swap, round trip, winding after the rewind; a solid far taller than the region with 1000 cm × 1 cm cells is clipped to within four height cells of it; a floor 6·10⁹ cm long has every snapshot vertex within four cells of the region and still builds |
 | `CustomNavigation.Build.Validation` | Every validation code, degenerate handling, bounded diagnostics |
 | `CustomNavigation.Build.Collector` | Duplicate, priority and conflict rules |
 | `CustomNavigation.Build.Limits` | Erosion radius 127 cells builds with real clearance, 128 is rejected; `DetailSampleDistance = 0` builds a detail mesh; an axis over 65535 cells is rejected even within the cell budget; an axis that float rounding turns into 65536 cells is rejected by the worker; a grid over 2147483647 cells is rejected; agent height 255 cells builds a connected mesh, 256 is rejected by validation and by the worker |
 | `CustomNavigation.Build.Capacity` | 63 stacked floors build with the top floor present, 64 fail; two floors over a 2947 × 2947 grid exceed 16777216 walkable spans (needs about 350 MB); 33124 separate islands exceed 32767 regions. Each failure is `InvalidInput` with `OutputTooLarge` |
 | `CustomNavigation.Build.Recast` | Plane area (erosion), CCW polygons, +Z detail mesh, far-from-origin build, downward, wall-only and null-area input, obstacle, default scene, cancellation, malformed snapshot |
+| `CustomNavigation.Build.SolidTopCost` | Floor strips over a 1024 × 1024 grid with empty columns between them, under an obstacle-only volume wider than the region and a second one over cells the first already cleared: only the floor outside the footprint stays walkable; logs the time of the solid-volume stage |
+| `CustomNavigation.Build.SolidTopMarker.Geometry` | Solid-top marking on a small grid: a strip thinner than a cell on a cell boundary clears both columns; a footprint on cell boundaries, a triangle and a footprint past the grid edge clear exactly the cells they overlap with positive area, none they only touch |
+| `CustomNavigation.Build.SolidTopMarker.Spans` | Only spans within the height range are cleared, also two in one column; one marker serves a second, smaller footprint over cells already cleared; a cancelled build stops before the first row and reports it |
+| `CustomNavigation.Build.SolidTopMarker.Cost` | A diamond over a 1024 × 1024 grid with every fourth row and column empty, then a rectangle over it: every floor cell matches an exact reference; logs the time of both |
 | `CustomNavigation.Coordinator.Publish` | Pending, building and ready; request sharing; invalidation by bounds; stale access; mesh outliving the world |
 | `CustomNavigation.Coordinator.StaleResult` | Result N discarded after a change, N+1 published, removed region not resurrected |
 | `CustomNavigation.Coordinator.Teardown` | World destroyed during a build; the job runs after the subsystem is garbage collected |
@@ -313,6 +367,12 @@ Close the editor, build the editor target, then run:
 | `CustomNavigation.Coordinator.ProviderReentry` | Provider that invalidates during collection (no loop), nested `FlushPendingBuilds`, region removed and re-created during its own collection, failure listener retrying synchronously (one attempt per pass) |
 | `CustomNavigation.Coordinator.OriginShift` | Origin shift drops published meshes, discards an in-flight build, moves bounds and provider geometry (rebuilt mesh follows by the full offset, once for a provider registered twice), already-rebased bounds submitted from the shift callback kept exactly and collected only after the shift; other worlds ignored |
 | `CustomNavigation.Coordinator.AsyncSmoke` | Real path: the job runs on the `CustomNavBuild` thread and the ticker applies the result |
+| `CustomNavigation.Boxes.Geometry` | Box corners under rotation and non-uniform scale, outward winding (also with mirroring scale), solid volume for upright and side-lying boxes, none for tilted ones, including a box pitched by 0.8° |
+| `CustomNavigation.Boxes.Provider` | Empty provider (`NoGeometry`), null and duplicate registration, change reports for add, move, resize, filter, unregister and destroy, collision filter, request bounds, unregistered and destroyed components, actor registration, source keys that survive a rename and differ for a new component with the old name, `UnregisterActor(nullptr)`, a negative extent, a world origin shift, `Clear` with more boxes than the change queue holds |
+| `CustomNavigation.Boxes.Smoke` | Floor plus a 45° obstacle and a ×3 scaled platform through the full pipeline: no floor navmesh inside the boxes, floor walkable around them, walkable tops; moving, resizing, unregistering and destroying boxes; two quick moves publish only the latest position; moving a box out of the region and back without `GatherChanges` in between still rebuilds both places |
+| `CustomNavigation.Boxes.ShallowRamp` | A long box pitched by 0.8° (no solid volume) still produces a walkable navmesh on its top surface |
+| `CustomNavigation.Boxes.ObstacleOnly` | A broad 30 cm obstacle-only box (`Area` = `Null`, lower than the step height) has no walkable top, blocks the floor inside and within `AgentRadius` of it, and leaves the floor around walkable; the same for an obstacle-only box pitched by 3°; a box 2·10¹² cm tall is clipped before Recast and still blocks the floor inside it; a 5 cm obstacle-only strip placed between two cell centres and a 0.01 cm strip centred on a cell boundary block the floor |
+| `CustomNavigation.Boxes.DebugActorProvider` | The debug actor (auto-detect off) unregisters its box provider when its last box is removed, so the next build has no `ProviderChangesNotReported` warning, and registers it again for a new box |
 | `CustomNavigation.API.*`, `CustomNavigation.Workflow.*` | Raw Recast and Detour smoke tests |
 
 Coordinator tests swap in a manual executor (`SetBuildExecutorForTesting`, `SetAutoScheduleForTesting(false)`), so the test decides exactly when jobs run (`FManualQueue::RunWorkers`) and when results are applied (`ProcessCompletedBuilds`). They also set a fake clock (`SetClockForTesting`) and zero debounce, so scheduling is deterministic.
@@ -326,4 +386,7 @@ Coordinator tests swap in a manual executor (`SetBuildExecutorForTesting`, `SetA
 - **One build per world at a time.** Under constant changes a region gets a stale mesh about every `MaxLatencySeconds`, not a current one.
 - **Vendored Recast lives in `CustomNavRecast`.** The engine's `Navmesh` module has its own Recast and Detour with the same names, so the vendored copy is wrapped in a namespace to link into one binary in monolithic (Game) builds. Code that calls it directly writes `using namespace CustomNavRecast;` or qualifies the names.
 - Actor rotation is ignored for the debug actor's volume. Only axis-aligned bounds are supported.
-- Cancellation granularity is one Recast stage.
+- **Box transforms.** A tilted box (no axis vertical, even slightly) is still a correct closed obstacle, but gets no solid volume, so a small walkable patch can remain on the floor inside it; an obstacle-only box gets a hull volume instead (see [Box provider](#box-provider)), so it never keeps a walkable top, but it also blocks walkable space under its raised side. A box under a parent with non-uniform scale and a rotated child is sheared in Unreal, which `FTransform` cannot express: the provider uses the component's `FTransform`, not the true sheared shape.
+- **Small box tops vanish.** After erosion by `AgentRadius`, a top smaller than `MinRegionAreaCells` is dropped by Recast; this is normal Recast behaviour.
+- **Box changes are polled.** The provider learns about changes only when its owner calls `GatherChanges`; the debug actor does it every `BoxPollInterval`.
+- Cancellation granularity is one Recast stage (one row of cells while solid tops are marked).

@@ -10,6 +10,7 @@
 #include "CoreMinimal.h"
 #include "Navigation/CustomNavigationTypes.h"
 #include "Navigation/CustomNavigationGeometryProvider.h"
+#include "Navigation/Internal/CustomNavigationSnapshotVolume.h"
 
 /** Everything that must match for a completion to be published. */
 struct CUSTOMNAVIGATIONUNREAL_API FCustomNavBuildToken
@@ -59,6 +60,9 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavBuildSnapshot
 	/** One area id per triangle (always filled; defaults to CustomNavigation::Area::Walkable). */
 	TArray<uint8> TriangleAreas;
 
+	/** Closed solids; walkable spans inside them are removed (solid tops before erosion, the others after it). */
+	TArray<FCustomNavSnapshotVolume> SolidVolumes;
+
 	/** Source keys and revisions that went into this snapshot (diagnostics only). */
 	TArray<TPair<FCustomNavSourceKey, uint64>> Sources;
 
@@ -86,7 +90,7 @@ namespace CustomNavigation
 	 * Validates collected chunks and freezes them into a snapshot (game thread).
 	 *
 	 * Rejects (returns InvalidInput): bad bounds or settings, non-finite vertices, index count not a multiple of 3,
-	 * out-of-range indices, wrong area count, area id > 63, too many vertices/triangles, too large grid.
+	 * out-of-range indices, wrong area count, area id > 63, too many vertices/triangles, too large grid, malformed solid volumes.
 	 * Returns NoGeometry when nothing usable is left.
 	 * Degenerate triangles (repeated index or ~zero area) are dropped with a Warning; Recast cannot use them anyway.
 	 *

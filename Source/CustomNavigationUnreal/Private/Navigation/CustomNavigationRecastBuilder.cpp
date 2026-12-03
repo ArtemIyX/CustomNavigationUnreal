@@ -1,6 +1,7 @@
 // Created by Stalker7274
 
 #include "Navigation/Internal/CustomNavigationRecastBuilder.h"
+#include "Navigation/Internal/CustomNavigationSolidTopMarker.h"
 #include "HAL/PlatformTime.h"
 #include "Algo/Reverse.h"
 
@@ -19,6 +20,7 @@ namespace CustomNavigationPrivate
 	static const FName StageFilter(TEXT("Filter"));
 	static const FName StageCompact(TEXT("CompactHeightfield"));
 	static const FName StageErode(TEXT("Erode"));
+	static const FName StageSolidVolumes(TEXT("SolidVolumes"));
 	static const FName StageDistanceField(TEXT("DistanceField"));
 	static const FName StageRegions(TEXT("Regions"));
 	static const FName StageContours(TEXT("Contours"));
@@ -95,6 +97,56 @@ namespace CustomNavigationPrivate
 		FName Stage;
 		double Start;
 	};
+
+	/** Solid prisms start one cell below the solid, so the floor it stands on is caught despite rasterization rounding. */
+	static constexpr float SolidBottomPaddingCells = 1.f;
+
+	/**
+	 * Removes the walkable spans inside solid-top volumes (obstacle-only boxes) in every cell their footprint overlaps
+	 * (see FCustomNavSolidTopMarker). The prism ends one cell above the top, so the top surface goes too. Returns false
+	 * when the build is cancelled part way.
+	 */
+	[[nodiscard]] static bool MarkSolidTopVolumes(const TArray<FCustomNavSnapshotVolume>& Volumes,
+		const FCustomNavCancellation* Cancellation, rcCompactHeightfield& Chf)
+	{
+		static constexpr float TopPaddingCells = 1.f;
+		FCustomNavSolidTopMarker Marker(Chf, Cancellation);
+		for (const FCustomNavSnapshotVolume& Volume : Volumes)
+		{
+			if (!Volume.bSolidTop)
+			{
+				continue;
+			}
+			const float MinY = Volume.MinY - SolidBottomPaddingCells * Chf.ch;
+			const float MaxY = Volume.MaxY + TopPaddingCells * Chf.ch;
+			if (!Marker.Mark(Volume, MinY, MaxY))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Removes the walkable spans inside closed solids without a solid top, by cell centre. The prism ends two cells below
+	 * the top, so the top surface stays walkable. The snapshot already clipped every solid to the region, so the bounds
+	 * are safe for Recast's float->int casts.
+	 */
+	static void MarkClosedSolidVolumes(
+		rcContext& Context, const TArray<FCustomNavSnapshotVolume>& Volumes, rcCompactHeightfield& Chf)
+	{
+		static constexpr float TopKeepCells = 2.f;
+		for (const FCustomNavSnapshotVolume& Volume : Volumes)
+		{
+			const float MinY = Volume.MinY - SolidBottomPaddingCells * Chf.ch;
+			const float MaxY = Volume.MaxY - TopKeepCells * Chf.ch;
+			if (Volume.bSolidTop || MaxY < MinY)
+			{
+				continue;
+			}
+			rcMarkConvexPolyArea(&Context, Volume.Footprint.GetData(), Volume.NumFootprintVertices(), MinY, MaxY, RC_NULL_AREA, Chf);
+		}
+	}
 
 	static double SignedAreaXY(const TArray<FVector>& Verts, const int32* Indices, int32 Count)
 	{
@@ -357,7 +409,16 @@ FCustomNavBuildResult FCustomNavRecastBuilder::Build(const FCustomNavBuildSnapsh
 	{
 		return NoWalkable(StageCompact, TEXT("No walkable spans (no upward-facing surfaces within the slope limit, or the agent does not fit)"));
 	}
-	if (IsCancelled())
+
+	// 5b. Solids with removed tops (obstacle-only boxes): before erosion, so the agent radius is kept away from them
+	bool bSolidTopsMarked = true;
+	if (Snapshot.SolidVolumes.Num() > 0)
+	{
+		FStageScope Scope(Timings, Ctx, StageSolidVolumes);
+		bSolidTopsMarked = MarkSolidTopVolumes(Snapshot.SolidVolumes, Cancellation, *Chf);
+	}
+	// A cancelled pass stops part way, so erosion must not run on its partly marked spans.
+	if (IsCancelled() || !bSolidTopsMarked)
 	{
 		return Finish(ECustomNavBuildStatus::Cancelled);
 	}
@@ -373,6 +434,13 @@ FCustomNavBuildResult FCustomNavRecastBuilder::Build(const FCustomNavBuildSnapsh
 	if (IsCancelled())
 	{
 		return Finish(ECustomNavBuildStatus::Cancelled);
+	}
+
+	// 6b. Insides of closed solids (after erosion, like Recast's convex volumes, so they do not erode the floor around them)
+	if (Snapshot.SolidVolumes.Num() > 0)
+	{
+		FStageScope Scope(Timings, Ctx, StageSolidVolumes);
+		MarkClosedSolidVolumes(Ctx, Snapshot.SolidVolumes, *Chf);
 	}
 
 	// 7. Distance field + watershed regions
