@@ -283,6 +283,44 @@ bool FCustomNavCoordinatesTest::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("Default area"), Snapshot.TriangleAreas[0], CustomNavigation::Area::Walkable);
 	TestTrue(TEXT("Recast bounds ordered"), Snapshot.RecastBoundsMin.X < Snapshot.RecastBoundsMax.X && Snapshot.RecastBoundsMin.Y < Snapshot.RecastBoundsMax.Y);
+
+	// A solid far taller than the region with wide, flat cells: the vertical clip margin follows CellHeight, not the
+	// larger CellSize, so the prism stays within a few height cells of the region.
+	{
+		constexpr float WideCellSize = 1000.f;
+		constexpr float FlatCellHeight = 1.f;
+		constexpr double SolidHalfHeight = 1.0e6;
+		constexpr double SolidHalfSize = 100.0;
+		constexpr float MarginCells = 4.f;
+		constexpr float Tolerance = 0.01f;
+		FCustomNavBuildSettings FlatSettings;
+		FlatSettings.CellSize = WideCellSize;
+		FlatSettings.CellHeight = FlatCellHeight;
+		FlatSettings.DetailSampleDistance = 0.f; // the default is below 0.9 * CellSize, which validation rejects
+		FCustomNavGeometryChunk SolidChunk = MakePlaneChunk(500.0);
+		FCustomNavSolidVolume Solid;
+		Solid.Footprint = {FVector2D(-SolidHalfSize, -SolidHalfSize), FVector2D(SolidHalfSize, -SolidHalfSize),
+		                   FVector2D(SolidHalfSize, SolidHalfSize), FVector2D(-SolidHalfSize, SolidHalfSize)};
+		Solid.MinZ = -SolidHalfHeight;
+		Solid.MaxZ = SolidHalfHeight;
+		SolidChunk.SolidVolumes.Add(Solid);
+		FCustomNavBuildSnapshot FlatSnapshot;
+		FCustomNavDiagnostics FlatDiagnostics;
+		const ECustomNavBuildStatus FlatStatus =
+			CustomNavigation::BuildSnapshot(MakeToken(), TestBounds(), FlatSettings, {SolidChunk}, FlatSnapshot, FlatDiagnostics);
+		if (TestEqual(FString::Printf(TEXT("Flat-cell snapshot ok\n%s"), *FlatDiagnostics.ToString()), FlatStatus, ECustomNavBuildStatus::Success)
+			&& TestEqual(TEXT("Tall solid kept"), FlatSnapshot.SolidVolumes.Num(), 1))
+		{
+			const FCustomNavSnapshotVolume& Clipped = FlatSnapshot.SolidVolumes[0];
+			const float MaxAllowedY = FlatSnapshot.RecastBoundsMax.Y + MarginCells * FlatCellHeight + Tolerance;
+			const float MinAllowedY = FlatSnapshot.RecastBoundsMin.Y - MarginCells * FlatCellHeight - Tolerance;
+			TestTrue(FString::Printf(TEXT("Solid top clipped to a few height cells (%f <= %f)"), Clipped.MaxY, MaxAllowedY),
+				Clipped.MaxY <= MaxAllowedY);
+			TestTrue(FString::Printf(TEXT("Solid bottom clipped to a few height cells (%f >= %f)"), Clipped.MinY, MinAllowedY),
+				Clipped.MinY >= MinAllowedY);
+			TestEqual(TEXT("Footprint inside the region is kept"), Clipped.NumFootprintVertices(), Solid.Footprint.Num());
+		}
+	}
 	return true;
 }
 

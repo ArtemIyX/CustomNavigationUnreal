@@ -42,7 +42,11 @@ namespace CustomNavigationPrivate
 		return true;
 	}
 
-	/** Cells of slack around the region kept when a solid is clipped; covers the padding MarkSolidVolumes adds. */
+	/**
+	 * Cells of slack around the region kept when a solid is clipped; covers the padding MarkSolidVolumes adds. Applied
+	 * per axis (CellSize horizontally, CellHeight vertically): one shared margin from the larger cell would still let a
+	 * solid reach billions of height cells when CellSize is huge and CellHeight small.
+	 */
 	static constexpr double VolumeClipMarginCells = 4.0;
 
 	/** One Sutherland-Hodgman step: keeps the part of a convex polygon with Point[Axis] <= Limit (or >= with bKeepAbove). */
@@ -75,7 +79,7 @@ namespace CustomNavigationPrivate
 	 * the prism bounds into grid indices with unchecked float->int casts, so a huge solid must never reach it as it is.
 	 * Returns false if nothing of the solid is near the region.
 	 */
-	static bool ToSnapshotVolume(const FCustomNavSolidVolume& Volume, const FBox& Bounds, const FVector& Origin, const double Margin,
+	static bool ToSnapshotVolume(const FCustomNavSolidVolume& Volume, const FBox& Bounds, const FVector& Origin, const FVector& Margin,
 	                             FCustomNavSnapshotVolume& Out)
 	{
 		const FBox Clip = Bounds.ExpandBy(Margin);
@@ -399,7 +403,8 @@ namespace CustomNavigation
 		Out.TriangleAreas.Reserve(static_cast<int32>(TotalTriangles));
 		Out.Sources.Reserve(Chunks.Num());
 
-		const double VolumeClipMargin = VolumeClipMarginCells * FMath::Max(Settings.CellSize, Settings.CellHeight);
+		const double HorizontalClipMargin = VolumeClipMarginCells * Settings.CellSize;
+		const FVector VolumeClipMargin(HorizontalClipMargin, HorizontalClipMargin, VolumeClipMarginCells * Settings.CellHeight);
 		int32 DroppedDegenerate = 0;
 		for (const FCustomNavGeometryChunk& Chunk : Chunks)
 		{
