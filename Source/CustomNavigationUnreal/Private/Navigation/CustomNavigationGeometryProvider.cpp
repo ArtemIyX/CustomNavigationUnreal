@@ -2,14 +2,33 @@
 
 #include "Navigation/CustomNavigationGeometryProvider.h"
 #include "Navigation/CustomNavigationHardcodedProvider.h"
+#include "Navigation/CustomNavigationBoxGeometry.h"
 
 namespace CustomNavigationPrivate
 {
 	static const FName StageCollect(TEXT("Collect"));
 
-	static bool PayloadEquals(const FCustomNavGeometryChunk& Chunk, TConstArrayView<FVector> Vertices, TConstArrayView<int32> Indices, TConstArrayView<uint8> Areas)
+	static bool VolumesEqual(const TArray<FCustomNavSolidVolume>& A, TConstArrayView<FCustomNavSolidVolume> B)
 	{
-		if (Chunk.Vertices.Num() != Vertices.Num() || Chunk.Indices.Num() != Indices.Num() || Chunk.TriangleAreas.Num() != Areas.Num())
+		if (A.Num() != B.Num())
+		{
+			return false;
+		}
+		for (int32 Index = 0; Index < A.Num(); ++Index)
+		{
+			if (!A[Index].Equals(B[Index]))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	static bool PayloadEquals(const FCustomNavGeometryChunk& Chunk, TConstArrayView<FVector> Vertices, TConstArrayView<int32> Indices, TConstArrayView<uint8> Areas,
+	                          TConstArrayView<FCustomNavSolidVolume> Volumes)
+	{
+		if (Chunk.Vertices.Num() != Vertices.Num() || Chunk.Indices.Num() != Indices.Num() || Chunk.TriangleAreas.Num() != Areas.Num()
+			|| !VolumesEqual(Chunk.SolidVolumes, Volumes))
 		{
 			return false;
 		}
@@ -55,6 +74,14 @@ bool FCustomNavGeometryCollector::AddChunk(const FCustomNavSourceKey& Key, uint6
                                            TConstArrayView<FVector> Vertices, TConstArrayView<int32> Indices,
                                            TConstArrayView<uint8> TriangleAreas)
 {
+	return AddChunkWithVolumes(
+		Key, Revision, Vertices, Indices, TriangleAreas, TConstArrayView<FCustomNavSolidVolume>());
+}
+
+bool FCustomNavGeometryCollector::AddChunkWithVolumes(const FCustomNavSourceKey& Key, uint64 Revision,
+	TConstArrayView<FVector> Vertices, TConstArrayView<int32> Indices, TConstArrayView<uint8> TriangleAreas,
+	TConstArrayView<FCustomNavSolidVolume> SolidVolumes)
+{
 	using namespace CustomNavigationPrivate;
 
 	if (Indices.Num() % 3 != 0)
@@ -73,7 +100,7 @@ bool FCustomNavGeometryCollector::AddChunk(const FCustomNavSourceKey& Key, uint6
 	if (const int32* ExistingIndex = ChunkIndexByKey.Find(Key))
 	{
 		FCustomNavGeometryChunk& Existing = Chunks[*ExistingIndex];
-		if (Existing.Revision == Revision && PayloadEquals(Existing, Vertices, Indices, TriangleAreas))
+		if (Existing.Revision == Revision && PayloadEquals(Existing, Vertices, Indices, TriangleAreas, SolidVolumes))
 		{
 			Diagnostics.Add(ECustomNavDiagnosticSeverity::Info, ECustomNavDiagnosticCode::DuplicateSourceSkipped, StageCollect,
 				FString::Printf(TEXT("Identical source from %s and %s collected once"), *Existing.ProviderName, *CurrentProviderName), Key.ToString());
@@ -93,6 +120,7 @@ bool FCustomNavGeometryCollector::AddChunk(const FCustomNavSourceKey& Key, uint6
 				Existing.Vertices = TArray<FVector>(Vertices);
 				Existing.Indices = TArray<int32>(Indices);
 				Existing.TriangleAreas = TArray<uint8>(TriangleAreas);
+				Existing.SolidVolumes = TArray<FCustomNavSolidVolume>(SolidVolumes);
 				Existing.ProviderPriority = CurrentProviderPriority;
 				Existing.ProviderName = CurrentProviderName;
 			}
@@ -112,6 +140,7 @@ bool FCustomNavGeometryCollector::AddChunk(const FCustomNavSourceKey& Key, uint6
 	Chunk.Vertices = TArray<FVector>(Vertices);
 	Chunk.Indices = TArray<int32>(Indices);
 	Chunk.TriangleAreas = TArray<uint8>(TriangleAreas);
+	Chunk.SolidVolumes = TArray<FCustomNavSolidVolume>(SolidVolumes);
 	Chunk.ProviderPriority = CurrentProviderPriority;
 	Chunk.ProviderName = CurrentProviderName;
 	ChunkIndexByKey.Add(Key, Chunks.Num() - 1);
@@ -129,6 +158,31 @@ bool FCustomNavGeometryCollector::AddBox(const FCustomNavSourceKey& Key, uint64 
 		Areas.Init(Area, Indices.Num() / 3);
 	}
 	return AddChunk(Key, Revision, Vertices, Indices, Areas);
+}
+
+bool FCustomNavGeometryCollector::AddOrientedBox(const FCustomNavSourceKey& Key, uint64 Revision, const FTransform& BoxToWorld, const FVector& Extent, uint8 Area)
+{
+	TArray<FVector> Vertices;
+	TArray<int32> Indices;
+	FCustomNavBoxGeometry::MakeTriangles(BoxToWorld, Extent, Vertices, Indices);
+	TArray<uint8> Areas;
+	if (Area != CustomNavigation::Area::Walkable)
+	{
+		Areas.Init(Area, Indices.Num() / 3);
+	}
+	TArray<FCustomNavSolidVolume> Volumes;
+	// An obstacle-only box must not get a walkable top: Recast's low-hanging-obstacle filter would make a low top
+	// walkable again, and a normal solid volume keeps its top. A tilted one has no flat top, so its hull is used.
+	const bool bIsObstacleOnly = Area == CustomNavigation::Area::Null;
+	FCustomNavSolidVolume Volume;
+	const bool bHasVolume = FCustomNavBoxGeometry::MakeSolidVolume(BoxToWorld, Extent, Volume)
+		|| (bIsObstacleOnly && FCustomNavBoxGeometry::MakeHullVolume(BoxToWorld, Extent, Volume));
+	if (bHasVolume)
+	{
+		Volume.bSolidTop = bIsObstacleOnly;
+		Volumes.Add(MoveTemp(Volume));
+	}
+	return AddChunkWithVolumes(Key, Revision, Vertices, Indices, Areas, Volumes);
 }
 
 bool FCustomNavGeometryCollector::AddPlane(const FCustomNavSourceKey& Key, uint64 Revision, const FVector& Center, const FVector2D& HalfExtent, uint8 Area)
@@ -307,4 +361,14 @@ ECustomNavCollectStatus FCustomNavHardcodedGeometryProvider::CollectGeometry(con
 FString FCustomNavHardcodedGeometryProvider::GetDebugName() const
 {
 	return FString::Printf(TEXT("Hardcoded(%s)"), *Domain.ToString());
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// FCustomNavSolidVolume
+
+bool FCustomNavSolidVolume::Equals(const FCustomNavSolidVolume& Other) const
+{
+	// Bitwise, like the triangle payload: equal means exactly the same data.
+	return MinZ == Other.MinZ && MaxZ == Other.MaxZ && bSolidTop == Other.bSolidTop && Footprint.Num() == Other.Footprint.Num()
+		&& FMemory::Memcmp(Footprint.GetData(), Other.Footprint.GetData(), Footprint.Num() * sizeof(FVector2D)) == 0;
 }

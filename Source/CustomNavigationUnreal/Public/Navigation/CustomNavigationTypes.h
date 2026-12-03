@@ -223,6 +223,8 @@ enum class ECustomNavDiagnosticCode : uint8
 	ProviderChangesNotReported,
 	/** The region kept changing for longer than MaxLatencySeconds; an older but finished build was published as stale. */
 	PublishedUnderChurn,
+	/** A solid volume has fewer than 3 footprint points, a non-finite value or MaxZ below MinZ. */
+	InvalidSolidVolume,
 };
 
 /** One diagnostic entry. Plain data, safe to copy between threads. */

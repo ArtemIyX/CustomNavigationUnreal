@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Navigation/CustomNavigationTypes.h"
+#include "Navigation/CustomNavigationSolidVolume.h"
 
 /**
  * Identity of one piece of source geometry.
@@ -49,6 +50,8 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavGeometryChunk
 	TArray<int32> Indices;
 	/** Empty = every triangle is a walkable candidate; otherwise one CustomNavigation::Area id per triangle. */
 	TArray<uint8> TriangleAreas;
+	/** Closed solids of this source whose inside must never become walkable (see FCustomNavSolidVolume). */
+	TArray<FCustomNavSolidVolume> SolidVolumes;
 	/** Priority of the provider that produced the chunk (used to resolve key conflicts). */
 	int32 ProviderPriority = 0;
 	/** Debug name of the provider that produced the chunk. */
@@ -82,6 +85,13 @@ public:
 	/** Convenience: axis-aligned box (12 triangles, outward winding, top face walkable). */
 	bool AddBox(const FCustomNavSourceKey& Key, uint64 Revision, const FBox& Box, uint8 Area = CustomNavigation::Area::Walkable);
 
+	/**
+	 * Convenience: box with any transform (rotation, non-uniform and mirroring scale), Extent unscaled as in UBoxComponent.
+	 * 12 triangles with outward winding. When one box axis is vertical, the inside of the box is also added as a solid volume.
+	 */
+	bool AddOrientedBox(const FCustomNavSourceKey& Key, uint64 Revision, const FTransform& BoxToWorld,
+		const FVector& Extent, uint8 Area = CustomNavigation::Area::Walkable);
+
 	/** Convenience: horizontal rectangle at Center.Z facing up. */
 	bool AddPlane(const FCustomNavSourceKey& Key, uint64 Revision, const FVector& Center, const FVector2D& HalfExtent, uint8 Area = CustomNavigation::Area::Walkable);
 
@@ -93,6 +103,10 @@ public:
 	void SetCurrentProvider(const FString& Name, int32 Priority) { CurrentProviderName = Name; CurrentProviderPriority = Priority; }
 
 private:
+	bool AddChunkWithVolumes(const FCustomNavSourceKey& Key, uint64 Revision, TConstArrayView<FVector> Vertices,
+		TConstArrayView<int32> Indices, TConstArrayView<uint8> TriangleAreas,
+		TConstArrayView<FCustomNavSolidVolume> SolidVolumes);
+
 	FCustomNavDiagnostics& Diagnostics;
 	TArray<FCustomNavGeometryChunk> Chunks;
 	TMap<FCustomNavSourceKey, int32> ChunkIndexByKey;
