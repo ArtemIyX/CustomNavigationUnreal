@@ -15,8 +15,9 @@ public:
 		const FTransform& BoxToWorld, const FVector& Extent, TArray<FVector>& OutVertices, TArray<int32>& OutIndices);
 
 	/**
-	 * Solid volume of the box. Only possible when one box axis is vertical (any yaw, and pitch or roll in 90 degree steps),
-	 * because the volume is a vertical prism. Returns false for tilted boxes.
+	 * Solid volume of the box. Only possible when one box axis is vertical within numerical precision (any yaw, and
+	 * pitch or roll in 90 degree steps), because the volume is a prism with a flat top. Returns false for tilted boxes,
+	 * even slightly tilted ones: on a long, shallow ramp a flat top would cut into the walkable top on the low side.
 	 */
 	[[nodiscard]] static bool MakeSolidVolume(
 		const FTransform& BoxToWorld, const FVector& Extent, FCustomNavSolidVolume& OutVolume);
@@ -27,8 +28,11 @@ public:
 private:
 	static constexpr int32 NumAxes = 3;
 	static constexpr int32 NumCorners = 8;
-	/** |axis.Z| of a unit box axis above which the axis counts as vertical. */
-	static constexpr double VerticalAxisThreshold = 1.0 - 1e-4;
+	/**
+	 * Largest horizontal length of a unit box axis that still counts as vertical: the sine of the tilt. Covers rounding
+	 * of 90 degree rotations only; 1e-6 drops 0.005 cm over 50 m, far below one height cell.
+	 */
+	static constexpr double MaxVerticalAxisTiltSine = 1e-6;
 
 	static FVector GetCornerSign(int32 Corner);
 	static int32 FindVerticalAxis(const FTransform& BoxToWorld);

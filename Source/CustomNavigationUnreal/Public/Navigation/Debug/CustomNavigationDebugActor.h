@@ -110,15 +110,16 @@ public:
 	UCustomNavigationDebugComponent* GetDebugDrawComponent() const { return DebugDraw; }
 	FCustomNavRegionKey GetRegionKey() const;
 
-protected:
-	virtual void BeginPlay() override;
-	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void PostRegisterAllComponents() override;
 	virtual void Destroyed() override;
 	virtual void ApplyWorldOffset(const FVector& InOffset, bool bWorldShift) override;
 	virtual void Tick(float DeltaSeconds) override;
 	virtual bool ShouldTickIfViewportsOnly() const override;
+
+protected:
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
 	UCustomNavigationWorldSubsystem* BindToSubsystem();
@@ -127,8 +128,8 @@ private:
 	void HandleRegionBuildFinished(const FCustomNavRegionKey& Key, const FCustomNavRegionStatus& Status);
 	bool ShouldAutoBuildInEditor() const;
 	void RefreshBoxSources(UCustomNavigationWorldSubsystem& Subsystem);
-	void CollectWantedBoxes(TArray<UBoxComponent*>& OutBoxes) const;
-	void SyncBoxRegistrations(const TArray<UBoxComponent*>& WantedBoxes);
+	void CollectWantedBoxes(TSet<UBoxComponent*>& OutBoxes) const;
+	void SyncBoxRegistrations(const TSet<UBoxComponent*>& WantedBoxes);
 	void InvalidateChangedBoxes(UCustomNavigationWorldSubsystem& Subsystem);
 	void ReleaseBoxProvider(UCustomNavigationWorldSubsystem* Subsystem);
 	void UpdateTickInterval();

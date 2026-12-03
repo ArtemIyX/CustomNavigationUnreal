@@ -13,7 +13,8 @@ ACustomNavigationDebugActor::ACustomNavigationDebugActor()
 {
 	// Ticks only to poll box sources for changes (bAutoDetectBoxChanges).
 	PrimaryActorTick.bCanEverTick = true;
-	PrimaryActorTick.bStartWithTickEnabled = true;
+	// Enabled by UpdateTickInterval once the boxes have a provider to poll.
+	PrimaryActorTick.bStartWithTickEnabled = false;
 
 	BuildVolume = CreateDefaultSubobject<UBoxComponent>(TEXT("BuildVolume"));
 	BuildVolume->SetBoxExtent(FVector(2200.0, 2200.0, 500.0));
@@ -76,6 +77,7 @@ void ACustomNavigationDebugActor::UnbindFromSubsystem()
 	TestSceneBounds = FBox(ForceInit);
 	RequestedKey = FCustomNavRegionKey();
 	TestSceneBuiltHalfSize = -1.0;
+	// Already unregistered above when the subsystem was alive; this only drops the provider.
 	ReleaseBoxProvider(nullptr);
 }
 

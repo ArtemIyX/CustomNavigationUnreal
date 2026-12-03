@@ -78,7 +78,7 @@ int32 FCustomNavBoxGeometry::FindVerticalAxis(const FTransform& BoxToWorld)
 	const FVector Axes[NumAxes] = {Rotation.GetAxisX(), Rotation.GetAxisY(), Rotation.GetAxisZ()};
 	for (int32 Axis = 0; Axis < NumAxes; ++Axis)
 	{
-		if (FMath::Abs(Axes[Axis].Z) > VerticalAxisThreshold)
+		if (FVector2D(Axes[Axis]).Size() <= MaxVerticalAxisTiltSine)
 		{
 			return Axis;
 		}

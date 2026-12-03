@@ -7,39 +7,57 @@
 
 void ACustomNavigationDebugActor::RegisterBoxActor(AActor* Actor)
 {
-	if (!IsValid(Actor) || Actor == this)
+	if (!IsValid(Actor) || Actor == this || Actor->GetWorld() != GetWorld())
 	{
 		return;
 	}
-	BoxSourceActors.AddUnique(Actor);
+	if (BoxSourceActors.Contains(Actor))
+	{
+		return;
+	}
+	// BoxSourceActors is saved: record the change for undo and mark the level dirty in the editor.
+	Modify();
+	BoxSourceActors.Add(Actor);
 	BuildNavigation();
 }
 
 void ACustomNavigationDebugActor::UnregisterBoxActor(AActor* Actor)
 {
+	if (!BoxSourceActors.Contains(Actor))
+	{
+		return;
+	}
+	Modify();
 	BoxSourceActors.Remove(Actor);
 	BuildNavigation();
 }
 
 void ACustomNavigationDebugActor::RegisterBoxComponent(UBoxComponent* Box)
 {
-	if (!IsValid(Box) || Box == BuildVolume)
+	if (!IsValid(Box) || Box == BuildVolume || Box->GetWorld() != GetWorld())
 	{
 		return;
 	}
-	RuntimeBoxes.AddUnique(Box);
+	if (RuntimeBoxes.Contains(Box))
+	{
+		return;
+	}
+	RuntimeBoxes.Add(Box);
 	BuildNavigation();
 }
 
 void ACustomNavigationDebugActor::UnregisterBoxComponent(UBoxComponent* Box)
 {
-	RuntimeBoxes.Remove(Box);
+	if (RuntimeBoxes.Remove(Box) == 0)
+	{
+		return;
+	}
 	BuildNavigation();
 }
 
 void ACustomNavigationDebugActor::RefreshBoxSources(UCustomNavigationWorldSubsystem& Subsystem)
 {
-	TArray<UBoxComponent*> WantedBoxes;
+	TSet<UBoxComponent*> WantedBoxes;
 	CollectWantedBoxes(WantedBoxes);
 	if (WantedBoxes.Num() == 0 && !BoxProvider.IsValid())
 	{
@@ -60,36 +78,40 @@ void ACustomNavigationDebugActor::RefreshBoxSources(UCustomNavigationWorldSubsys
 		BoxProviderHandle = Subsystem.RegisterGeometryProvider(BoxProvider.ToSharedRef()); // invalidates all regions
 		// Registration already invalidated everything; only the provider's reported state has to catch up.
 		TArray<FBox> AlreadyInvalidated;
-		BoxProvider->GatherChanges(AlreadyInvalidated);
+		const int32 NumAlreadyInvalidated = BoxProvider->GatherChanges(AlreadyInvalidated);
+		UE_LOG(LogCustomNavigation, Verbose, TEXT("%s: box provider registered with %d boxes (%d bounds)"), *GetName(),
+			BoxProvider->NumBoxes(), NumAlreadyInvalidated);
 		return;
 	}
 	InvalidateChangedBoxes(Subsystem);
 }
 
-void ACustomNavigationDebugActor::CollectWantedBoxes(TArray<UBoxComponent*>& OutBoxes) const
+void ACustomNavigationDebugActor::CollectWantedBoxes(TSet<UBoxComponent*>& OutBoxes) const
 {
 	OutBoxes.Reset();
+	const UWorld* World = GetWorld();
+	TArray<UBoxComponent*> ActorBoxes;
 	for (const AActor* Actor : BoxSourceActors)
 	{
-		if (!IsValid(Actor) || Actor == this)
+		// Another world's boxes would add obstacles at their coordinates to this world's mesh (several PIE worlds).
+		if (!IsValid(Actor) || Actor == this || Actor->GetWorld() != World)
 		{
 			continue;
 		}
-		TArray<UBoxComponent*> ActorBoxes;
 		Actor->GetComponents<UBoxComponent>(ActorBoxes);
 		OutBoxes.Append(ActorBoxes);
 	}
 	for (const TWeakObjectPtr<UBoxComponent>& Box : RuntimeBoxes)
 	{
-		if (Box.IsValid())
+		if (Box.IsValid() && Box->GetWorld() == World)
 		{
-			OutBoxes.AddUnique(Box.Get());
+			OutBoxes.Add(Box.Get());
 		}
 	}
-	OutBoxes.Remove(BuildVolume);
+	OutBoxes.Remove(BuildVolume.Get());
 }
 
-void ACustomNavigationDebugActor::SyncBoxRegistrations(const TArray<UBoxComponent*>& WantedBoxes)
+void ACustomNavigationDebugActor::SyncBoxRegistrations(const TSet<UBoxComponent*>& WantedBoxes)
 {
 	TArray<UBoxComponent*> RegisteredBoxes;
 	BoxProvider->GetRegisteredBoxes(RegisteredBoxes);
@@ -97,12 +119,17 @@ void ACustomNavigationDebugActor::SyncBoxRegistrations(const TArray<UBoxComponen
 	{
 		if (!WantedBoxes.Contains(Box))
 		{
-			BoxProvider->UnregisterBox(Box);
+			// Box comes from the provider's own list, so it is always registered.
+			ensure(BoxProvider->UnregisterBox(Box));
 		}
 	}
 	for (UBoxComponent* Box : WantedBoxes)
 	{
-		BoxProvider->RegisterBox(Box);
+		if (!BoxProvider->IsRegistered(Box) && !BoxProvider->RegisterBox(Box))
+		{
+			// Only a component that is being destroyed gets here; the next refresh drops it from the wanted set.
+			UE_LOG(LogCustomNavigation, Verbose, TEXT("%s: box %s was not registered"), *GetName(), *GetNameSafe(Box));
+		}
 	}
 }
 
@@ -133,6 +160,8 @@ void ACustomNavigationDebugActor::ReleaseBoxProvider(UCustomNavigationWorldSubsy
 void ACustomNavigationDebugActor::UpdateTickInterval()
 {
 	SetActorTickInterval(BoxPollInterval);
+	// The actor ticks only to poll the boxes.
+	SetActorTickEnabled(bAutoDetectBoxChanges);
 }
 
 void ACustomNavigationDebugActor::Tick(const float DeltaSeconds)

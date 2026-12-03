@@ -20,6 +20,12 @@ constexpr double FloorLevelMaxZ = 40.0;
 /** Upper bound of the build region and safety limit for scheduler passes. */
 constexpr double RegionHalfSize = 1100.0;
 constexpr int32 MaxSchedulerPasses = 8;
+/** Small enough to look upright, but it lifts the ends of a long box by more than the two height cells a volume keeps. */
+constexpr double ShallowPitchDegrees = 0.8;
+/** Distance within which two vertices count as the same point [cm]. */
+constexpr double PointTolerance = 0.01;
+/** More boxes than the provider queues separately, so the queue has to merge. */
+constexpr int32 OverflowBoxCount = 260;
 
 /** True if a polygon whose vertices all lie within [MinZ, MaxZ] contains Point in XY. Polygons are CCW from +Z. */
 bool IsCovered(const FCustomNavRegionMesh& Mesh, const FVector2D& Point, const double MinZ, const double MaxZ)
@@ -50,6 +56,18 @@ bool IsFloorWalkable(const FCustomNavRegionMesh& Mesh, const FVector2D& Point)
 	return IsCovered(Mesh, Point, -FloorLevelMaxZ, FloorLevelMaxZ);
 }
 
+bool ContainsPoint(const TArray<FVector>& Points, const FVector& Expected)
+{
+	for (const FVector& Point : Points)
+	{
+		if (Point.Equals(Expected, PointTolerance))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 /** Every triangle of a closed box faces away from the box centre. */
 bool IsWoundOutward(const FCustomNavGeometryChunk& Chunk, const FVector& Center)
 {
@@ -72,7 +90,10 @@ FCustomNavGeometryChunk CollectOrientedBox(const FTransform& BoxToWorld, const F
 {
 	FCustomNavDiagnostics Diagnostics;
 	FCustomNavGeometryCollector Collector(Diagnostics);
-	Collector.AddOrientedBox(FCustomNavSourceKey(TEXT("Test"), 1), 1, BoxToWorld, Extent);
+	if (!Collector.AddOrientedBox(FCustomNavSourceKey(TEXT("Test"), 1), 1, BoxToWorld, Extent))
+	{
+		return FCustomNavGeometryChunk();
+	}
 	return Collector.GetChunks().Num() == 1 ? Collector.GetChunks()[0] : FCustomNavGeometryChunk();
 }
 
@@ -198,9 +219,8 @@ bool FCustomNavBoxGeometryTest::RunTest(const FString& Parameters)
 			const FVector Local((Corner & 1) ? Extent.X : -Extent.X, (Corner & 2) ? Extent.Y : -Extent.Y,
 				(Corner & 4) ? Extent.Z : -Extent.Z);
 			const FVector Expected = BoxToWorld.TransformPosition(Local);
-			const bool bFound =
-				Chunk.Vertices.ContainsByPredicate([&Expected](const FVector& V) { return V.Equals(Expected, 0.01); });
-			TestTrue(FString::Printf(TEXT("Corner %d at %s"), Corner, *Expected.ToString()), bFound);
+			TestTrue(FString::Printf(TEXT("Corner %d at %s"), Corner, *Expected.ToString()),
+				ContainsPoint(Chunk.Vertices, Expected));
 		}
 		TestTrue(TEXT("Rotated box wound outward"), IsWoundOutward(Chunk, BoxToWorld.GetLocation()));
 		TestEqual(TEXT("Tilted box has no solid volume"), Chunk.SolidVolumes.Num(), 0);
@@ -239,6 +259,13 @@ bool FCustomNavBoxGeometryTest::RunTest(const FString& Parameters)
 			TestEqual(TEXT("Height from the vertical X axis"), Chunk.SolidVolumes[0].MaxZ - Chunk.SolidVolumes[0].MinZ,
 				2.0 * Extent.X, 0.01);
 		}
+	}
+
+	// Slightly pitched: a flat-topped prism would cut into the low side of the top, so no volume at all.
+	{
+		const FTransform BoxToWorld(FRotator(ShallowPitchDegrees, 0.0, 0.0), FVector::ZeroVector);
+		TestEqual(TEXT("Slightly pitched box has no solid volume"),
+			CollectOrientedBox(BoxToWorld, Extent).SolidVolumes.Num(), 0);
 	}
 	return true;
 }
@@ -344,7 +371,8 @@ bool FCustomNavBoxProviderTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Destroyed component collects"), Provider.CollectGeometry(Request, AfterDestroy, Diagnostics),
 			ECustomNavCollectStatus::Success);
 		TestEqual(TEXT("Destroyed component skipped"), AfterDestroy.GetChunks().Num(), 0);
-		TestEqual(TEXT("Destroyed box reports its last bounds"), Provider.GatherChanges(Dirty), 1);
+		// The bounds were queued when the unregistered box was collected; destroying it adds nothing.
+		TestEqual(TEXT("Bounds from before leaving the world reported once"), Provider.GatherChanges(Dirty), 1);
 		TestEqual(TEXT("Destroyed box forgotten"), Provider.NumBoxes(), 0);
 		Dirty.Reset();
 	}
@@ -355,8 +383,100 @@ bool FCustomNavBoxProviderTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Actor registers its box"), Provider.RegisterActor(Other->GetOwner()), 1);
 		Provider.GatherChanges(Dirty);
 		Dirty.Reset();
+		TestEqual(TEXT("nullptr actor unregisters nothing"), Provider.UnregisterActor(nullptr), 0);
 		TestEqual(TEXT("Actor unregisters its box"), Provider.UnregisterActor(Other->GetOwner()), 1);
 		TestEqual(TEXT("Unregistered box reports its last bounds"), Provider.GatherChanges(Dirty), 1);
+		Dirty.Reset();
+	}
+
+	// Source keys follow the live object: a rename keeps the key, a new box at the old path gets its own.
+	{
+		UBoxComponent* First = Env.SpawnBox(FTransform(FVector(0.0, 0.0, 50.0)), FVector(50.0));
+		TestTrue(TEXT("First box registers"), Provider.RegisterBox(First));
+		FCustomNavDiagnostics Diagnostics;
+		FCustomNavGeometryCollector Before(Diagnostics);
+		Provider.CollectGeometry(Request, Before, Diagnostics);
+		const FString KeyBefore = Before.GetChunks().Num() == 1 ? Before.GetChunks()[0].Key.ToString() : FString();
+
+		const FName OldName = First->GetFName();
+		First->Rename(TEXT("RenamedBox"));
+		UBoxComponent* Second = NewObject<UBoxComponent>(First->GetOwner(), OldName);
+		Second->SetBoxExtent(FVector(60.0), false);
+		Second->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		Second->RegisterComponent();
+		Second->SetWorldLocation(FVector(20.0, 0.0, 50.0));
+		TestTrue(TEXT("Second box registers"), Provider.RegisterBox(Second));
+
+		FCustomNavGeometryCollector After(Diagnostics);
+		TestEqual(TEXT("Renamed box and a new box at its old path collect"),
+			Provider.CollectGeometry(Request, After, Diagnostics), ECustomNavCollectStatus::Success);
+		if (TestEqual(TEXT("Two separate sources"), After.GetChunks().Num(), 2))
+		{
+			TestEqual(TEXT("Rename keeps the source key"), After.GetChunks()[0].Key.ToString(), KeyBefore);
+			TestNotEqual(
+				TEXT("New box at the old path has its own key"), After.GetChunks()[1].Key.ToString(), KeyBefore);
+		}
+		TestTrue(TEXT("First box unregisters"), Provider.UnregisterBox(First));
+		TestTrue(TEXT("Second box unregisters"), Provider.UnregisterBox(Second));
+		Provider.GatherChanges(Dirty);
+		Dirty.Reset();
+	}
+
+	// A negative extent component is mirrored like its absolute value, so the faces still point outward.
+	{
+		UBoxComponent* Negative = Env.SpawnBox(FTransform(FVector(0.0, 0.0, 50.0)), FVector(-50.0, 100.0, 50.0));
+		TestTrue(TEXT("Box with a negative extent registers"), Provider.RegisterBox(Negative));
+		FCustomNavDiagnostics Diagnostics;
+		FCustomNavGeometryCollector Collector(Diagnostics);
+		Provider.CollectGeometry(Request, Collector, Diagnostics);
+		if (TestEqual(TEXT("Box with a negative extent collected"), Collector.GetChunks().Num(), 1))
+		{
+			TestTrue(TEXT("Box with a negative extent wound outward"),
+				IsWoundOutward(Collector.GetChunks()[0], Negative->GetComponentLocation()));
+		}
+		TestTrue(TEXT("Box with a negative extent unregisters"), Provider.UnregisterBox(Negative));
+		Provider.GatherChanges(Dirty);
+		Dirty.Reset();
+	}
+
+	// World origin shift: the boxes moved with the world, which is not reported as a change of every box.
+	{
+		const FVector Offset(1000.0, -500.0, 0.0);
+		UBoxComponent* Shifted = Env.SpawnBox(FTransform(FVector(0.0, 0.0, 50.0)), FVector(50.0));
+		TestTrue(TEXT("Shifted box registers"), Provider.RegisterBox(Shifted));
+		Provider.GatherChanges(Dirty);
+		Dirty.Reset();
+		Shifted->SetWorldLocation(Shifted->GetComponentLocation() + Offset);
+		Provider.ApplyWorldOriginShift(Offset);
+		TestEqual(TEXT("Origin shift reports no box change"), Provider.GatherChanges(Dirty), 0);
+		TestTrue(TEXT("Shifted box unregisters"), Provider.UnregisterBox(Shifted));
+		Provider.GatherChanges(Dirty);
+		Dirty.Reset();
+	}
+
+	// Clear with more removed boxes than the queue holds: the overflow is merged, nothing is lost.
+	{
+		TArray<FBox> AllBounds;
+		for (int32 Index = 0; Index < OverflowBoxCount; ++Index)
+		{
+			UBoxComponent* Many = Env.SpawnBox(FTransform(FVector(Index * 10.0, 0.0, 50.0)), FVector(5.0));
+			TestTrue(TEXT("Overflow box registers"), Provider.RegisterBox(Many));
+		}
+		Provider.GatherChanges(AllBounds);
+		Provider.Clear();
+		TestEqual(TEXT("Clear removes every box"), Provider.NumBoxes(), 0);
+		const int32 NumQueued = Provider.GatherChanges(Dirty);
+		TestTrue(TEXT("Queue merged on overflow"), NumQueued > 0 && NumQueued < OverflowBoxCount);
+		for (const FBox& Bounds : AllBounds)
+		{
+			bool bCovered = false;
+			for (const FBox& Queued : Dirty)
+			{
+				bCovered = bCovered || Queued.IsInside(Bounds.GetCenter());
+			}
+			TestTrue(TEXT("Every removed box is still covered"), bCovered);
+		}
+		Dirty.Reset();
 	}
 	return true;
 }
@@ -383,9 +503,9 @@ bool FCustomNavBoxSmokeTest::RunTest(const FString& Parameters)
 	UBoxComponent* Platform =
 		Env.SpawnBox(FTransform(FRotator::ZeroRotator, FVector(600.0, 0.0, 40.0), FVector(1.0, 3.0, 1.0)),
 			FVector(100.0, 100.0, 40.0));
-	Env.Provider->RegisterBox(Floor);
-	Env.Provider->RegisterBox(Obstacle);
-	Env.Provider->RegisterBox(Platform);
+	TestTrue(TEXT("Floor registers"), Env.Provider->RegisterBox(Floor));
+	TestTrue(TEXT("Obstacle registers"), Env.Provider->RegisterBox(Obstacle));
+	TestTrue(TEXT("Platform registers"), Env.Provider->RegisterBox(Platform));
 	Env.RequestRegion();
 	FCustomNavRegionMeshPtr Mesh = Env.Rebuild();
 	if (!TestTrue(FString::Printf(
@@ -412,6 +532,7 @@ bool FCustomNavBoxSmokeTest::RunTest(const FString& Parameters)
 
 	// The scaled platform covers Y in [-300, 300]: blocked at floor level inside, walkable on top and beyond its scaled side.
 	// Its top is kept large on purpose: after erosion a smaller one falls under MinRegionAreaCells and Recast drops it.
+	// Only 80 cm high, below AgentHeight: the low clearance filter removes this floor even without a solid volume.
 	TestFalse(TEXT("No floor navmesh under the scaled platform"), IsFloorWalkable(*Mesh, FVector2D(600.0, 100.0)));
 	TestTrue(TEXT("Scaled platform top is walkable"), IsCovered(*Mesh, FVector2D(600.0, 0.0), 60.0, 100.0));
 	TestTrue(TEXT("Floor walkable beyond the scaled side"),
@@ -452,6 +573,24 @@ bool FCustomNavBoxSmokeTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("Resized obstacle blocks more"), IsFloorWalkable(*Mesh, AlongLocalY));
 	}
 
+	// Moved out of the region and back between two polls while a build triggered by something else captured the region
+	// without it: the build reports what it captured, so the next poll still rebuilds with the box back in place.
+	{
+		const FVector Real = Obstacle->GetComponentLocation();
+		const FVector OutsideRegion(-RegionHalfSize - 600.0, 0.0, Real.Z);
+		Obstacle->SetWorldLocation(OutsideRegion);
+		Env.Subsystem->InvalidateGeometry(FBox(FVector(900.0, 900.0, -20.0), FVector(1000.0, 1000.0, 0.0)));
+		Mesh = Env.BuildUntilIdle();
+		TestTrue(TEXT("Build triggered elsewhere captures the region without the box"),
+			Mesh.IsValid() && IsFloorWalkable(*Mesh, FVector2D(Real)));
+		Obstacle->SetWorldLocation(Real);
+		Mesh = Env.Rebuild();
+		if (TestTrue(TEXT("Rebuild after moving back"), Mesh.IsValid()))
+		{
+			TestFalse(TEXT("Real position blocked again"), IsFloorWalkable(*Mesh, FVector2D(Real)));
+		}
+	}
+
 	// Remove the obstacle and destroy the platform: both places are plain floor again.
 	Env.Provider->UnregisterBox(Obstacle);
 	Platform->DestroyComponent();
@@ -460,6 +599,53 @@ bool FCustomNavBoxSmokeTest::RunTest(const FString& Parameters)
 	{
 		TestTrue(TEXT("Removed obstacle place walkable"), IsFloorWalkable(*Mesh, FVector2D(0.0, -500.0)));
 		TestTrue(TEXT("Destroyed platform place walkable"), IsFloorWalkable(*Mesh, FVector2D(600.0, 100.0)));
+	}
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Long, shallow ramp: its top must stay walkable along the whole length
+// ---------------------------------------------------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavBoxShallowRampTest, "CustomNavigation.Boxes.ShallowRamp", CustomNavigationBoxTests::Flags)
+
+bool FCustomNavBoxShallowRampTest::RunTest(const FString& Parameters)
+{
+	using namespace CustomNavigationBoxTests;
+	FBoxEnv Env;
+	if (!Env.Init(*this))
+	{
+		return false;
+	}
+	// 60 m long and pitched by 0.8 degrees: the ends of the top are about 40 cm above and below its centre, more than
+	// the two height cells a solid volume keeps, so a flat-topped prism would carve away the low end.
+	constexpr double RampHalfLength = 3000.0;
+	constexpr double RampCenterZ = 200.0;
+	constexpr double ProbeX = 2700.0;
+	constexpr double TopTolerance = 80.0;
+	constexpr double RampHalfWidth = 300.0;
+	constexpr double RampHalfThickness = 20.0;
+	constexpr double RegionMargin = 200.0;
+	UBoxComponent* Ramp =
+		Env.SpawnBox(FTransform(FRotator(ShallowPitchDegrees, 0.0, 0.0), FVector(0.0, 0.0, RampCenterZ)),
+			FVector(RampHalfLength, RampHalfWidth, RampHalfThickness));
+	TestTrue(TEXT("Ramp registers"), Env.Provider->RegisterBox(Ramp));
+	Env.Key = FCustomNavRegionKey(TEXT("Ramp"), TEXT("Default"));
+	FCustomNavRegionRequest Request;
+	Request.Key = Env.Key;
+	Request.WorldBounds = FBox(FVector(-RampHalfLength - RegionMargin, -RampHalfWidth - RegionMargin, -100.0),
+		FVector(RampHalfLength + RegionMargin, RampHalfWidth + RegionMargin, 600.0));
+	Env.Subsystem->RequestRegionBuild(Request);
+	const FCustomNavRegionMeshPtr Mesh = Env.Rebuild();
+	const FString Diagnostics = Env.Subsystem->GetRegionStatus(Env.Key).LastDiagnostics.ToString();
+	if (!TestTrue(FString::Printf(TEXT("Ramp builds\n%s"), *Diagnostics), Mesh.IsValid()))
+	{
+		return false;
+	}
+	for (const double X : {-ProbeX, ProbeX})
+	{
+		TestTrue(FString::Printf(TEXT("Ramp top walkable at X = %.0f"), X),
+			IsCovered(*Mesh, FVector2D(X, 0.0), RampCenterZ - TopTolerance, RampCenterZ + TopTolerance));
 	}
 	return true;
 }

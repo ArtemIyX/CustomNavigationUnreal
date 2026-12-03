@@ -31,7 +31,6 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Custom Navigation")
 	FLinearColor Color = FLinearColor(0.6f, 0.6f, 0.65f);
 
-protected:
 	virtual void OnConstruction(const FTransform& Transform) override;
 
 private:
