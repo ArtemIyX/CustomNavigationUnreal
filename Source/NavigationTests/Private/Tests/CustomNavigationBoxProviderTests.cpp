@@ -691,6 +691,11 @@ bool FCustomNavBoxObstacleOnlyTest::RunTest(const FString& Parameters)
 	constexpr double StripHalfLength = 200.0;
 	constexpr double StripHalfHeight = 15.0;
 	const FVector2D StripCenter(700.0, 0.0);
+	// Centred on the cell boundary at -397 and so thin that no cell centre is within half a cell of it: only an
+	// overlap test catches both cells it touches.
+	constexpr double EdgeStripHalfWidth = 0.005;
+	constexpr double EdgeStripHalfLength = 150.0;
+	const FVector2D EdgeStripCenter(-397.0, 600.0);
 
 	UBoxComponent* Floor = Env.SpawnBox(FTransform(FVector(0.0, 0.0, -10.0)), FVector(1000.0, 1000.0, 10.0));
 	TestTrue(TEXT("Floor registers"), Env.Provider->RegisterBox(Floor));
@@ -712,6 +717,9 @@ bool FCustomNavBoxObstacleOnlyTest::RunTest(const FString& Parameters)
 	UBoxComponent* Strip = Env.SpawnBox(FTransform(FVector(StripCenter, StripHalfHeight)),
 		FVector(StripHalfWidth, StripHalfLength, StripHalfHeight));
 	TestTrue(TEXT("Thin obstacle registers"), Obstacles->RegisterBox(Strip));
+	UBoxComponent* EdgeStrip = Env.SpawnBox(FTransform(FVector(EdgeStripCenter, StripHalfHeight)),
+		FVector(EdgeStripHalfWidth, EdgeStripHalfLength, StripHalfHeight));
+	TestTrue(TEXT("Obstacle on a cell boundary registers"), Obstacles->RegisterBox(EdgeStrip));
 	Env.Subsystem->RegisterGeometryProvider(Obstacles); // invalidates everything, so its pending changes do not matter
 
 	Env.RequestRegion();
@@ -745,6 +753,9 @@ bool FCustomNavBoxObstacleOnlyTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Thin obstacle-only strip blocks the floor"), IsFloorWalkable(*Mesh, StripCenter));
 	TestTrue(TEXT("Floor walkable beside the thin strip"),
 		IsFloorWalkable(*Mesh, StripCenter + FVector2D(Settings.AgentRadius + ClearSlack, 0.0)));
+	TestFalse(TEXT("Obstacle-only strip on a cell boundary blocks the floor"), IsFloorWalkable(*Mesh, EdgeStripCenter));
+	TestTrue(TEXT("Floor walkable beside the strip on a cell boundary"),
+		IsFloorWalkable(*Mesh, EdgeStripCenter + FVector2D(Settings.AgentRadius + ClearSlack, 0.0)));
 
 	TestFalse(TEXT("No floor navmesh inside the tall box"), IsFloorWalkable(*Mesh, TallCenter));
 	TestTrue(TEXT("Floor walkable beside the tall box"),

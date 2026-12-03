@@ -1,7 +1,6 @@
 // Created by Stalker7274
 
 #include "Navigation/CustomNavigationSnapshotClipper.h"
-#include "Navigation/CustomNavigationConvexHull.h"
 #include "Navigation/CustomNavigationPolygonClipper.h"
 #include "Navigation/CustomNavigationSolidVolume.h"
 #include "Navigation/Internal/CustomNavigationSnapshot.h"
@@ -14,13 +13,6 @@ namespace CustomNavigationClipperPrivate
 	 * solid reach billions of height cells when CellSize is huge and CellHeight small.
 	 */
 	static constexpr double ClipMarginCells = 4.0;
-
-	/**
-	 * Recast marks a solid only in cells whose centre lies in its footprint, while the rasterized top covers every cell
-	 * the box touches. Growing obstacle-only footprints by just under half a cell marks exactly the touched cells, so a
-	 * strip thinner than a cell cannot slip between cell centres. Just under, so cells that only share an edge stay free.
-	 */
-	static constexpr double ObstaclePaddingCells = 0.499;
 
 	static constexpr int32 MinPolygonPoints = 3;
 
@@ -35,28 +27,6 @@ FCustomNavSnapshotClipper::FCustomNavSnapshotClipper(
 	using namespace CustomNavigationClipperPrivate;
 	const double HorizontalMargin = ClipMarginCells * Settings.CellSize;
 	ClipBounds = RegionBounds.ExpandBy(FVector(HorizontalMargin, HorizontalMargin, ClipMarginCells * Settings.CellHeight));
-	ObstaclePadding = ObstaclePaddingCells * Settings.CellSize;
-}
-
-void FCustomNavSnapshotClipper::PadFootprint(const TArray<FVector2D>& Footprint, TArray<FVector>& OutPolygon) const
-{
-	static constexpr int32 CornersPerPoint = 4;
-	TArray<FVector2D> Points;
-	Points.Reserve(Footprint.Num() * CornersPerPoint);
-	for (const FVector2D& Point : Footprint)
-	{
-		Points.Emplace(Point.X - ObstaclePadding, Point.Y - ObstaclePadding);
-		Points.Emplace(Point.X + ObstaclePadding, Point.Y - ObstaclePadding);
-		Points.Emplace(Point.X + ObstaclePadding, Point.Y + ObstaclePadding);
-		Points.Emplace(Point.X - ObstaclePadding, Point.Y + ObstaclePadding);
-	}
-	TArray<FVector2D> Hull;
-	FCustomNavConvexHull::Compute(Points, Hull);
-	OutPolygon.Reset(Hull.Num());
-	for (const FVector2D& Point : Hull)
-	{
-		OutPolygon.Emplace(Point.X, Point.Y, 0.0);
-	}
 }
 
 bool FCustomNavSnapshotClipper::ToSnapshotVolume(const FCustomNavSolidVolume& Volume, FCustomNavSnapshotVolume& Out) const
@@ -69,17 +39,10 @@ bool FCustomNavSnapshotClipper::ToSnapshotVolume(const FCustomNavSolidVolume& Vo
 		return false;
 	}
 	TArray<FVector> Footprint;
-	if (Volume.bSolidTop)
+	Footprint.Reserve(Volume.Footprint.Num());
+	for (const FVector2D& Point : Volume.Footprint)
 	{
-		PadFootprint(Volume.Footprint, Footprint);
-	}
-	else
-	{
-		Footprint.Reserve(Volume.Footprint.Num());
-		for (const FVector2D& Point : Volume.Footprint)
-		{
-			Footprint.Emplace(Point.X, Point.Y, 0.0);
-		}
+		Footprint.Emplace(Point.X, Point.Y, 0.0);
 	}
 	TArray<FVector> Polygon;
 	FCustomNavPolygonClipper::ClipToBoxXY(Footprint, ClipBounds, Polygon);

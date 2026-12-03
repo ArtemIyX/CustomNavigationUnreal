@@ -37,10 +37,6 @@ public:
 	static void AppendTriangleIndices(int32 A, int32 B, int32 C, uint8 Area, FCustomNavBuildSnapshot& Out);
 
 private:
-	/** Footprint grown by the obstacle padding: the Minkowski sum with a square, as a convex hull. */
-	void PadFootprint(const TArray<FVector2D>& Footprint, TArray<FVector>& OutPolygon) const;
-
 	FBox ClipBounds;
 	FVector Origin;
-	double ObstaclePadding = 0.0;
 };

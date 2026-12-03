@@ -1,6 +1,7 @@
 // Created by Stalker7274
 
 #include "Navigation/Internal/CustomNavigationRecastBuilder.h"
+#include "Navigation/CustomNavigationSolidTopMarker.h"
 #include "HAL/PlatformTime.h"
 #include "Algo/Reverse.h"
 
@@ -100,7 +101,8 @@ namespace CustomNavigationPrivate
 	/**
 	 * Removes walkable spans inside closed solids whose bSolidTop equals bSolidTops. The prism starts one cell below the
 	 * solid, so the floor it stands on is caught despite rasterization rounding. It ends two cells below the top, so the
-	 * top surface stays walkable, or one cell above it for solid tops, so the top surface goes too. The snapshot already
+	 * top surface stays walkable, or one cell above it for solid tops, so the top surface goes too. Solid tops are marked
+	 * in every cell they overlap (see FCustomNavSolidTopMarker), the others by cell centre. The snapshot already
 	 * clipped every solid to the region, so the bounds are safe for Recast's float->int casts.
 	 */
 	static void MarkSolidVolumes(rcContext& Context, const TArray<FCustomNavSnapshotVolume>& Volumes, const bool bSolidTops,
@@ -119,6 +121,11 @@ namespace CustomNavigationPrivate
 			const float MaxY = Volume.bSolidTop ? Volume.MaxY + SolidTopPaddingCells * CellHeight : Volume.MaxY - TopKeepCells * CellHeight;
 			if (MaxY < MinY)
 			{
+				continue;
+			}
+			if (Volume.bSolidTop)
+			{
+				FCustomNavSolidTopMarker::Mark(Volume, MinY, MaxY, Chf);
 				continue;
 			}
 			rcMarkConvexPolyArea(&Context, Volume.Footprint.GetData(), Volume.NumFootprintVertices(), MinY, MaxY, RC_NULL_AREA, Chf);
