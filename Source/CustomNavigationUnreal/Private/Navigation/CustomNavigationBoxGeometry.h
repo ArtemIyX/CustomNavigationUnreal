@@ -44,8 +44,4 @@ private:
 
 	static FVector GetCornerSign(int32 Corner);
 	static int32 FindVerticalAxis(const FTransform& BoxToWorld);
-	/** Convex hull (Andrew's monotone chain), counter-clockwise, without collinear points. Sorts Points. */
-	static void ComputeConvexHull(TArray<FVector2D>& Points, TArray<FVector2D>& OutHull);
-	static double Cross(const FVector2D& Origin, const FVector2D& A, const FVector2D& B);
-	static bool IsLexicallyLess(const FVector2D& A, const FVector2D& B);
 };

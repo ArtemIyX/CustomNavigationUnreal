@@ -60,8 +60,11 @@ void ACustomNavigationDebugActor::RefreshBoxSources(UCustomNavigationWorldSubsys
 	CompactRuntimeBoxes();
 	TSet<UBoxComponent*> WantedBoxes;
 	CollectWantedBoxes(WantedBoxes);
-	if (WantedBoxes.Num() == 0 && !BoxProvider.IsValid())
+	if (WantedBoxes.Num() == 0)
 	{
+		// An empty provider that does not report changes would warn on every build; unregistering invalidates the
+		// regions its boxes were in, and the provider is created again when boxes come back.
+		ReleaseBoxProvider(&Subsystem);
 		return;
 	}
 	if (!BoxProvider.IsValid())

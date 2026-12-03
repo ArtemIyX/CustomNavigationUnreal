@@ -9,6 +9,7 @@
 #include "Navigation/CustomNavigationGeometryProvider.h"
 #include "Navigation/CustomNavigationBoxGeometryProvider.h"
 #include "Navigation/CustomNavigationWorldSubsystem.h"
+#include "Navigation/Debug/CustomNavigationDebugActor.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -684,6 +685,12 @@ bool FCustomNavBoxObstacleOnlyTest::RunTest(const FString& Parameters)
 	constexpr double TiltedProbeMinZ = -FloorLevelMaxZ;
 	constexpr double TiltedProbeMaxZ = 60.0;
 	const FVector2D TiltedCenter(0.0, -700.0);
+	// Thinner than a cell and placed between two cell centres (cells of the region start at -1100 every 19 cm, so the
+	// nearest centres are 695.5 and 714.5): Recast marks a solid only where a cell centre lies inside it.
+	constexpr double StripHalfWidth = 2.5;
+	constexpr double StripHalfLength = 200.0;
+	constexpr double StripHalfHeight = 15.0;
+	const FVector2D StripCenter(700.0, 0.0);
 
 	UBoxComponent* Floor = Env.SpawnBox(FTransform(FVector(0.0, 0.0, -10.0)), FVector(1000.0, 1000.0, 10.0));
 	TestTrue(TEXT("Floor registers"), Env.Provider->RegisterBox(Floor));
@@ -702,6 +709,9 @@ bool FCustomNavBoxObstacleOnlyTest::RunTest(const FString& Parameters)
 		FTransform(FRotator(TiltedPitchDegrees, 0.0, 0.0), FVector(TiltedCenter, TiltedCenterZ)),
 		FVector(TiltedHalfSize, TiltedHalfSize, TiltedHalfHeight));
 	TestTrue(TEXT("Tilted obstacle registers"), Obstacles->RegisterBox(Tilted));
+	UBoxComponent* Strip = Env.SpawnBox(FTransform(FVector(StripCenter, StripHalfHeight)),
+		FVector(StripHalfWidth, StripHalfLength, StripHalfHeight));
+	TestTrue(TEXT("Thin obstacle registers"), Obstacles->RegisterBox(Strip));
 	Env.Subsystem->RegisterGeometryProvider(Obstacles); // invalidates everything, so its pending changes do not matter
 
 	Env.RequestRegion();
@@ -732,9 +742,62 @@ bool FCustomNavBoxObstacleOnlyTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Floor walkable beside the tilted obstacle"),
 		IsFloorWalkable(*Mesh, TiltedCenter + FVector2D(0.0, TiltedHalfSize + Settings.AgentRadius + ClearSlack)));
 
+	TestFalse(TEXT("Thin obstacle-only strip blocks the floor"), IsFloorWalkable(*Mesh, StripCenter));
+	TestTrue(TEXT("Floor walkable beside the thin strip"),
+		IsFloorWalkable(*Mesh, StripCenter + FVector2D(Settings.AgentRadius + ClearSlack, 0.0)));
+
 	TestFalse(TEXT("No floor navmesh inside the tall box"), IsFloorWalkable(*Mesh, TallCenter));
 	TestTrue(TEXT("Floor walkable beside the tall box"),
 		IsFloorWalkable(*Mesh, TallCenter + FVector2D(0.0, TallHalfSize + Settings.AgentRadius + ClearSlack)));
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The debug actor gives up its box provider when its last box goes: an empty provider that does not report changes
+// would add a ProviderChangesNotReported warning to every build in the world.
+// ---------------------------------------------------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavBoxDebugActorProviderTest, "CustomNavigation.Boxes.DebugActorProvider", CustomNavigationBoxTests::Flags)
+
+bool FCustomNavBoxDebugActorProviderTest::RunTest(const FString& Parameters)
+{
+	using namespace CustomNavigationBoxTests;
+	FBoxEnv Env;
+	if (!Env.Init(*this))
+	{
+		return false;
+	}
+	UBoxComponent* Floor = Env.SpawnBox(FTransform(FVector(0.0, 0.0, -10.0)), FVector(1000.0, 1000.0, 10.0));
+	TestTrue(TEXT("Floor registers"), Env.Provider->RegisterBox(Floor));
+	const int32 ProvidersBefore = Env.Subsystem->NumGeometryProviders();
+
+	ACustomNavigationDebugActor* Actor =
+		Env.World.GetTestWorld()->SpawnActorDeferred<ACustomNavigationDebugActor>(ACustomNavigationDebugActor::StaticClass(), FTransform::Identity);
+	if (!TestNotNull(TEXT("Debug actor spawns"), Actor))
+	{
+		return false;
+	}
+	Actor->bUseHardcodedTestScene = false;
+	Actor->bAutoDetectBoxChanges = false;
+	Actor->bBuildOnBeginPlay = false;
+	Actor->bAutoRebuildInEditor = false;
+	Actor->FinishSpawning(FTransform::Identity);
+
+	UBoxComponent* Box = Env.SpawnBox(FTransform(FVector(0.0, 0.0, 50.0)), FVector(50.0));
+	Actor->RegisterBoxComponent(Box);
+	TestEqual(TEXT("A box adds the debug actor's provider"), Env.Subsystem->NumGeometryProviders(), ProvidersBefore + 1);
+	Actor->UnregisterBoxComponent(Box);
+	TestEqual(TEXT("The last box gone releases the provider"), Env.Subsystem->NumGeometryProviders(), ProvidersBefore);
+
+	Env.RequestRegion();
+	const FCustomNavRegionMeshPtr Mesh = Env.Rebuild();
+	TestTrue(TEXT("Region builds"), Mesh.IsValid());
+	TestFalse(TEXT("No warning about unreported changes"),
+		Env.Subsystem->GetRegionStatus(Env.Key).LastDiagnostics.Contains(ECustomNavDiagnosticCode::ProviderChangesNotReported));
+
+	Actor->RegisterBoxComponent(Box);
+	TestEqual(TEXT("A box brings the provider back"), Env.Subsystem->NumGeometryProviders(), ProvidersBefore + 1);
+	Actor->Destroy();
 	return true;
 }
 

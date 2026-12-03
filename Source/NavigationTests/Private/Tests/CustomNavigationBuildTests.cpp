@@ -321,6 +321,41 @@ bool FCustomNavCoordinatesTest::RunTest(const FString& Parameters)
 			TestEqual(TEXT("Footprint inside the region is kept"), Clipped.NumFootprintVertices(), Solid.Footprint.Num());
 		}
 	}
+
+	// A floor far longer than the region: its triangles are clipped before Recast, whose rasterizer turns triangle
+	// bounds into grid indices with unchecked casts.
+	{
+		constexpr double LongHalfLength = 3.0e9;
+		constexpr double LongHalfWidth = 500.0;
+		constexpr float MarginCells = 4.f;
+		constexpr float Tolerance = 0.01f;
+		const FCustomNavBuildSettings LongSettings;
+		FCustomNavGeometryChunk LongChunk = MakePlaneChunk(LongHalfWidth);
+		for (FVector& Vertex : LongChunk.Vertices)
+		{
+			Vertex.Y = FMath::Sign(Vertex.Y) * LongHalfLength;
+		}
+		FCustomNavBuildSnapshot LongSnapshot;
+		FCustomNavDiagnostics LongDiagnostics;
+		const ECustomNavBuildStatus LongStatus =
+			CustomNavigation::BuildSnapshot(MakeToken(), TestBounds(), LongSettings, {LongChunk}, LongSnapshot, LongDiagnostics);
+		if (TestEqual(FString::Printf(TEXT("Long floor snapshot ok\n%s"), *LongDiagnostics.ToString()), LongStatus, ECustomNavBuildStatus::Success))
+		{
+			const FVector3f Margin(MarginCells * LongSettings.CellSize + Tolerance, MarginCells * LongSettings.CellHeight + Tolerance,
+				MarginCells * LongSettings.CellSize + Tolerance);
+			const FBox3f Allowed(LongSnapshot.RecastBoundsMin - Margin, LongSnapshot.RecastBoundsMax + Margin);
+			int32 NumOutside = 0;
+			for (int32 Vertex = 0; Vertex < LongSnapshot.NumVertices(); ++Vertex)
+			{
+				const FVector3f Point(LongSnapshot.Vertices[Vertex * 3], LongSnapshot.Vertices[Vertex * 3 + 1], LongSnapshot.Vertices[Vertex * 3 + 2]);
+				NumOutside += Allowed.IsInsideOrOn(Point) ? 0 : 1;
+			}
+			TestEqual(TEXT("Every snapshot vertex lies within a few cells of the region"), NumOutside, 0);
+			TestTrue(TEXT("Clipped floor keeps its triangles"), LongSnapshot.NumTriangles() >= LongChunk.Indices.Num() / 3);
+		}
+		const FCustomNavBuildResult LongResult = BuildChunks({LongChunk}, TestBounds(), LongSettings);
+		TestEqual(FString::Printf(TEXT("Long floor builds\n%s"), *LongResult.Diagnostics.ToString()), LongResult.Status, ECustomNavBuildStatus::Success);
+	}
 	return true;
 }
 
