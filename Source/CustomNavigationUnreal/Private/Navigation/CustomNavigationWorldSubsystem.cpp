@@ -493,6 +493,7 @@ bool UCustomNavigationWorldSubsystem::TryStartBuild(const FCustomNavRegionKey& K
 	FCustomNavGeometryRequest GeometryRequest;
 	GeometryRequest.WorldBounds = Bounds;
 	GeometryRequest.AgentProfile = Key.AgentProfile;
+	GeometryRequest.MaxSlopeDegrees = Settings.MaxSlopeDegrees;
 
 	TArray<FProviderEntry> Ordered = Providers;
 	Ordered.StableSort([](const FProviderEntry& A, const FProviderEntry& B)

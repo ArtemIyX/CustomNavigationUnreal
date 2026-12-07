@@ -2,6 +2,7 @@
 
 #include "Navigation/Debug/CustomNavigationDebugActor.h"
 #include "Navigation/CustomNavigationBoxGeometryProvider.h"
+#include "Navigation/CustomNavigationStaticMeshGeometryProvider.h"
 #include "Navigation/CustomNavigationWorldSubsystem.h"
 #include "Components/BoxComponent.h"
 
@@ -179,6 +180,10 @@ void ACustomNavigationDebugActor::SetAutoDetectBoxChanges(const bool bInAutoDete
 	{
 		BoxProvider->SetReportsGeometryChanges(bAutoDetectBoxChanges);
 	}
+	if (MeshProvider.IsValid())
+	{
+		MeshProvider->SetReportsGeometryChanges(bAutoDetectBoxChanges);
+	}
 	UpdateTickInterval();
 }
 
@@ -191,7 +196,7 @@ void ACustomNavigationDebugActor::SetBoxPollInterval(const float InInterval)
 void ACustomNavigationDebugActor::UpdateTickInterval()
 {
 	SetActorTickInterval(BoxPollInterval);
-	// The actor ticks only to poll the boxes.
+	// The actor ticks only to poll the boxes and meshes.
 	SetActorTickEnabled(bAutoDetectBoxChanges);
 }
 
@@ -208,6 +213,7 @@ void ACustomNavigationDebugActor::Tick(const float DeltaSeconds)
 		return;
 	}
 	RefreshBoxSources(*Subsystem);
+	RefreshMeshSources(*Subsystem);
 }
 
 bool ACustomNavigationDebugActor::ShouldTickIfViewportsOnly() const

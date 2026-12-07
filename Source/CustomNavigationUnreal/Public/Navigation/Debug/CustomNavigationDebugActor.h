@@ -7,6 +7,7 @@
 #include "Navigation/CustomNavigationTypes.h"
 #include "Navigation/CustomNavigationGeometryProvider.h"
 #include "Navigation/CustomNavigationBoxProviderFilter.h"
+#include "Navigation/CustomNavigationStaticMeshProviderFilter.h"
 #include "CustomNavigationDebugActor.generated.h"
 
 class UBoxComponent;
@@ -14,6 +15,8 @@ class UCustomNavigationDebugComponent;
 class UCustomNavigationWorldSubsystem;
 class FCustomNavHardcodedGeometryProvider;
 class FCustomNavBoxGeometryProvider;
+class FCustomNavStaticMeshGeometryProvider;
+class UStaticMeshComponent;
 
 /**
  * Drop-in test actor: defines a build volume, optionally registers a hardcoded test scene as a geometry provider,
@@ -23,6 +26,8 @@ class FCustomNavBoxGeometryProvider;
  * PIE / game: builds on BeginPlay. The drawing follows the Navigation show flag (P in the editor).
  * Box components of the actors in BoxSourceActors (and boxes registered at runtime) are used as geometry too. With
  * bAutoDetectBoxChanges they are checked for moves, resizes and destruction while the actor ticks, also in the editor.
+ * The collision of the static mesh components of the actors in MeshSourceActors (and of components registered at
+ * runtime) is used the same way; bAutoDetectBoxChanges and BoxPollInterval drive their polling too.
  * Nothing else in the world is used as geometry: only providers registered with the subsystem contribute.
  */
 UCLASS(hidecategories = (Input, Collision, Replication, HLOD, Physics, Networking, LevelInstance, Cooking))
@@ -35,7 +40,7 @@ public:
 
 	/**
 	 * Requests a build of this actor's region (async). The drawing updates when the result is published.
-	 * Also picks up added, removed, moved and resized boxes, so call it after changing them.
+	 * Also picks up added, removed, moved and resized boxes and meshes, so call it after changing them.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Custom Navigation")
 	void BuildNavigation();
@@ -55,6 +60,22 @@ public:
 	/** Stops using a box registered with RegisterBoxComponent and rebuilds. */
 	UFUNCTION(BlueprintCallable, Category = "Custom Navigation|Boxes")
 	void UnregisterBoxComponent(UBoxComponent* Box);
+
+	/** Uses the collision of every static mesh component of the actor (adds it to MeshSourceActors) and rebuilds. */
+	UFUNCTION(BlueprintCallable, Category = "Custom Navigation|Meshes")
+	void RegisterMeshActor(AActor* Actor);
+
+	/** Removes the actor from MeshSourceActors and rebuilds. */
+	UFUNCTION(BlueprintCallable, Category = "Custom Navigation|Meshes")
+	void UnregisterMeshActor(AActor* Actor);
+
+	/** Uses the collision of one static mesh component and rebuilds. Kept as a weak reference, not saved. */
+	UFUNCTION(BlueprintCallable, Category = "Custom Navigation|Meshes")
+	void RegisterMeshComponent(UStaticMeshComponent* Component);
+
+	/** Stops using a component registered with RegisterMeshComponent and rebuilds. */
+	UFUNCTION(BlueprintCallable, Category = "Custom Navigation|Meshes")
+	void UnregisterMeshComponent(UStaticMeshComponent* Component);
 
 	/** Removes the region and the drawing. */
 	UFUNCTION(BlueprintCallable, Category = "Custom Navigation")
@@ -86,20 +107,28 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Custom Navigation|Boxes")
 	FCustomNavBoxProviderFilter BoxFilter;
 
+	/** Actors whose static mesh components contribute their collision. Instanced static meshes are not supported. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Custom Navigation|Meshes")
+	TArray<TObjectPtr<AActor>> MeshSourceActors;
+
+	/** Which mesh components are used, which of their collision and with which area id. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Custom Navigation|Meshes")
+	FCustomNavStaticMeshProviderFilter MeshFilter;
+
 	/**
-	 * Checks the boxes every BoxPollInterval seconds (also in the editor) and rebuilds when one moved, was resized or
+	 * Checks the boxes and meshes every BoxPollInterval seconds (also in the editor) and rebuilds when one moved, was resized or
 	 * destroyed. Blueprint writes go through SetAutoDetectBoxChanges, so polling starts and stops at once.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, BlueprintSetter = SetAutoDetectBoxChanges,
 		Category = "Custom Navigation|Boxes")
 	bool bAutoDetectBoxChanges = true;
 
-	/** Seconds between box checks; 0 = every frame. Blueprint writes go through SetBoxPollInterval. */
+	/** Seconds between box and mesh checks; 0 = every frame. Blueprint writes go through SetBoxPollInterval. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, BlueprintSetter = SetBoxPollInterval,
 		Category = "Custom Navigation|Boxes", meta = (ClampMin = "0.0", EditCondition = "bAutoDetectBoxChanges"))
 	float BoxPollInterval = 0.2f;
 
-	/** Starts or stops polling the boxes and tells the provider whether its changes are reported. */
+	/** Starts or stops polling the boxes and meshes and tells the providers whether its changes are reported. */
 	UFUNCTION(BlueprintSetter)
 	void SetAutoDetectBoxChanges(bool bInAutoDetect);
 
@@ -146,6 +175,12 @@ private:
 	void SyncBoxRegistrations(const TSet<UBoxComponent*>& WantedBoxes);
 	void InvalidateChangedBoxes(UCustomNavigationWorldSubsystem& Subsystem);
 	void ReleaseBoxProvider(UCustomNavigationWorldSubsystem* Subsystem);
+	void RefreshMeshSources(UCustomNavigationWorldSubsystem& Subsystem);
+	void CompactRuntimeMeshes();
+	void CollectWantedMeshes(TSet<UStaticMeshComponent*>& OutComponents) const;
+	void SyncMeshRegistrations(const TSet<UStaticMeshComponent*>& WantedComponents);
+	void InvalidateChangedMeshes(UCustomNavigationWorldSubsystem& Subsystem);
+	void ReleaseMeshProvider(UCustomNavigationWorldSubsystem* Subsystem);
 	void UpdateTickInterval();
 
 	UPROPERTY(VisibleAnywhere, Category = "Custom Navigation")
@@ -165,4 +200,7 @@ private:
 	TSharedPtr<FCustomNavBoxGeometryProvider> BoxProvider;
 	FCustomNavGeometryProviderHandle BoxProviderHandle;
 	TArray<TWeakObjectPtr<UBoxComponent>> RuntimeBoxes;
+	TSharedPtr<FCustomNavStaticMeshGeometryProvider> MeshProvider;
+	FCustomNavGeometryProviderHandle MeshProviderHandle;
+	TArray<TWeakObjectPtr<UStaticMeshComponent>> RuntimeMeshes;
 };

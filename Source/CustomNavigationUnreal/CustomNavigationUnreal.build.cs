@@ -22,7 +22,9 @@ public class CustomNavigationUnreal : ModuleRules
 				"RHI",
 				"Slate",
 				"SlateCore",
-				"RecastThirdParty"
+				"RecastThirdParty",
+				"PhysicsCore",
+				"Chaos"
 		});
 	}
 }
