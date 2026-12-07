@@ -4,15 +4,12 @@
 #include "Navigation/CustomNavigationStaticMeshProviderBase.h"
 #include "Navigation/CustomNavigationStaticMeshProviderFactories.h"
 #include "Navigation/CustomNavigationWorldSubsystem.h"
+#include "Navigation/Debug/CustomNavigationDebugSources.h"
 #include "Components/StaticMeshComponent.h"
 
 void ACustomNavigationDebugActor::RegisterMeshActor(AActor* Actor)
 {
-	if (!IsValid(Actor) || Actor == this || Actor->GetWorld() != GetWorld())
-	{
-		return;
-	}
-	if (MeshSourceActors.Contains(Actor))
+	if (!FCustomNavDebugSources::IsUsableSourceActor(*this, Actor) || MeshSourceActors.Contains(Actor))
 	{
 		return;
 	}
@@ -39,12 +36,10 @@ void ACustomNavigationDebugActor::RegisterMeshComponent(UStaticMeshComponent* Co
 	{
 		return;
 	}
-	if (RuntimeMeshes.Contains(Component))
+	if (FCustomNavDebugSources::AddRuntime(RuntimeMeshes, Component))
 	{
-		return;
+		BuildNavigation();
 	}
-	RuntimeMeshes.Add(Component);
-	BuildNavigation();
 }
 
 void ACustomNavigationDebugActor::UnregisterMeshComponent(UStaticMeshComponent* Component)
@@ -58,7 +53,7 @@ void ACustomNavigationDebugActor::UnregisterMeshComponent(UStaticMeshComponent* 
 
 void ACustomNavigationDebugActor::RefreshMeshSources(UCustomNavigationWorldSubsystem& Subsystem)
 {
-	CompactRuntimeMeshes();
+	FCustomNavDebugSources::CompactRuntime(RuntimeMeshes);
 	TSet<UStaticMeshComponent*> WantedComponents;
 	CollectWantedMeshes(WantedComponents);
 	if (WantedComponents.Num() == 0)
@@ -78,27 +73,10 @@ void ACustomNavigationDebugActor::RefreshMeshSources(UCustomNavigationWorldSubsy
 	MeshProvider->SetReportsGeometryChanges(bAutoDetectBoxChanges);
 	SyncMeshRegistrations(WantedComponents);
 
-	if (!MeshProviderHandle.IsValid())
+	if (FCustomNavDebugSources::SyncProvider(Subsystem, MeshProvider.ToSharedRef(), MeshProviderHandle))
 	{
-		MeshProviderHandle = Subsystem.RegisterGeometryProvider(MeshProvider.ToSharedRef()); // invalidates all regions
-		// Registration already invalidated everything; only the provider's reported state has to catch up.
-		TArray<FBox> AlreadyInvalidated;
-		const int32 NumAlreadyInvalidated = MeshProvider->GatherChanges(AlreadyInvalidated);
-		UE_LOG(LogCustomNavigation, Verbose, TEXT("%s: mesh provider registered with %d components (%d bounds)"),
-			*GetName(), MeshProvider->NumComponents(), NumAlreadyInvalidated);
-		return;
-	}
-	InvalidateChangedMeshes(Subsystem);
-}
-
-void ACustomNavigationDebugActor::CompactRuntimeMeshes()
-{
-	for (int32 Index = RuntimeMeshes.Num() - 1; Index >= 0; --Index)
-	{
-		if (!RuntimeMeshes[Index].IsValid())
-		{
-			RuntimeMeshes.RemoveAtSwap(Index);
-		}
+		UE_LOG(LogCustomNavigation, Verbose, TEXT("%s: mesh provider registered with %d components"), *GetName(),
+			MeshProvider->NumComponents());
 	}
 }
 
@@ -109,8 +87,7 @@ void ACustomNavigationDebugActor::CollectWantedMeshes(TSet<UStaticMeshComponent*
 	TArray<UStaticMeshComponent*> ActorComponents;
 	for (const AActor* Actor : MeshSourceActors)
 	{
-		// Another world's meshes would add geometry at their coordinates to this world's mesh (several PIE worlds).
-		if (!IsValid(Actor) || Actor == this || Actor->GetWorld() != World)
+		if (!FCustomNavDebugSources::IsUsableSourceActor(*this, Actor))
 		{
 			continue;
 		}
@@ -156,26 +133,8 @@ void ACustomNavigationDebugActor::SyncMeshRegistrations(const TSet<UStaticMeshCo
 	}
 }
 
-void ACustomNavigationDebugActor::InvalidateChangedMeshes(UCustomNavigationWorldSubsystem& Subsystem)
-{
-	TArray<FBox> DirtyBounds;
-	if (MeshProvider->GatherChanges(DirtyBounds) == 0)
-	{
-		return;
-	}
-	// Provider contract: report the old and the new area of every change.
-	for (const FBox& Bounds : DirtyBounds)
-	{
-		Subsystem.InvalidateGeometry(Bounds);
-	}
-}
-
 void ACustomNavigationDebugActor::ReleaseMeshProvider(UCustomNavigationWorldSubsystem* Subsystem)
 {
-	if (Subsystem && MeshProviderHandle.IsValid())
-	{
-		Subsystem->UnregisterGeometryProvider(MeshProviderHandle);
-	}
-	MeshProviderHandle.Reset();
+	FCustomNavDebugSources::ReleaseProvider(Subsystem, MeshProviderHandle);
 	MeshProvider.Reset();
 }

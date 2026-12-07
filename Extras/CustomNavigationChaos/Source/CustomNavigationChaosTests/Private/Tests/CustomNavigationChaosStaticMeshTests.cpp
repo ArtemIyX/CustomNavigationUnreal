@@ -349,4 +349,58 @@ bool FCustomNavChaosCollisionSourceTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Components sharing a mesh share its cached shapes: each one still gets them at its own place and scale.
+// ---------------------------------------------------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavChaosSharedShapesTest, "CustomNavigation.Chaos.SharedShapes", CustomNavigationChaosTests::Flags)
+
+bool FCustomNavChaosSharedShapesTest::RunTest(const FString& Parameters)
+{
+	using namespace CustomNavigationChaosTests;
+	FChaosEnv Env;
+	if (!Env.Init(*this))
+	{
+		return false;
+	}
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, CubePath);
+	if (!TestNotNull(TEXT("Cube loads"), Cube))
+	{
+		return false;
+	}
+	const FTransform Transforms[] = {
+		FTransform(FRotator(0.0, 30.0, 0.0), FVector(0.0, 0.0, 100.0), FVector(2.0, 1.0, 1.0)),
+		FTransform(FRotator(0.0, -60.0, 10.0), FVector(800.0, -300.0, 50.0), FVector(2.0, 1.0, 1.0)),
+		FTransform(FRotator::ZeroRotator, FVector(-700.0, 400.0, 0.0), FVector(1.0, 3.0, 0.5)),
+	};
+	FCustomNavChaosStaticMeshProvider Provider;
+	for (const FTransform& ToWorld : Transforms)
+	{
+		TestTrue(TEXT("Cube registers"), Provider.RegisterComponent(Env.SpawnMesh(Cube, ToWorld)));
+	}
+	constexpr double WideHalfSize = 5000.0;
+	FCustomNavGeometryRequest Request;
+	Request.WorldBounds = FBox(FVector(-WideHalfSize), FVector(WideHalfSize));
+	FCustomNavDiagnostics Diagnostics;
+	FCustomNavGeometryCollector Collector(Diagnostics);
+	TestEqual(TEXT("Cubes collect"), Provider.CollectGeometry(Request, Collector, Diagnostics),
+		ECustomNavCollectStatus::Success);
+	const TArray<FCustomNavGeometryChunk>& Chunks = Collector.GetChunks();
+	if (!TestEqual(TEXT("One chunk per cube"), Chunks.Num(), static_cast<int32>(UE_ARRAY_COUNT(Transforms))))
+	{
+		return false;
+	}
+	const FVector Half(ShapeHalfSize);
+	for (int32 Index = 0; Index < Chunks.Num(); ++Index)
+	{
+		const FVector Corner = Transforms[Index].TransformPosition(Half);
+		TestTrue(FString::Printf(TEXT("Cube %d has its own corner %s"), Index, *Corner.ToString()),
+			ContainsPoint(Chunks[Index].Vertices, Corner));
+		TestTrue(FString::Printf(TEXT("Cube %d wound outward"), Index),
+			IsWoundOutward(Chunks[Index], Transforms[Index].GetLocation()));
+		TestEqual(FString::Printf(TEXT("Cube %d has a solid volume"), Index), Chunks[Index].SolidVolumes.Num(), 1);
+	}
+	return true;
+}
+
 #endif

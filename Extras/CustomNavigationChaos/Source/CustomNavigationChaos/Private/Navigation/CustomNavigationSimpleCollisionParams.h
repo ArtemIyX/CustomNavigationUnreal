@@ -5,12 +5,9 @@
 #include "CoreMinimal.h"
 #include "Navigation/CustomNavigationTypes.h"
 
-class UBodySetup;
-
-/** Input of FCustomNavSimpleCollision::Extract. */
+/** Where FCustomNavSimpleCollision::AppendParts places the shapes of one component. */
 struct FCustomNavSimpleCollisionParams
 {
-	const UBodySetup* BodySetup = nullptr;
 	FTransform ComponentToWorld;
 	/** Obstacle-only shapes (Area = Null) get solid-top volumes. */
 	uint8 Area = CustomNavigation::Area::Walkable;

@@ -170,16 +170,12 @@ private:
 	bool ShouldAutoBuildInEditor() const;
 	void RefreshBoxSources(UCustomNavigationWorldSubsystem& Subsystem);
 	/** Drops runtime boxes that were destroyed; the provider still reports their last bounds. */
-	void CompactRuntimeBoxes();
 	void CollectWantedBoxes(TSet<UBoxComponent*>& OutBoxes) const;
 	void SyncBoxRegistrations(const TSet<UBoxComponent*>& WantedBoxes);
-	void InvalidateChangedBoxes(UCustomNavigationWorldSubsystem& Subsystem);
 	void ReleaseBoxProvider(UCustomNavigationWorldSubsystem* Subsystem);
 	void RefreshMeshSources(UCustomNavigationWorldSubsystem& Subsystem);
-	void CompactRuntimeMeshes();
 	void CollectWantedMeshes(TSet<UStaticMeshComponent*>& OutComponents) const;
 	void SyncMeshRegistrations(const TSet<UStaticMeshComponent*>& WantedComponents);
-	void InvalidateChangedMeshes(UCustomNavigationWorldSubsystem& Subsystem);
 	void ReleaseMeshProvider(UCustomNavigationWorldSubsystem* Subsystem);
 	void UpdateTickInterval();
 

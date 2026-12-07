@@ -4,15 +4,12 @@
 #include "Navigation/CustomNavigationBoxGeometryProvider.h"
 #include "Navigation/CustomNavigationStaticMeshProviderBase.h"
 #include "Navigation/CustomNavigationWorldSubsystem.h"
+#include "Navigation/Debug/CustomNavigationDebugSources.h"
 #include "Components/BoxComponent.h"
 
 void ACustomNavigationDebugActor::RegisterBoxActor(AActor* Actor)
 {
-	if (!IsValid(Actor) || Actor == this || Actor->GetWorld() != GetWorld())
-	{
-		return;
-	}
-	if (BoxSourceActors.Contains(Actor))
+	if (!FCustomNavDebugSources::IsUsableSourceActor(*this, Actor) || BoxSourceActors.Contains(Actor))
 	{
 		return;
 	}
@@ -39,12 +36,10 @@ void ACustomNavigationDebugActor::RegisterBoxComponent(UBoxComponent* Box)
 	{
 		return;
 	}
-	if (RuntimeBoxes.Contains(Box))
+	if (FCustomNavDebugSources::AddRuntime(RuntimeBoxes, Box))
 	{
-		return;
+		BuildNavigation();
 	}
-	RuntimeBoxes.Add(Box);
-	BuildNavigation();
 }
 
 void ACustomNavigationDebugActor::UnregisterBoxComponent(UBoxComponent* Box)
@@ -58,7 +53,7 @@ void ACustomNavigationDebugActor::UnregisterBoxComponent(UBoxComponent* Box)
 
 void ACustomNavigationDebugActor::RefreshBoxSources(UCustomNavigationWorldSubsystem& Subsystem)
 {
-	CompactRuntimeBoxes();
+	FCustomNavDebugSources::CompactRuntime(RuntimeBoxes);
 	TSet<UBoxComponent*> WantedBoxes;
 	CollectWantedBoxes(WantedBoxes);
 	if (WantedBoxes.Num() == 0)
@@ -78,27 +73,10 @@ void ACustomNavigationDebugActor::RefreshBoxSources(UCustomNavigationWorldSubsys
 	BoxProvider->SetReportsGeometryChanges(bAutoDetectBoxChanges);
 	SyncBoxRegistrations(WantedBoxes);
 
-	if (!BoxProviderHandle.IsValid())
+	if (FCustomNavDebugSources::SyncProvider(Subsystem, BoxProvider.ToSharedRef(), BoxProviderHandle))
 	{
-		BoxProviderHandle = Subsystem.RegisterGeometryProvider(BoxProvider.ToSharedRef()); // invalidates all regions
-		// Registration already invalidated everything; only the provider's reported state has to catch up.
-		TArray<FBox> AlreadyInvalidated;
-		const int32 NumAlreadyInvalidated = BoxProvider->GatherChanges(AlreadyInvalidated);
-		UE_LOG(LogCustomNavigation, Verbose, TEXT("%s: box provider registered with %d boxes (%d bounds)"), *GetName(),
-			BoxProvider->NumBoxes(), NumAlreadyInvalidated);
-		return;
-	}
-	InvalidateChangedBoxes(Subsystem);
-}
-
-void ACustomNavigationDebugActor::CompactRuntimeBoxes()
-{
-	for (int32 Index = RuntimeBoxes.Num() - 1; Index >= 0; --Index)
-	{
-		if (!RuntimeBoxes[Index].IsValid())
-		{
-			RuntimeBoxes.RemoveAtSwap(Index);
-		}
+		UE_LOG(LogCustomNavigation, Verbose, TEXT("%s: box provider registered with %d boxes"), *GetName(),
+			BoxProvider->NumBoxes());
 	}
 }
 
@@ -109,8 +87,7 @@ void ACustomNavigationDebugActor::CollectWantedBoxes(TSet<UBoxComponent*>& OutBo
 	TArray<UBoxComponent*> ActorBoxes;
 	for (const AActor* Actor : BoxSourceActors)
 	{
-		// Another world's boxes would add obstacles at their coordinates to this world's mesh (several PIE worlds).
-		if (!IsValid(Actor) || Actor == this || Actor->GetWorld() != World)
+		if (!FCustomNavDebugSources::IsUsableSourceActor(*this, Actor))
 		{
 			continue;
 		}
@@ -149,27 +126,9 @@ void ACustomNavigationDebugActor::SyncBoxRegistrations(const TSet<UBoxComponent*
 	}
 }
 
-void ACustomNavigationDebugActor::InvalidateChangedBoxes(UCustomNavigationWorldSubsystem& Subsystem)
-{
-	TArray<FBox> DirtyBounds;
-	if (BoxProvider->GatherChanges(DirtyBounds) == 0)
-	{
-		return;
-	}
-	// Provider contract: report the old and the new area of every change.
-	for (const FBox& Bounds : DirtyBounds)
-	{
-		Subsystem.InvalidateGeometry(Bounds);
-	}
-}
-
 void ACustomNavigationDebugActor::ReleaseBoxProvider(UCustomNavigationWorldSubsystem* Subsystem)
 {
-	if (Subsystem && BoxProviderHandle.IsValid())
-	{
-		Subsystem->UnregisterGeometryProvider(BoxProviderHandle);
-	}
-	BoxProviderHandle.Reset();
+	FCustomNavDebugSources::ReleaseProvider(Subsystem, BoxProviderHandle);
 	BoxProvider.Reset();
 }
 

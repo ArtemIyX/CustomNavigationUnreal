@@ -146,8 +146,9 @@ private:
 	[[nodiscard]] uint64 ComputeRevision(const FCustomNavStaticMeshSource& Source) const;
 	[[nodiscard]] uint64 ComputeKeyObjectId(uint64 ObjectId) const;
 	[[nodiscard]] FBox ComputeBounds(const FCustomNavStaticMeshSource& Source);
-	[[nodiscard]] bool CollectComponent(FEntry& Entry, const FMeshState& State, FCustomNavGeometryCollector& Collector,
-		FCustomNavDiagnostics& Diagnostics);
+	/** Adds the cached geometry, cut down to Request.KeepBounds when the component reaches past it. */
+	[[nodiscard]] static bool CollectComponent(const FEntry& Entry, const FMeshState& State,
+		const FCustomNavGeometryRequest& Request, FCustomNavGeometryCollector& Collector);
 	void UpdateCachedGeometry(FEntry& Entry, const FMeshState& State);
 	[[nodiscard]] const FCachedTriangles& FindTriangles(UStaticMesh& Mesh);
 	static void AppendWorldTriangles(const FCustomNavMeshTriangles& Triangles, const FTransform& ComponentToWorld,

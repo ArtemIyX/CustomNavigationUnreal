@@ -34,14 +34,20 @@ namespace CustomNavigationClipperPrivate
 
 FCustomNavSnapshotClipper::FCustomNavSnapshotClipper(
 	const FBox& RegionBounds, const FVector& InOrigin, const FCustomNavBuildSettings& Settings)
-	: Origin(InOrigin)
+	: ClipBounds(ComputeClipBounds(RegionBounds, Settings))
+	, Origin(InOrigin)
 {
 	using namespace CustomNavigationClipperPrivate;
-	const double HorizontalMargin = ClipMarginCells * Settings.CellSize;
-	ClipBounds = RegionBounds.ExpandBy(FVector(HorizontalMargin, HorizontalMargin, ClipMarginCells * Settings.CellHeight));
 	TrianglePoints.Reserve(NumTrianglePoints);
 	ClippedPolygon.Reserve(NumTrianglePoints + BoxClipPlanes);
 	ClipScratch.Reserve(NumTrianglePoints + BoxClipPlanes);
+}
+
+FBox FCustomNavSnapshotClipper::ComputeClipBounds(const FBox& RegionBounds, const FCustomNavBuildSettings& Settings)
+{
+	using namespace CustomNavigationClipperPrivate;
+	const double HorizontalMargin = ClipMarginCells * Settings.CellSize;
+	return RegionBounds.ExpandBy(FVector(HorizontalMargin, HorizontalMargin, ClipMarginCells * Settings.CellHeight));
 }
 
 bool FCustomNavSnapshotClipper::ToSnapshotVolume(const FCustomNavSolidVolume& Volume, FCustomNavSnapshotVolume& Out) const

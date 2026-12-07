@@ -1,6 +1,7 @@
 // Created by Stalker7274
 
 #include "Navigation/CustomNavigationSimpleCollision.h"
+#include "Navigation/CustomNavigationConvexPart.h"
 #include "Navigation/CustomNavigationConvexSolid.h"
 #include "Navigation/CustomNavigationShapeTessellator.h"
 #include "Navigation/CustomNavigationSimpleCollisionParams.h"
@@ -8,17 +9,46 @@
 #include "PhysicsEngine/AggregateGeom.h"
 #include "PhysicsEngine/BodySetup.h"
 
-void FCustomNavSimpleCollision::Extract(
+void FCustomNavSimpleCollision::BuildParts(
+	const UBodySetup& BodySetup, const FVector& Scale3D, TArray<FCustomNavConvexPart>& OutParts)
+{
+	const FKAggregateGeom& AggGeom = BodySetup.AggGeom;
+	OutParts.Reset();
+	OutParts.Reserve(
+		AggGeom.BoxElems.Num() + AggGeom.SphereElems.Num() + AggGeom.SphylElems.Num() + AggGeom.ConvexElems.Num());
+	AddBoxes(AggGeom, Scale3D, OutParts);
+	AddSpheres(AggGeom, Scale3D, OutParts);
+	AddCapsules(AggGeom, Scale3D, OutParts);
+	AddConvexes(AggGeom, Scale3D, OutParts);
+}
+
+void FCustomNavSimpleCollision::AppendParts(TConstArrayView<FCustomNavConvexPart> Parts,
 	const FCustomNavSimpleCollisionParams& Params, FCustomNavStaticMeshGeometry& OutGeometry)
 {
-	if (!Params.BodySetup)
+	OutGeometry.SolidVolumes.Reserve(OutGeometry.SolidVolumes.Num() + Parts.Num());
+	for (const FCustomNavConvexPart& Part : Parts)
 	{
-		return;
+		AppendPart(Part, Params, OutGeometry);
 	}
-	AddBoxes(Params, OutGeometry);
-	AddSpheres(Params, OutGeometry);
-	AddCapsules(Params, OutGeometry);
-	AddConvexes(Params, OutGeometry);
+}
+
+uint64 FCustomNavSimpleCollision::ComputeStamp(const FKAggregateGeom& AggGeom)
+{
+	const FBox Box = AggGeom.CalcAABB(FTransform::Identity);
+	const double Values[] = {
+		static_cast<double>(AggGeom.GetElementCount()),
+		Box.Min.X,
+		Box.Min.Y,
+		Box.Min.Z,
+		Box.Max.X,
+		Box.Max.Y,
+		Box.Max.Z,
+	};
+	const uint64 OutlineStamp = CityHash64(reinterpret_cast<const char*>(Values), sizeof(Values));
+	// Turning collision off on one element keeps the count and usually the outline.
+	TArray<uint8> Flags;
+	AppendEnabledFlags(AggGeom, Flags);
+	return CityHash64WithSeed(reinterpret_cast<const char*>(Flags.GetData()), Flags.Num(), OutlineStamp);
 }
 
 int32 FCustomNavSimpleCollision::CountUnsupportedElements(const FKAggregateGeom& AggGeom)
@@ -28,13 +58,11 @@ int32 FCustomNavSimpleCollision::CountUnsupportedElements(const FKAggregateGeom&
 }
 
 void FCustomNavSimpleCollision::AddBoxes(
-	const FCustomNavSimpleCollisionParams& Params, FCustomNavStaticMeshGeometry& OutGeometry)
+	const FKAggregateGeom& AggGeom, const FVector& Scale3D, TArray<FCustomNavConvexPart>& OutParts)
 {
-	const FVector Scale3D = Params.ComponentToWorld.GetScale3D();
-	const FTransform RigidToWorld = MakeRigidComponentToWorld(Params.ComponentToWorld);
 	TArray<FVector> Vertices;
 	TArray<int32> Indices;
-	for (const FKBoxElem& Box : Params.BodySetup->AggGeom.BoxElems)
+	for (const FKBoxElem& Box : AggGeom.BoxElems)
 	{
 		if (Box.GetCollisionEnabled() == ECollisionEnabled::NoCollision)
 		{
@@ -42,19 +70,16 @@ void FCustomNavSimpleCollision::AddBoxes(
 		}
 		const FKBoxElem Scaled = Box.GetFinalScaled(Scale3D, FTransform::Identity);
 		FCustomNavShapeTessellator::MakeBox(FVector(Scaled.X, Scaled.Y, Scaled.Z) * HalfSize, Vertices, Indices);
-		const FPart Part{Vertices, Indices, (Scaled.GetTransform() * RigidToWorld).ToMatrixWithScale()};
-		AddConvexPart(Part, Params, OutGeometry);
+		AddPart(FPart{Vertices, Indices, Scaled.GetTransform().ToMatrixWithScale()}, OutParts);
 	}
 }
 
 void FCustomNavSimpleCollision::AddSpheres(
-	const FCustomNavSimpleCollisionParams& Params, FCustomNavStaticMeshGeometry& OutGeometry)
+	const FKAggregateGeom& AggGeom, const FVector& Scale3D, TArray<FCustomNavConvexPart>& OutParts)
 {
-	const FVector Scale3D = Params.ComponentToWorld.GetScale3D();
-	const FTransform RigidToWorld = MakeRigidComponentToWorld(Params.ComponentToWorld);
 	TArray<FVector> Vertices;
 	TArray<int32> Indices;
-	for (const FKSphereElem& Sphere : Params.BodySetup->AggGeom.SphereElems)
+	for (const FKSphereElem& Sphere : AggGeom.SphereElems)
 	{
 		if (Sphere.GetCollisionEnabled() == ECollisionEnabled::NoCollision)
 		{
@@ -62,19 +87,16 @@ void FCustomNavSimpleCollision::AddSpheres(
 		}
 		const FKSphereElem Scaled = Sphere.GetFinalScaled(Scale3D, FTransform::Identity);
 		FCustomNavShapeTessellator::MakeCapsule(FMath::Abs(Scaled.Radius), 0.0, Vertices, Indices);
-		const FPart Part{Vertices, Indices, (FTransform(Scaled.Center) * RigidToWorld).ToMatrixWithScale()};
-		AddConvexPart(Part, Params, OutGeometry);
+		AddPart(FPart{Vertices, Indices, FTranslationMatrix(Scaled.Center)}, OutParts);
 	}
 }
 
 void FCustomNavSimpleCollision::AddCapsules(
-	const FCustomNavSimpleCollisionParams& Params, FCustomNavStaticMeshGeometry& OutGeometry)
+	const FKAggregateGeom& AggGeom, const FVector& Scale3D, TArray<FCustomNavConvexPart>& OutParts)
 {
-	const FVector Scale3D = Params.ComponentToWorld.GetScale3D();
-	const FTransform RigidToWorld = MakeRigidComponentToWorld(Params.ComponentToWorld);
 	TArray<FVector> Vertices;
 	TArray<int32> Indices;
-	for (const FKSphylElem& Capsule : Params.BodySetup->AggGeom.SphylElems)
+	for (const FKSphylElem& Capsule : AggGeom.SphylElems)
 	{
 		if (Capsule.GetCollisionEnabled() == ECollisionEnabled::NoCollision)
 		{
@@ -83,73 +105,98 @@ void FCustomNavSimpleCollision::AddCapsules(
 		const FKSphylElem Scaled = Capsule.GetFinalScaled(Scale3D, FTransform::Identity);
 		const double HalfLength = HalfSize * FMath::Max(0.0, static_cast<double>(Scaled.Length));
 		FCustomNavShapeTessellator::MakeCapsule(FMath::Abs(Scaled.Radius), HalfLength, Vertices, Indices);
-		const FPart Part{Vertices, Indices, (Scaled.GetTransform() * RigidToWorld).ToMatrixWithScale()};
-		AddConvexPart(Part, Params, OutGeometry);
+		AddPart(FPart{Vertices, Indices, Scaled.GetTransform().ToMatrixWithScale()}, OutParts);
 	}
 }
 
 void FCustomNavSimpleCollision::AddConvexes(
-	const FCustomNavSimpleCollisionParams& Params, FCustomNavStaticMeshGeometry& OutGeometry)
+	const FKAggregateGeom& AggGeom, const FVector& Scale3D, TArray<FCustomNavConvexPart>& OutParts)
 {
-	const FMatrix ComponentToWorld = Params.ComponentToWorld.ToMatrixWithScale();
-	for (const FKConvexElem& Convex : Params.BodySetup->AggGeom.ConvexElems)
+	const FScaleMatrix ScaleMatrix(Scale3D);
+	for (const FKConvexElem& Convex : AggGeom.ConvexElems)
 	{
 		if (Convex.GetCollisionEnabled() == ECollisionEnabled::NoCollision || Convex.VertexData.Num() == 0)
 		{
 			continue;
 		}
 		// As matrices, so a rotated element under non-uniform component scale is sheared like the scaled physics body.
-		const FMatrix ElementToWorld = Convex.GetTransform().ToMatrixWithScale() * ComponentToWorld;
+		const FMatrix ElementToComponent = Convex.GetTransform().ToMatrixWithScale() * ScaleMatrix;
 		// Cooking fills IndexData (the engine navmesh needs it too); hulls built at runtime may lack it.
 		if (Convex.IndexData.Num() > 0)
 		{
-			AddConvexPart(FPart{Convex.VertexData, Convex.IndexData, ElementToWorld}, Params, OutGeometry);
+			AddPart(FPart{Convex.VertexData, Convex.IndexData, ElementToComponent}, OutParts);
 			continue;
 		}
 		const TArray<int32> Indices = Convex.GetChaosConvexIndices();
-		AddConvexPart(FPart{Convex.VertexData, Indices, ElementToWorld}, Params, OutGeometry);
+		AddPart(FPart{Convex.VertexData, Indices, ElementToComponent}, OutParts);
 	}
 }
 
-void FCustomNavSimpleCollision::AddConvexPart(
-	const FPart& Part, const FCustomNavSimpleCollisionParams& Params, FCustomNavStaticMeshGeometry& OutGeometry)
+void FCustomNavSimpleCollision::AddPart(const FPart& Part, TArray<FCustomNavConvexPart>& OutParts)
 {
 	const int32 NumVertices = Part.LocalVertices.Num();
 	if (NumVertices == 0 || Part.LocalIndices.Num() == 0 || Part.LocalIndices.Num() % 3 != 0)
 	{
 		return;
 	}
-	TArray<FVector> Vertices;
-	Vertices.Reserve(NumVertices);
+	FCustomNavConvexPart& Out = OutParts.AddDefaulted_GetRef();
+	Out.Vertices.Reserve(NumVertices);
 	for (const FVector& Vertex : Part.LocalVertices)
 	{
-		Vertices.Add(Part.ElementToWorld.TransformPosition(Vertex));
+		Out.Vertices.Add(Part.ElementToComponent.TransformPosition(Vertex));
 	}
-	TArray<int32> Indices;
-	Indices.Reserve(Part.LocalIndices.Num());
+	Out.Indices.Reserve(Part.LocalIndices.Num());
 	for (const int32 Index : Part.LocalIndices)
 	{
 		// An index outside the element is clamped to its range; validation would reject the whole build otherwise.
-		Indices.Add(FMath::Clamp(Index, 0, NumVertices - 1));
+		Out.Indices.Add(FMath::Clamp(Index, 0, NumVertices - 1));
 	}
-	FCustomNavConvexSolid::OrientOutward(Vertices, Indices);
+	// A rotation and translation keep the winding, so the part can be oriented once here, before it is placed.
+	FCustomNavConvexSolid::OrientOutward(Out.Vertices, Out.Indices);
+}
 
+void FCustomNavSimpleCollision::AppendPart(const FCustomNavConvexPart& Part,
+	const FCustomNavSimpleCollisionParams& Params, FCustomNavStaticMeshGeometry& OutGeometry)
+{
+	// GetFinalScaled and the convex scale matrix have already applied the scale.
+	const FTransform RigidToWorld(Params.ComponentToWorld.GetRotation(), Params.ComponentToWorld.GetTranslation());
+	const int32 BaseVertex = OutGeometry.Vertices.Num();
+	OutGeometry.Vertices.Reserve(BaseVertex + Part.Vertices.Num());
+	for (const FVector& Vertex : Part.Vertices)
+	{
+		OutGeometry.Vertices.Add(RigidToWorld.TransformPosition(Vertex));
+	}
+	const TConstArrayView<FVector> WorldVertices(OutGeometry.Vertices.GetData() + BaseVertex, Part.Vertices.Num());
 	FCustomNavSolidVolume Volume;
 	const bool bIsObstacleOnly = Params.Area == CustomNavigation::Area::Null;
-	if (FCustomNavConvexSolid::MakeSolidVolume(Vertices, Indices, bIsObstacleOnly, Volume))
+	if (FCustomNavConvexSolid::MakeSolidVolume(WorldVertices, Part.Indices, bIsObstacleOnly, Volume))
 	{
 		OutGeometry.SolidVolumes.Add(MoveTemp(Volume));
 	}
-	const int32 BaseVertex = OutGeometry.Vertices.Num();
-	OutGeometry.Vertices.Append(Vertices);
-	OutGeometry.Indices.Reserve(OutGeometry.Indices.Num() + Indices.Num());
-	for (const int32 Index : Indices)
+	OutGeometry.Indices.Reserve(OutGeometry.Indices.Num() + Part.Indices.Num());
+	for (const int32 Index : Part.Indices)
 	{
 		OutGeometry.Indices.Add(BaseVertex + Index);
 	}
 }
 
-FTransform FCustomNavSimpleCollision::MakeRigidComponentToWorld(const FTransform& ComponentToWorld)
+void FCustomNavSimpleCollision::AppendEnabledFlags(const FKAggregateGeom& AggGeom, TArray<uint8>& OutFlags)
 {
-	return FTransform(ComponentToWorld.GetRotation(), ComponentToWorld.GetTranslation());
+	OutFlags.Reserve(AggGeom.GetElementCount());
+	for (const FKBoxElem& Box : AggGeom.BoxElems)
+	{
+		OutFlags.Add(static_cast<uint8>(Box.GetCollisionEnabled()));
+	}
+	for (const FKSphereElem& Sphere : AggGeom.SphereElems)
+	{
+		OutFlags.Add(static_cast<uint8>(Sphere.GetCollisionEnabled()));
+	}
+	for (const FKSphylElem& Capsule : AggGeom.SphylElems)
+	{
+		OutFlags.Add(static_cast<uint8>(Capsule.GetCollisionEnabled()));
+	}
+	for (const FKConvexElem& Convex : AggGeom.ConvexElems)
+	{
+		OutFlags.Add(static_cast<uint8>(Convex.GetCollisionEnabled()));
+	}
 }

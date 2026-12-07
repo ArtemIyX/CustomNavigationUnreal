@@ -3,13 +3,17 @@
 #include "Navigation/CustomNavigationChaosStaticMeshProvider.h"
 #include "Navigation/CustomNavigationSimpleCollision.h"
 #include "Navigation/CustomNavigationSimpleCollisionParams.h"
+#include "Navigation/CustomNavigationSimplePartsCache.h"
 #include "Navigation/CustomNavigationStaticMeshSource.h"
 #include "PhysicsEngine/BodySetup.h"
 
 FCustomNavChaosStaticMeshProvider::FCustomNavChaosStaticMeshProvider(const FName InDomain)
 	: FCustomNavStaticMeshProviderBase(InDomain)
+	, SimplePartsCache(MakeUnique<FCustomNavSimplePartsCache>())
 {
 }
+
+FCustomNavChaosStaticMeshProvider::~FCustomNavChaosStaticMeshProvider() = default;
 
 FName FCustomNavChaosStaticMeshProvider::GetDefaultDomain()
 {
@@ -52,19 +56,9 @@ uint64 FCustomNavChaosStaticMeshProvider::ComputeCollisionStamp(const FCustomNav
 	{
 		return ComplexStamp;
 	}
-	// Editing simple collision in the mesh editor changes the element count or the outline of the shapes.
-	const FKAggregateGeom& AggGeom = Source.BodySetup->AggGeom;
-	const FBox Box = AggGeom.CalcAABB(FTransform::Identity);
-	const double Values[] = {
-		static_cast<double>(AggGeom.GetElementCount()),
-		Box.Min.X,
-		Box.Min.Y,
-		Box.Min.Z,
-		Box.Max.X,
-		Box.Max.Y,
-		Box.Max.Z,
-	};
-	return CityHash64WithSeed(reinterpret_cast<const char*>(Values), sizeof(Values), ComplexStamp);
+	// Editing simple collision in the mesh editor changes the element count, the enabled elements or the outline.
+	const uint64 SimpleStamp = FCustomNavSimpleCollision::ComputeStamp(Source.BodySetup->AggGeom);
+	return CityHash64WithSeed(reinterpret_cast<const char*>(&SimpleStamp), sizeof(SimpleStamp), ComplexStamp);
 }
 
 bool FCustomNavChaosStaticMeshProvider::UsesComplexAsSimple(const FCustomNavStaticMeshSource& Source)
@@ -80,8 +74,7 @@ void FCustomNavChaosStaticMeshProvider::ExtractDefault(const FCustomNavStaticMes
 		ExtractComplex(Source, OutGeometry, Diagnostics);
 		return;
 	}
-	FCustomNavSimpleCollision::Extract(
-		FCustomNavSimpleCollisionParams{Source.BodySetup, Source.ComponentToWorld, Source.Area}, OutGeometry);
+	AppendSimple(Source, OutGeometry);
 	if (!OutGeometry.Indices.IsEmpty())
 	{
 		ReportUnsupported(Source, Diagnostics);
@@ -105,8 +98,7 @@ void FCustomNavChaosStaticMeshProvider::ExtractDefault(const FCustomNavStaticMes
 void FCustomNavChaosStaticMeshProvider::ExtractSimpleOnly(const FCustomNavStaticMeshSource& Source,
 	FCustomNavStaticMeshGeometry& OutGeometry, FCustomNavDiagnostics& Diagnostics)
 {
-	FCustomNavSimpleCollision::Extract(
-		FCustomNavSimpleCollisionParams{Source.BodySetup, Source.ComponentToWorld, Source.Area}, OutGeometry);
+	AppendSimple(Source, OutGeometry);
 	ReportUnsupported(Source, Diagnostics);
 	if (OutGeometry.Indices.IsEmpty())
 	{
@@ -128,4 +120,18 @@ void FCustomNavChaosStaticMeshProvider::ReportUnsupported(
 		FString::Printf(TEXT("%s: %d collision elements of an unsupported kind skipped (tapered capsule, level set)"),
 			*DescribeSource(Source), NumUnsupported),
 		Source.Key.ToString());
+}
+
+void FCustomNavChaosStaticMeshProvider::AppendSimple(
+	const FCustomNavStaticMeshSource& Source, FCustomNavStaticMeshGeometry& OutGeometry)
+{
+	if (!Source.BodySetup)
+	{
+		return;
+	}
+	const FTransform& ComponentToWorld = Source.ComponentToWorld;
+	const TConstArrayView<FCustomNavConvexPart> Parts =
+		SimplePartsCache->FindOrBuild(*Source.BodySetup, ComponentToWorld.GetScale3D());
+	FCustomNavSimpleCollision::AppendParts(
+		Parts, FCustomNavSimpleCollisionParams{ComponentToWorld, Source.Area}, OutGeometry);
 }

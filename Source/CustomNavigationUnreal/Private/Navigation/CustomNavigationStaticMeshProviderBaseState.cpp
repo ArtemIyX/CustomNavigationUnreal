@@ -1,6 +1,8 @@
 // Created by Stalker7274
 
 #include "Navigation/CustomNavigationStaticMeshProviderBase.h"
+#include "Navigation/CustomNavigationChunkCropper.h"
+#include "Navigation/CustomNavigationCroppedChunk.h"
 #include "Navigation/CustomNavigationObjectIds.h"
 #include "Navigation/CustomNavigationStaticMeshTriangleReader.h"
 #include "Components/StaticMeshComponent.h"
@@ -27,7 +29,9 @@ ECustomNavCollectStatus FCustomNavStaticMeshProviderBase::CollectGeometry(const 
 		{
 			continue;
 		}
-		if (!CollectComponent(Entry, State, Collector, Diagnostics))
+		UpdateCachedGeometry(Entry, State);
+		Diagnostics.Append(Entry.CachedDiagnostics);
+		if (!CollectComponent(Entry, State, Request, Collector))
 		{
 			return ECustomNavCollectStatus::Failed;
 		}
@@ -35,18 +39,29 @@ ECustomNavCollectStatus FCustomNavStaticMeshProviderBase::CollectGeometry(const 
 	return ECustomNavCollectStatus::Success;
 }
 
-bool FCustomNavStaticMeshProviderBase::CollectComponent(
-	FEntry& Entry, const FMeshState& State, FCustomNavGeometryCollector& Collector, FCustomNavDiagnostics& Diagnostics)
+bool FCustomNavStaticMeshProviderBase::CollectComponent(const FEntry& Entry, const FMeshState& State,
+	const FCustomNavGeometryRequest& Request, FCustomNavGeometryCollector& Collector)
 {
-	UpdateCachedGeometry(Entry, State);
-	Diagnostics.Append(Entry.CachedDiagnostics);
 	const FCustomNavStaticMeshGeometry& Geometry = Entry.CachedGeometry;
 	if (Geometry.Indices.IsEmpty() && Geometry.SolidVolumes.IsEmpty())
 	{
 		return true;
 	}
-	return Collector.AddChunkWithVolumes(State.Source.Key, State.Revision, Geometry.Vertices, Geometry.Indices,
-		Entry.CachedAreas, Geometry.SolidVolumes);
+	const FBox& KeepBounds = Request.KeepBounds;
+	FCustomNavCroppedChunk Cropped;
+	const bool bNeedsCrop = KeepBounds.IsValid && !KeepBounds.IsInside(State.Bounds);
+	if (!bNeedsCrop || !FCustomNavChunkCropper::Crop(Geometry, Entry.CachedAreas, KeepBounds, Cropped))
+	{
+		return Collector.AddChunkWithVolumes(State.Source.Key, State.Revision, Geometry.Vertices, Geometry.Indices,
+			Entry.CachedAreas, Geometry.SolidVolumes);
+	}
+	const FCustomNavStaticMeshGeometry& Kept = Cropped.Geometry;
+	if (Kept.Indices.IsEmpty() && Kept.SolidVolumes.IsEmpty())
+	{
+		return true;
+	}
+	return Collector.AddChunkWithVolumes(
+		State.Source.Key, State.Revision, Kept.Vertices, Kept.Indices, Cropped.Areas, Kept.SolidVolumes);
 }
 
 void FCustomNavStaticMeshProviderBase::UpdateCachedGeometry(FEntry& Entry, const FMeshState& State)

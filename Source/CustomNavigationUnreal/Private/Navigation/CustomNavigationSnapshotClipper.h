@@ -20,6 +20,9 @@ class FCustomNavSnapshotClipper
 public:
 	FCustomNavSnapshotClipper(const FBox& RegionBounds, const FVector& InOrigin, const FCustomNavBuildSettings& Settings);
 
+	/** The region plus the slack the build keeps; geometry entirely outside it never reaches the navmesh. */
+	[[nodiscard]] static FBox ComputeClipBounds(const FBox& RegionBounds, const FCustomNavBuildSettings& Settings);
+
 	/** Converts a solid to Recast space. Returns false if nothing of it is near the region. */
 	[[nodiscard]] bool ToSnapshotVolume(const FCustomNavSolidVolume& Volume, FCustomNavSnapshotVolume& Out) const;
 

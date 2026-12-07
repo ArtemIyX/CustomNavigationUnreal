@@ -5,6 +5,8 @@
 #include "CoreMinimal.h"
 #include "Navigation/CustomNavigationStaticMeshProviderBase.h"
 
+class FCustomNavSimplePartsCache;
+
 /**
  * Static mesh backend with simple collision: boxes, spheres, capsules and convex hulls of the body setup, scaled the
  * way the physics engine scales them (a sphere keeps its smallest scale, a capsule its largest radial one), plus the
@@ -14,13 +16,15 @@
  * enabled simple shapes, falling back to complex collision when there are none (Info diagnostic). Every simple shape
  * is a closed convex solid and gets a solid volume, so a floor running through it does not stay walkable inside, while
  * the floor under a rounded or sloped bottom does. Tapered capsules and level sets are skipped (UnsupportedCollision
- * warning) unless complex collision is used instead.
+ * warning) unless complex collision is used instead. The scaled shapes are cached per body setup and scale, so
+ * components sharing a mesh build them once.
  */
 class CUSTOMNAVIGATIONCHAOS_API FCustomNavChaosStaticMeshProvider : public FCustomNavStaticMeshProviderBase
 {
 public:
 	/** @param InDomain Key domain. Providers with the same domain and filter deduplicate a component they both see. */
 	explicit FCustomNavChaosStaticMeshProvider(FName InDomain = GetDefaultDomain());
+	virtual ~FCustomNavChaosStaticMeshProvider() override;
 
 	[[nodiscard]] static FName GetDefaultDomain();
 
@@ -34,7 +38,11 @@ private:
 	[[nodiscard]] static bool UsesComplexAsSimple(const FCustomNavStaticMeshSource& Source);
 	void ExtractDefault(const FCustomNavStaticMeshSource& Source, FCustomNavStaticMeshGeometry& OutGeometry,
 		FCustomNavDiagnostics& Diagnostics);
-	static void ExtractSimpleOnly(const FCustomNavStaticMeshSource& Source, FCustomNavStaticMeshGeometry& OutGeometry,
+	void ExtractSimpleOnly(const FCustomNavStaticMeshSource& Source, FCustomNavStaticMeshGeometry& OutGeometry,
 		FCustomNavDiagnostics& Diagnostics);
+	/** Appends the enabled simple shapes of the source from the cache. */
+	void AppendSimple(const FCustomNavStaticMeshSource& Source, FCustomNavStaticMeshGeometry& OutGeometry);
 	static void ReportUnsupported(const FCustomNavStaticMeshSource& Source, FCustomNavDiagnostics& Diagnostics);
+
+	TUniquePtr<FCustomNavSimplePartsCache> SimplePartsCache;
 };
