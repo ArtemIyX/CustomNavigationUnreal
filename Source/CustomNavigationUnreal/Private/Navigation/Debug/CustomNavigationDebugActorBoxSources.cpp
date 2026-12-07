@@ -2,7 +2,7 @@
 
 #include "Navigation/Debug/CustomNavigationDebugActor.h"
 #include "Navigation/CustomNavigationBoxGeometryProvider.h"
-#include "Navigation/CustomNavigationStaticMeshGeometryProvider.h"
+#include "Navigation/CustomNavigationStaticMeshProviderBase.h"
 #include "Navigation/CustomNavigationWorldSubsystem.h"
 #include "Components/BoxComponent.h"
 

@@ -1,0 +1,34 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "1.0",
+	"FriendlyName": "CustomNavigationChaos",
+	"Description": "Opt-in static mesh backend for CustomNavigationUnreal: simple collision shapes (boxes, spheres, capsules, convex hulls) as the physics engine builds them.",
+	"Category": "Other",
+	"CreatedBy": "Stalker7274",
+	"CreatedByURL": "",
+	"DocsURL": "",
+	"MarketplaceURL": "",
+	"CanContainContent": false,
+	"IsBetaVersion": false,
+	"IsExperimentalVersion": false,
+	"Installed": false,
+	"Modules": [
+		{
+			"Name": "CustomNavigationChaos",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		},
+		{
+			"Name": "CustomNavigationChaosTests",
+			"Type": "UncookedOnly",
+			"LoadingPhase": "Default"
+		}
+	],
+	"Plugins": [
+		{
+			"Name": "CustomNavigationUnreal",
+			"Enabled": true
+		}
+	]
+}

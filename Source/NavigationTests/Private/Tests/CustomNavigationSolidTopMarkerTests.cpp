@@ -5,6 +5,7 @@
 #include "Navigation/Internal/CustomNavigationRecastBuilder.h"
 #include "Navigation/Internal/CustomNavigationSnapshotVolume.h"
 #include "Navigation/Internal/CustomNavigationSolidTopMarker.h"
+#include "Navigation/Internal/CustomNavigationVolumeMarkRange.h"
 #include "Recast.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -145,6 +146,48 @@ FString MarkSmallFloor(FAutomationTestBase& Test, const TArray<FVector2D>& Footp
 	FCustomNavSolidTopMarker Marker(Chf, nullptr);
 	Test.TestTrue(TEXT("Marking finishes"), Marker.Mark(MakeVolume(Footprint), FloorMinY, FloorMaxY));
 	return DescribeClearedCells(Chf, FloorY);
+}
+
+/** Bottom and top of the convex solids of the surface cases, around the floor spans. */
+constexpr float SurfaceMinY = 0.f;
+constexpr float SurfaceMaxY = 10.f;
+
+/** Solid over the whole small floor, bounded only by its MinY / MaxY until surfaces are added. */
+FCustomNavSnapshotVolume MakeSurfaceVolume()
+{
+	FCustomNavSnapshotVolume Volume = MakeVolume(MakeRectangle(0.0, 0.0, SmallWidth, SmallHeight));
+	Volume.MinY = SurfaceMinY;
+	Volume.MaxY = SurfaceMaxY;
+	Volume.bSolidTop = false;
+	return Volume;
+}
+
+/** Marks one solid with surfaces on a fresh small floor and lists the cleared cells. */
+FString MarkSmallFloorSurfaces(
+	FAutomationTestBase& Test, const FCustomNavSnapshotVolume& Volume, const FCustomNavVolumeMarkRange& Range)
+{
+	rcCompactHeightfield Chf;
+	if (!BuildField(Test, SmallWidth, SmallHeight, MakeFloor(SmallWidth, SmallHeight), Chf))
+	{
+		return TEXT("<no field>");
+	}
+	FCustomNavSolidTopMarker Marker(Chf, nullptr);
+	Test.TestTrue(TEXT("Surface marking finishes"), Marker.MarkSurfaces(Volume, Range));
+	return DescribeClearedCells(Chf, FloorY);
+}
+
+/** Every cell of the small floor in columns [0, LastColumn], in the order of DescribeClearedCells. */
+FString DescribeColumns(const int32 LastColumn)
+{
+	TArray<FString> Cells;
+	for (int32 Z = 0; Z < SmallHeight; ++Z)
+	{
+		for (int32 X = 0; X <= LastColumn; ++X)
+		{
+			Cells.Add(FString::Printf(TEXT("(%d,%d)"), X, Z));
+		}
+	}
+	return FString::Join(Cells, TEXT(" "));
 }
 
 /**
@@ -321,6 +364,70 @@ bool FCustomNavSolidTopMarkerCostTest::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("Every overlapped floor span is cleared and every other one kept"), NumWrong, 0);
 	TestTrue(TEXT("The footprints clear floor"), NumCleared > 0);
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Convex solids with height surfaces: each column is cleared between the lower and upper surface there, widened by
+// the range, and partly covered cells are cleared only when asked.
+// ---------------------------------------------------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCustomNavSolidTopMarkerSurfacesTest, "CustomNavigation.Build.SolidTopMarker.Surfaces",
+	CustomNavigationSolidTopTests::Flags)
+
+bool FCustomNavSolidTopMarkerSurfacesTest::RunTest(const FString& Parameters)
+{
+	using namespace CustomNavigationSolidTopTests;
+	const FCustomNavVolumeMarkRange NoWidening;
+	// Sampled at cell centres: the lower surface y = x - 1.5 lies at x - 1, at or below the floor up to column 3.
+	{
+		FCustomNavSnapshotVolume Volume = MakeSurfaceVolume();
+		Volume.LowerSurfaces.Add(FVector3f(1.f, 0.f, -1.5f));
+		TestEqual(TEXT("Sloped lower surface clears the columns it passes under the floor"),
+			MarkSmallFloorSurfaces(*this, Volume, NoWidening), DescribeColumns(3));
+	}
+	// The upper surface y = 6.5 - x lies at 6 - x, at or above the floor up to column 4.
+	{
+		FCustomNavSnapshotVolume Volume = MakeSurfaceVolume();
+		Volume.UpperSurfaces.Add(FVector3f(-1.f, 0.f, 6.5f));
+		TestEqual(TEXT("Sloped upper surface clears the columns it passes over the floor"),
+			MarkSmallFloorSurfaces(*this, Volume, NoWidening), DescribeColumns(4));
+	}
+	{
+		constexpr float FlatTopY = 2.5f;
+		constexpr float KeepTopOffset = -1.f;
+		FCustomNavSnapshotVolume Volume = MakeSurfaceVolume();
+		Volume.UpperSurfaces.Add(FVector3f(0.f, 0.f, FlatTopY));
+		TestEqual(TEXT("Flat top just above the floor clears it"), MarkSmallFloorSurfaces(*this, Volume, NoWidening),
+			DescribeColumns(SmallWidth - 1));
+		FCustomNavVolumeMarkRange KeepTop;
+		KeepTop.TopOffset = KeepTopOffset;
+		TestEqual(
+			TEXT("Negative top offset keeps the floor"), MarkSmallFloorSurfaces(*this, Volume, KeepTop), FString());
+	}
+	{
+		constexpr float RaisedBottomY = 3.2f;
+		constexpr float Padding = 1.f;
+		FCustomNavSnapshotVolume Volume = MakeSurfaceVolume();
+		Volume.LowerSurfaces.Add(FVector3f(0.f, 0.f, RaisedBottomY));
+		TestEqual(
+			TEXT("Bottom above the floor keeps it"), MarkSmallFloorSurfaces(*this, Volume, NoWidening), FString());
+		FCustomNavVolumeMarkRange Padded;
+		Padded.BottomPadding = Padding;
+		TestEqual(TEXT("Bottom padding reaches the floor"), MarkSmallFloorSurfaces(*this, Volume, Padded),
+			DescribeColumns(SmallWidth - 1));
+	}
+	// Thinner than a cell and centred on the boundary between columns 4 and 5: no cell centre lies inside it.
+	{
+		FCustomNavSnapshotVolume Volume = MakeVolume(MakeRectangle(4.999, 0.5, 5.001, 2.5));
+		Volume.bSolidTop = false;
+		Volume.UpperSurfaces.Add(FVector3f(0.f, 0.f, FloorMaxY));
+		TestEqual(TEXT("Thin strip clears nothing when sampled at cell centres"),
+			MarkSmallFloorSurfaces(*this, Volume, NoWidening), FString());
+		FCustomNavVolumeMarkRange Partial;
+		Partial.bCoverPartialCells = true;
+		TestEqual(TEXT("Thin strip clears both columns when partly covered cells count"),
+			MarkSmallFloorSurfaces(*this, Volume, Partial), FString(TEXT("(4,0) (5,0) (4,1) (5,1) (4,2) (5,2)")));
+	}
 	return true;
 }
 

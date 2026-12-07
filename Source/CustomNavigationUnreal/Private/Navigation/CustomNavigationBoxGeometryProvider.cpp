@@ -2,9 +2,9 @@
 
 #include "Navigation/CustomNavigationBoxGeometryProvider.h"
 #include "Navigation/CustomNavigationBoxGeometry.h"
+#include "Navigation/CustomNavigationObjectIds.h"
 #include "Components/BoxComponent.h"
 #include "GameFramework/Actor.h"
-#include "UObject/UObjectArray.h"
 
 FCustomNavBoxGeometryProvider::FCustomNavBoxGeometryProvider(const FName InDomain)
 	: Domain(InDomain)
@@ -21,7 +21,7 @@ bool FCustomNavBoxGeometryProvider::RegisterBox(UBoxComponent* Box)
 	FEntry& Entry = Entries.AddDefaulted_GetRef();
 	Entry.Box = Box;
 	Entry.ObjectKey = FObjectKey(Box);
-	Entry.ObjectId = ComputeObjectId(*Box);
+	Entry.ObjectId = FCustomNavObjectIds::Compute(*Box);
 	EntryIndexByKey.Add(Entry.ObjectKey, Entries.Num() - 1);
 	return true;
 }
@@ -119,8 +119,7 @@ int32 FCustomNavBoxGeometryProvider::GatherChanges(TArray<FBox>& OutDirtyBounds)
 	}
 
 	// Unregistered boxes, destroyed ones removed above, and changes first seen by CollectGeometry.
-	OutDirtyBounds.Append(QueuedBounds);
-	QueuedBounds.Reset();
+	QueuedBounds.MoveTo(OutDirtyBounds);
 	return OutDirtyBounds.Num() - NumBefore;
 }
 
@@ -135,7 +134,7 @@ ECustomNavCollectStatus FCustomNavBoxGeometryProvider::CollectGeometry(const FCu
 		const bool bIsUsable = ReadBoxState(Entry.Box.Get(), State);
 		// The build captures this state, so the next GatherChanges must compare against it, not the last poll.
 		ReportState(Entry, State, bIsUsable ? State.Revision : 0, NewDirtyBounds);
-		QueueAllDirtyBounds(NewDirtyBounds);
+		QueuedBounds.AddAll(NewDirtyBounds);
 		if (!bIsUsable)
 		{
 			continue;
@@ -157,10 +156,7 @@ ECustomNavCollectStatus FCustomNavBoxGeometryProvider::CollectGeometry(const FCu
 void FCustomNavBoxGeometryProvider::ApplyWorldOriginShift(const FVector& Offset)
 {
 	check(IsInGameThread());
-	for (FBox& Bounds : QueuedBounds)
-	{
-		Bounds = Bounds.ShiftBy(Offset);
-	}
+	QueuedBounds.ShiftBy(Offset);
 	// Components have already moved, so every revision changed. The subsystem rebuilds every region after a shift, so
 	// the current state becomes the reported one instead of being reported as a change of every box.
 	for (FEntry& Entry : Entries)
@@ -264,7 +260,7 @@ void FCustomNavBoxGeometryProvider::RemoveEntryAt(const int32 Index)
 	check(Entries.IsValidIndex(Index));
 	if (Entries[Index].ReportedRevision != 0)
 	{
-		QueueDirtyBounds(Entries[Index].ReportedBounds);
+		QueuedBounds.Add(Entries[Index].ReportedBounds);
 	}
 	EntryIndexByKey.Remove(Entries[Index].ObjectKey);
 	Entries.RemoveAtSwap(Index);
@@ -272,40 +268,4 @@ void FCustomNavBoxGeometryProvider::RemoveEntryAt(const int32 Index)
 	{
 		EntryIndexByKey.Add(Entries[Index].ObjectKey, Index);
 	}
-}
-
-void FCustomNavBoxGeometryProvider::QueueAllDirtyBounds(TArray<FBox>& InOutBounds)
-{
-	for (const FBox& Bounds : InOutBounds)
-	{
-		QueueDirtyBounds(Bounds);
-	}
-	InOutBounds.Reset();
-}
-
-void FCustomNavBoxGeometryProvider::QueueDirtyBounds(const FBox& Bounds)
-{
-	if (QueuedBounds.Num() < MaxQueuedBounds)
-	{
-		QueuedBounds.Add(Bounds);
-		return;
-	}
-	// A larger dirty area is always safe: it only rebuilds more.
-	FBox Merged = Bounds;
-	for (const FBox& Queued : QueuedBounds)
-	{
-		Merged += Queued;
-	}
-	QueuedBounds.Reset();
-	QueuedBounds.Add(Merged);
-}
-
-uint64 FCustomNavBoxGeometryProvider::ComputeObjectId(const UBoxComponent& Box)
-{
-	// Object index plus serial number: unique for the whole process run, unchanged by a rename, and the same for every
-	// provider that sees this component, so providers sharing a domain deduplicate it.
-	const int32 ObjectIndex = GUObjectArray.ObjectToIndex(&Box);
-	const int32 SerialNumber = GUObjectArray.AllocateSerialNumber(ObjectIndex);
-	return (static_cast<uint64>(static_cast<uint32>(SerialNumber)) << ObjectIdSerialShift)
-		| static_cast<uint32>(ObjectIndex);
 }

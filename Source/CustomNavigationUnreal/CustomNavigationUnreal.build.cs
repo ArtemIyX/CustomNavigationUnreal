@@ -24,7 +24,6 @@ public class CustomNavigationUnreal : ModuleRules
 				"SlateCore",
 				"RecastThirdParty",
 				"PhysicsCore",
-				"Chaos"
 		});
 	}
 }

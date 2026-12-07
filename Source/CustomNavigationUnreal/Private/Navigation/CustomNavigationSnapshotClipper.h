@@ -39,6 +39,9 @@ public:
 	static void AppendTriangleIndices(int32 A, int32 B, int32 C, uint8 Area, FCustomNavBuildSnapshot& Out);
 
 private:
+	/** Converts the non-vertical planes of a convex solid to heights over the Recast x/z plane. */
+	static void ConvertPlanes(TConstArrayView<FPlane> Planes, const FVector& Origin, FCustomNavSnapshotVolume& Out);
+
 	FBox ClipBounds;
 	FVector Origin;
 	/** Buffers of AppendClippedTriangle, kept between calls so that clipping does not allocate per triangle. */

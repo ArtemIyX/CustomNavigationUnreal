@@ -15,7 +15,7 @@ class UCustomNavigationDebugComponent;
 class UCustomNavigationWorldSubsystem;
 class FCustomNavHardcodedGeometryProvider;
 class FCustomNavBoxGeometryProvider;
-class FCustomNavStaticMeshGeometryProvider;
+class FCustomNavStaticMeshProviderBase;
 class UStaticMeshComponent;
 
 /**
@@ -200,7 +200,7 @@ private:
 	TSharedPtr<FCustomNavBoxGeometryProvider> BoxProvider;
 	FCustomNavGeometryProviderHandle BoxProviderHandle;
 	TArray<TWeakObjectPtr<UBoxComponent>> RuntimeBoxes;
-	TSharedPtr<FCustomNavStaticMeshGeometryProvider> MeshProvider;
+	TSharedPtr<FCustomNavStaticMeshProviderBase> MeshProvider;
 	FCustomNavGeometryProviderHandle MeshProviderHandle;
 	TArray<TWeakObjectPtr<UStaticMeshComponent>> RuntimeMeshes;
 };

@@ -1,0 +1,195 @@
+// Created by Stalker7274
+
+#include "Navigation/CustomNavigationStaticMeshProviderBase.h"
+#include "Navigation/CustomNavigationObjectIds.h"
+#include "Navigation/CustomNavigationStaticMeshTriangleReader.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "PhysicsEngine/BodySetup.h"
+
+ECustomNavCollectStatus FCustomNavStaticMeshProviderBase::CollectGeometry(const FCustomNavGeometryRequest& Request,
+	FCustomNavGeometryCollector& Collector, FCustomNavDiagnostics& Diagnostics)
+{
+	check(IsInGameThread());
+	TArray<FBox> NewDirtyBounds;
+	for (FEntry& Entry : Entries)
+	{
+		FMeshState State;
+		const bool bIsUsable = ReadMeshState(Entry, State);
+		// The build captures this state, so the next GatherChanges must compare against it, not the last poll.
+		ReportState(Entry, State, bIsUsable ? State.Revision : 0, NewDirtyBounds);
+		QueuedBounds.AddAll(NewDirtyBounds);
+		if (!bIsUsable)
+		{
+			continue;
+		}
+		if (Request.WorldBounds.IsValid && !State.Bounds.Intersect(Request.WorldBounds))
+		{
+			continue;
+		}
+		if (!CollectComponent(Entry, State, Collector, Diagnostics))
+		{
+			return ECustomNavCollectStatus::Failed;
+		}
+	}
+	return ECustomNavCollectStatus::Success;
+}
+
+bool FCustomNavStaticMeshProviderBase::CollectComponent(
+	FEntry& Entry, const FMeshState& State, FCustomNavGeometryCollector& Collector, FCustomNavDiagnostics& Diagnostics)
+{
+	UpdateCachedGeometry(Entry, State);
+	Diagnostics.Append(Entry.CachedDiagnostics);
+	const FCustomNavStaticMeshGeometry& Geometry = Entry.CachedGeometry;
+	if (Geometry.Indices.IsEmpty() && Geometry.SolidVolumes.IsEmpty())
+	{
+		return true;
+	}
+	return Collector.AddChunkWithVolumes(State.Source.Key, State.Revision, Geometry.Vertices, Geometry.Indices,
+		Entry.CachedAreas, Geometry.SolidVolumes);
+}
+
+void FCustomNavStaticMeshProviderBase::UpdateCachedGeometry(FEntry& Entry, const FMeshState& State)
+{
+	if (Entry.GeometryRevision == State.Revision)
+	{
+		return;
+	}
+	Entry.CachedGeometry = FCustomNavStaticMeshGeometry();
+	Entry.CachedDiagnostics = FCustomNavDiagnostics();
+	Entry.CachedAreas.Reset();
+	ExtractGeometry(State.Source, Entry.CachedGeometry, Entry.CachedDiagnostics);
+	if (Filter.Area != CustomNavigation::Area::Walkable)
+	{
+		Entry.CachedAreas.Init(Filter.Area, Entry.CachedGeometry.Indices.Num() / 3);
+	}
+	Entry.GeometryRevision = State.Revision;
+}
+
+bool FCustomNavStaticMeshProviderBase::ReadMeshState(FEntry& Entry, FMeshState& OutState)
+{
+	if (!ReadSource(Entry, OutState.Source))
+	{
+		return false;
+	}
+	OutState.Revision = ComputeRevision(OutState.Source);
+	if (Entry.BoundsRevision != OutState.Revision)
+	{
+		Entry.CachedBounds = ComputeBounds(OutState.Source);
+		Entry.BoundsRevision = OutState.Revision;
+	}
+	OutState.Bounds = Entry.CachedBounds;
+	return true;
+}
+
+bool FCustomNavStaticMeshProviderBase::ReadSource(const FEntry& Entry, FCustomNavStaticMeshSource& OutSource) const
+{
+	const UStaticMeshComponent* Component = Entry.Component.Get();
+	if (!IsValid(Component) || !Component->IsRegistered() || Component->IsBeingDestroyed() || !PassesFilter(*Component))
+	{
+		return false;
+	}
+	UStaticMesh* Mesh = Component->GetStaticMesh();
+	// Its collision and bounds are not known until the build finishes; the finished mesh then shows up as a change.
+	if (Mesh && FCustomNavStaticMeshTriangleReader::IsCompiling(*Mesh))
+	{
+		return false;
+	}
+	OutSource.Component = Component;
+	OutSource.Mesh = Mesh;
+	OutSource.BodySetup = Mesh ? Mesh->GetBodySetup() : nullptr;
+	OutSource.ComponentToWorld = Component->GetComponentTransform();
+	OutSource.Key = FCustomNavSourceKey(Domain, ComputeKeyObjectId(Entry.ObjectId));
+	OutSource.CollisionSource = Filter.CollisionSource;
+	OutSource.Area = Filter.Area;
+	return true;
+}
+
+bool FCustomNavStaticMeshProviderBase::PassesFilter(const UStaticMeshComponent& Component) const
+{
+	if (Filter.bSkipWithoutCollision && Component.GetCollisionEnabled() == ECollisionEnabled::NoCollision)
+	{
+		return false;
+	}
+	if (Filter.bSkipHiddenInGame && Component.bHiddenInGame)
+	{
+		return false;
+	}
+	return true;
+}
+
+uint64 FCustomNavStaticMeshProviderBase::ComputeRevision(const FCustomNavStaticMeshSource& Source) const
+{
+	const FVector Location = Source.ComponentToWorld.GetLocation();
+	const FQuat Rotation = Source.ComponentToWorld.GetRotation();
+	const FVector Scale = Source.ComponentToWorld.GetScale3D();
+	const UBodySetup* BodySetup = Source.BodySetup;
+	const double Values[] = {
+		Location.X,
+		Location.Y,
+		Location.Z,
+		Rotation.X,
+		Rotation.Y,
+		Rotation.Z,
+		Rotation.W,
+		Scale.X,
+		Scale.Y,
+		Scale.Z,
+		static_cast<double>(Source.Area),
+		static_cast<double>(Source.CollisionSource),
+		static_cast<double>(BodySetup ? static_cast<int32>(BodySetup->GetCollisionTraceFlag()) : 0),
+	};
+	// Ids are hashed apart from the doubles, which cannot hold 64 bits exactly.
+	const uint64 Ids[] = {
+		Source.Mesh ? FCustomNavObjectIds::Compute(*Source.Mesh) : 0,
+		BodySetup ? FCustomNavObjectIds::Compute(*BodySetup) : 0,
+		ComputeCollisionStamp(Source),
+	};
+	const uint64 ValuesHash = CityHash64(reinterpret_cast<const char*>(Values), sizeof(Values));
+	const uint64 Hash = CityHash64WithSeed(reinterpret_cast<const char*>(Ids), sizeof(Ids), ValuesHash);
+	// 0 means "not usable" in FEntry::ReportedRevision.
+	return Hash != 0 ? Hash : 1;
+}
+
+uint64 FCustomNavStaticMeshProviderBase::ComputeKeyObjectId(const uint64 ObjectId) const
+{
+	// Two providers with different filters see different geometry of one component; with the filter in the key they
+	// contribute side by side instead of conflicting, while identical providers still deduplicate.
+	const uint8 FilterValues[] = {Filter.Area, static_cast<uint8>(Filter.CollisionSource)};
+	return CityHash64WithSeed(reinterpret_cast<const char*>(FilterValues), sizeof(FilterValues), ObjectId);
+}
+
+FBox FCustomNavStaticMeshProviderBase::ComputeBounds(const FCustomNavStaticMeshSource& Source)
+{
+	FBox LocalBounds = ComputeLocalBounds(Source);
+	if (Source.Mesh)
+	{
+		LocalBounds += Source.Mesh->GetBoundingBox();
+	}
+	if (!LocalBounds.IsValid)
+	{
+		return Source.Component->Bounds.GetBox();
+	}
+	return LocalBounds.TransformBy(Source.ComponentToWorld);
+}
+
+FBox FCustomNavStaticMeshProviderBase::ComputeLocalBounds(const FCustomNavStaticMeshSource& Source)
+{
+	return ComputeComplexLocalBounds(Source);
+}
+
+uint64 FCustomNavStaticMeshProviderBase::ComputeCollisionStamp(const FCustomNavStaticMeshSource& Source) const
+{
+	return Source.Mesh ? FCustomNavStaticMeshTriangleReader::ComputeStamp(*Source.Mesh) : 0;
+}
+
+FString FCustomNavStaticMeshProviderBase::DescribeSource(const FCustomNavStaticMeshSource& Source)
+{
+	return FString::Printf(TEXT("%s (%s)"), *GetNameSafe(Source.Component), *GetNameSafe(Source.Mesh));
+}
+
+FName FCustomNavStaticMeshProviderBase::GetCollectStage()
+{
+	static const FName StageCollect(TEXT("Collect"));
+	return StageCollect;
+}

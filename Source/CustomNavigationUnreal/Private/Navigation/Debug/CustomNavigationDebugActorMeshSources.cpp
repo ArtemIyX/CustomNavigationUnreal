@@ -1,7 +1,8 @@
 // Created by Stalker7274
 
 #include "Navigation/Debug/CustomNavigationDebugActor.h"
-#include "Navigation/CustomNavigationStaticMeshGeometryProvider.h"
+#include "Navigation/CustomNavigationStaticMeshProviderBase.h"
+#include "Navigation/CustomNavigationStaticMeshProviderFactories.h"
 #include "Navigation/CustomNavigationWorldSubsystem.h"
 #include "Components/StaticMeshComponent.h"
 
@@ -68,8 +69,9 @@ void ACustomNavigationDebugActor::RefreshMeshSources(UCustomNavigationWorldSubsy
 	}
 	if (!MeshProvider.IsValid())
 	{
-		// A unique domain per actor, so two debug actors with different filters never report conflicting keys.
-		MeshProvider = MakeShared<FCustomNavStaticMeshGeometryProvider>(
+		// A unique domain per actor, so two debug actors with different filters never report conflicting keys. The
+		// backend is the best registered one: simple collision when the CustomNavigationChaos plugin is enabled.
+		MeshProvider = FCustomNavStaticMeshProviderFactories::CreateProvider(
 			FName(*FString::Printf(TEXT("DebugMeshes_%s"), *GetPathName())));
 	}
 	MeshProvider->SetFilter(MeshFilter);
@@ -113,11 +115,18 @@ void ACustomNavigationDebugActor::CollectWantedMeshes(TSet<UStaticMeshComponent*
 			continue;
 		}
 		Actor->GetComponents<UStaticMeshComponent>(ActorComponents);
-		OutComponents.Append(ActorComponents);
+		for (UStaticMeshComponent* Component : ActorComponents)
+		{
+			// Unsupported components would leave a registered provider with nothing to contribute.
+			if (FCustomNavStaticMeshProviderBase::IsSupportedComponent(Component))
+			{
+				OutComponents.Add(Component);
+			}
+		}
 	}
 	for (const TWeakObjectPtr<UStaticMeshComponent>& Component : RuntimeMeshes)
 	{
-		if (Component.IsValid() && Component->GetWorld() == World)
+		if (FCustomNavStaticMeshProviderBase::IsSupportedComponent(Component.Get()) && Component->GetWorld() == World)
 		{
 			OutComponents.Add(Component.Get());
 		}
@@ -140,7 +149,7 @@ void ACustomNavigationDebugActor::SyncMeshRegistrations(const TSet<UStaticMeshCo
 	{
 		if (!MeshProvider->IsRegistered(Component) && !MeshProvider->RegisterComponent(Component))
 		{
-			// Instanced components and components being destroyed are refused; checked again on every refresh.
+			// Components being destroyed are refused; checked again on every refresh.
 			UE_LOG(LogCustomNavigation, Verbose, TEXT("%s: mesh component %s was not registered"), *GetName(),
 				*GetNameSafe(Component));
 		}

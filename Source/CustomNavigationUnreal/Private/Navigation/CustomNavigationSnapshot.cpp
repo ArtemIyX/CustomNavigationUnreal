@@ -40,6 +40,13 @@ namespace CustomNavigationPrivate
 				return false;
 			}
 		}
+		for (const FPlane& Plane : Volume.Planes)
+		{
+			if (!IsFiniteVector(Plane.GetNormal()) || !FMath::IsFinite(Plane.W) || !Plane.GetNormal().IsNormalized())
+			{
+				return false;
+			}
+		}
 		return true;
 	}
 }
