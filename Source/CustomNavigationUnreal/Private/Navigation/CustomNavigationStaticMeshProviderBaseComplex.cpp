@@ -1,7 +1,6 @@
 // Created by Stalker7274
 
 #include "Navigation/CustomNavigationStaticMeshProviderBase.h"
-#include "Navigation/CustomNavigationConvexHull.h"
 #include "Navigation/CustomNavigationStaticMeshTriangleReader.h"
 #include "Engine/StaticMesh.h"
 
@@ -21,10 +20,6 @@ bool FCustomNavStaticMeshProviderBase::ExtractComplex(const FCustomNavStaticMesh
 		return false;
 	}
 	AppendWorldTriangles(Cached.Triangles, Source.ComponentToWorld, OutGeometry);
-	if (Source.Area == CustomNavigation::Area::Null)
-	{
-		AppendObstacleVolume(OutGeometry);
-	}
 	return true;
 }
 
@@ -73,31 +68,6 @@ void FCustomNavStaticMeshProviderBase::AppendWorldTriangles(const FCustomNavMesh
 		OutGeometry.Indices.Add(FirstVertex + Triangles.Indices[First + SecondCorner]);
 		OutGeometry.Indices.Add(FirstVertex + Triangles.Indices[First + ThirdCorner]);
 	}
-}
-
-void FCustomNavStaticMeshProviderBase::AppendObstacleVolume(FCustomNavStaticMeshGeometry& InOutGeometry)
-{
-	// Obstacle-only triangles are rasterized as unwalkable spans, but a floor running through a hollow mesh between
-	// them would stay walkable; the volume over the mesh's outline removes it.
-	static constexpr int32 MinHullPoints = 3;
-	TArray<FVector2D> Points;
-	Points.Reserve(InOutGeometry.Vertices.Num());
-	FCustomNavSolidVolume Volume;
-	Volume.MinZ = TNumericLimits<double>::Max();
-	Volume.MaxZ = TNumericLimits<double>::Lowest();
-	for (const FVector& Vertex : InOutGeometry.Vertices)
-	{
-		Points.Add(FVector2D(Vertex.X, Vertex.Y));
-		Volume.MinZ = FMath::Min(Volume.MinZ, Vertex.Z);
-		Volume.MaxZ = FMath::Max(Volume.MaxZ, Vertex.Z);
-	}
-	FCustomNavConvexHull::Compute(Points, Volume.Footprint);
-	if (Volume.Footprint.Num() < MinHullPoints || Volume.MaxZ <= Volume.MinZ)
-	{
-		return;
-	}
-	Volume.bSolidTop = true;
-	InOutGeometry.SolidVolumes.Add(MoveTemp(Volume));
 }
 
 void FCustomNavStaticMeshProviderBase::ReportTriangleStatus(const FCustomNavStaticMeshSource& Source,

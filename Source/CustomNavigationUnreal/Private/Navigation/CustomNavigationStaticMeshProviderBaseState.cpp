@@ -1,13 +1,13 @@
 // Created by Stalker7274
 
 #include "Navigation/CustomNavigationStaticMeshProviderBase.h"
+#include "Navigation/CustomNavigationBodySetupFields.h"
 #include "Navigation/CustomNavigationChunkCropper.h"
 #include "Navigation/CustomNavigationCroppedChunk.h"
 #include "Navigation/CustomNavigationObjectIds.h"
 #include "Navigation/CustomNavigationStaticMeshTriangleReader.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
-#include "PhysicsEngine/BodySetup.h"
 
 ECustomNavCollectStatus FCustomNavStaticMeshProviderBase::CollectGeometry(const FCustomNavGeometryRequest& Request,
 	FCustomNavGeometryCollector& Collector, FCustomNavDiagnostics& Diagnostics)
@@ -152,12 +152,12 @@ uint64 FCustomNavStaticMeshProviderBase::ComputeRevision(const FCustomNavStaticM
 		Scale.Z,
 		static_cast<double>(Source.Area),
 		static_cast<double>(Source.CollisionSource),
-		static_cast<double>(BodySetup ? static_cast<int32>(BodySetup->GetCollisionTraceFlag()) : 0),
+		static_cast<double>(FCustomNavBodySetupFields::GetCollisionTraceFlag(BodySetup)),
 	};
 	// Ids are hashed apart from the doubles, which cannot hold 64 bits exactly.
 	const uint64 Ids[] = {
 		Source.Mesh ? FCustomNavObjectIds::Compute(*Source.Mesh) : 0,
-		BodySetup ? FCustomNavObjectIds::Compute(*BodySetup) : 0,
+		FCustomNavBodySetupFields::ComputeObjectId(BodySetup),
 		ComputeCollisionStamp(Source),
 	};
 	const uint64 ValuesHash = CityHash64(reinterpret_cast<const char*>(Values), sizeof(Values));

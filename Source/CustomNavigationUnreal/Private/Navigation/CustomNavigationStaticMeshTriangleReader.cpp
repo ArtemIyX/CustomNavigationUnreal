@@ -1,11 +1,11 @@
 // Created by Stalker7274
 
 #include "Navigation/CustomNavigationStaticMeshTriangleReader.h"
+#include "Navigation/CustomNavigationBodySetupFields.h"
 #include "Navigation/CustomNavigationMeshCollisionData.h"
 #include "Navigation/CustomNavigationMeshTriangles.h"
 #include "Engine/StaticMesh.h"
 #include "Interface_CollisionDataProviderCore.h"
-#include "PhysicsEngine/BodySetup.h"
 
 bool FCustomNavStaticMeshTriangleReader::bSimulateCookedBuild = false;
 
@@ -41,8 +41,7 @@ bool FCustomNavStaticMeshTriangleReader::ReadLive(UStaticMesh& Mesh, FCustomNavM
 	{
 		return false;
 	}
-	const UBodySetup* BodySetup = Mesh.GetBodySetup();
-	const bool bUseAllTriData = BodySetup && BodySetup->bMeshCollideAll;
+	const bool bUseAllTriData = FCustomNavBodySetupFields::UsesAllTriangles(Mesh.GetBodySetup());
 	FTriMeshCollisionData Data;
 	if (!Mesh.GetPhysicsTriMeshData(&Data, bUseAllTriData))
 	{
@@ -114,8 +113,8 @@ uint64 FCustomNavStaticMeshTriangleReader::ComputeStamp(const UStaticMesh& Mesh)
 	const TArray<UAssetUserData*>* UserData = Mesh.GetAssetUserDataArray();
 	// Pointers stand for a rebuild: building a mesh replaces its render data.
 	const uint64 Values[] = {
-		BodySetup ? GetTypeHash(BodySetup->BodySetupGuid) : 0,
-		static_cast<uint64>(BodySetup && BodySetup->bMeshCollideAll),
+		FCustomNavBodySetupFields::HashGuid(BodySetup),
+		static_cast<uint64>(FCustomNavBodySetupFields::UsesAllTriangles(BodySetup)),
 		static_cast<uint64>(static_cast<uint32>(Mesh.LODForCollision)),
 		static_cast<uint64>(Mesh.bAllowCPUAccess),
 		reinterpret_cast<uint64>(Mesh.GetRenderData()),

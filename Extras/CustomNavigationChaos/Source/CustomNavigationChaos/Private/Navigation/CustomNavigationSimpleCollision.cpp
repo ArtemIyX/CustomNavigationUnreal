@@ -6,8 +6,11 @@
 #include "Navigation/CustomNavigationShapeTessellator.h"
 #include "Navigation/CustomNavigationSimpleCollisionParams.h"
 #include "Navigation/CustomNavigationStaticMeshGeometry.h"
+// The Chaos shape headers behind this include call accessors deprecated in UE 5.6.
+PRAGMA_DISABLE_DEPRECATION_WARNINGS
 #include "PhysicsEngine/AggregateGeom.h"
 #include "PhysicsEngine/BodySetup.h"
+PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
 void FCustomNavSimpleCollision::BuildParts(
 	const UBodySetup& BodySetup, const FVector& Scale3D, TArray<FCustomNavConvexPart>& OutParts)

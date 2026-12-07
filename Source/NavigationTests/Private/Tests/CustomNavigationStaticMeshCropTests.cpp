@@ -89,7 +89,7 @@ bool FCustomNavStaticMeshCropTest::RunTest(const FString& Parameters)
 
 	FCustomNavStaticMeshGeometryProvider Provider;
 	FCustomNavStaticMeshProviderFilter Filter;
-	// Obstacle-only: per-triangle areas and a solid volume, both of which must follow the kept triangles.
+	// Obstacle-only: the per-triangle areas must follow the kept triangles.
 	Filter.Area = CustomNavigation::Area::Null;
 	Provider.SetFilter(Filter);
 	if (!TestTrue(TEXT("Floor registers"), Provider.RegisterComponent(Component)))
@@ -108,7 +108,7 @@ bool FCustomNavStaticMeshCropTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Kept triangles touch the region"), AllTrianglesTouch(Cropped, CornerBounds));
 	TestTrue(TEXT("Only used vertices are copied"), Cropped.Vertices.Num() <= Cropped.Indices.Num());
 	TestEqual(TEXT("One area per kept triangle"), Cropped.TriangleAreas.Num(), Cropped.Indices.Num() / TriangleIndices);
-	TestEqual(TEXT("Solid volume over the region is kept"), Cropped.SolidVolumes.Num(), Full.SolidVolumes.Num());
+	TestEqual(TEXT("Complex collision adds no solid volume"), Cropped.SolidVolumes.Num(), 0);
 
 	const FBox FarBounds(FVector(3000.0), FVector(3500.0));
 	TestEqual(TEXT("Nothing near the keep bounds: no chunk"), Collect(Provider, FarBounds).Indices.Num(), 0);

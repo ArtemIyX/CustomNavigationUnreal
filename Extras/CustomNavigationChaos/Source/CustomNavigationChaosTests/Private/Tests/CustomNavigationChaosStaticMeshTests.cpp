@@ -6,7 +6,10 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+// The Chaos shape headers behind this include call accessors deprecated in UE 5.6.
+PRAGMA_DISABLE_DEPRECATION_WARNINGS
 #include "PhysicsEngine/BodySetup.h"
+PRAGMA_ENABLE_DEPRECATION_WARNINGS
 #include "UObject/Package.h"
 #include "Navigation/CustomNavigationTypes.h"
 #include "Navigation/CustomNavigationGeometryProvider.h"
@@ -30,6 +33,10 @@ constexpr int32 BoxIndices = 36;
 /** The engine cube splits every face into 2 x 2 quads: 6 faces x 8 triangles. */
 constexpr int32 CubeMeshIndices = 144;
 constexpr int32 BoxFootprintCorners = 4;
+/** Radius of the sphere that probes the live physics body [cm]. */
+constexpr float ProbeRadius = 0.1f;
+/** Distance inside and outside the exported surface at which the live body is probed [cm]. */
+constexpr double SurfaceTolerance = 2.0;
 const TCHAR* const CubePath = TEXT("/Engine/BasicShapes/Cube.Cube");
 const TCHAR* const SpherePath = TEXT("/Engine/BasicShapes/Sphere.Sphere");
 const TCHAR* const CylinderPath = TEXT("/Engine/BasicShapes/Cylinder.Cylinder");
@@ -135,6 +142,58 @@ UStaticMesh* MakeTransientMesh()
 	UStaticMesh* Mesh = NewObject<UStaticMesh>(GetTransientPackage());
 	Mesh->SetBodySetup(NewObject<UBodySetup>(Mesh));
 	return Mesh;
+}
+
+/** Exported shape of one component, checked against the component's live physics body. */
+struct FSurfaceProbe
+{
+	FString Name;
+	const UStaticMeshComponent* Component = nullptr;
+	const FCustomNavGeometryChunk* Chunk = nullptr;
+};
+
+/** Furthest exported vertex from Center along Direction. */
+double GetSupport(const TArray<FVector>& Vertices, const FVector& Center, const FVector& Direction)
+{
+	double Support = TNumericLimits<double>::Lowest();
+	for (const FVector& Vertex : Vertices)
+	{
+		Support = FMath::Max(Support, FVector::DotProduct(Vertex - Center, Direction));
+	}
+	return Support;
+}
+
+bool OverlapsBody(const UStaticMeshComponent& Component, const FVector& Point)
+{
+	return Component.GetBodyInstance()->OverlapTest(Point, FQuat::Identity, FCollisionShape::MakeSphere(ProbeRadius));
+}
+
+/**
+ * The live body must contain the point just inside the exported surface along Direction and miss the one just outside.
+ * Directions are axes of symmetry of the shape, where the tessellated surface touches the true one, so the exported
+ * centre plus the support along them lies on the surface.
+ */
+void ProbeSurface(FAutomationTestBase& Test, const FSurfaceProbe& Probe, const FVector& Direction)
+{
+	const FVector Center = FBox(Probe.Chunk->Vertices).GetCenter();
+	const double Support = GetSupport(Probe.Chunk->Vertices, Center, Direction);
+	const FVector Inside = Center + Direction * (Support - SurfaceTolerance);
+	const FVector Outside = Center + Direction * (Support + SurfaceTolerance);
+	Test.TestTrue(FString::Printf(TEXT("%s: body contains %s"), *Probe.Name, *Inside.ToString()),
+		OverlapsBody(*Probe.Component, Inside));
+	Test.TestFalse(FString::Printf(TEXT("%s: body misses %s"), *Probe.Name, *Outside.ToString()),
+		OverlapsBody(*Probe.Component, Outside));
+}
+
+/** Probes both ways along each axis of Rotation. */
+void ProbeAxes(FAutomationTestBase& Test, const FSurfaceProbe& Probe, const FQuat& Rotation)
+{
+	const FVector Axes[] = {Rotation.GetAxisX(), Rotation.GetAxisY(), Rotation.GetAxisZ()};
+	for (const FVector& Axis : Axes)
+	{
+		ProbeSurface(Test, Probe, Axis);
+		ProbeSurface(Test, Probe, -Axis);
+	}
 }
 }
 
@@ -306,6 +365,21 @@ bool FCustomNavChaosCollisionSourceTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Tapered capsule reported"), Diagnostics.Contains(ECustomNavDiagnosticCode::UnsupportedCollision));
 	}
 
+	// Only a tapered capsule and no complex triangles: the fallback finds nothing, and both reasons are reported.
+	{
+		UStaticMesh* UnsupportedOnly = MakeTransientMesh();
+		UnsupportedOnly->GetBodySetup()->AggGeom.TaperedCapsuleElems.Add(FKTaperedCapsuleElem());
+		FCustomNavDiagnostics Diagnostics;
+		const FCustomNavGeometryChunk Chunk = CollectComponent(
+			Env.SpawnMesh(UnsupportedOnly, FTransform::Identity), FCustomNavStaticMeshProviderFilter(), Diagnostics);
+		TestEqual(TEXT("Unsupported-only mesh adds no triangles"), Chunk.Indices.Num(), 0);
+		TestEqual(TEXT("Unsupported-only mesh adds no volume"), Chunk.SolidVolumes.Num(), 0);
+		TestTrue(TEXT("Unsupported-only shape reported"),
+			Diagnostics.Contains(ECustomNavDiagnosticCode::UnsupportedCollision));
+		TestTrue(TEXT("Missing complex fallback reported"),
+			Diagnostics.Contains(ECustomNavDiagnosticCode::CollisionUnavailable));
+	}
+
 #if WITH_EDITORONLY_DATA
 	// No simple shapes: the complex collision stands in, with an Info diagnostic.
 	{
@@ -399,6 +473,71 @@ bool FCustomNavChaosSharedShapesTest::RunTest(const FString& Parameters)
 		TestTrue(FString::Printf(TEXT("Cube %d wound outward"), Index),
 			IsWoundOutward(Chunks[Index], Transforms[Index].GetLocation()));
 		TestEqual(FString::Printf(TEXT("Cube %d has a solid volume"), Index), Chunks[Index].SolidVolumes.Num(), 1);
+	}
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Exported round shapes under non-uniform scale against the live physics bodies: an offset sphere scaled (4, 1, 1)
+// and a rotated, offset capsule. The physics engine sizes both itself; the navigation copy must match it.
+// ---------------------------------------------------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavChaosLiveBodiesTest, "CustomNavigation.Chaos.LiveBodies", CustomNavigationChaosTests::Flags)
+
+bool FCustomNavChaosLiveBodiesTest::RunTest(const FString& Parameters)
+{
+	using namespace CustomNavigationChaosTests;
+	constexpr float SphereRadius = 50.f;
+	constexpr float CapsuleRadius = 20.f;
+	constexpr float CapsuleLength = 60.f;
+	FChaosEnv Env;
+	if (!Env.Init(*this))
+	{
+		return false;
+	}
+
+	{
+		UStaticMesh* Sphere = MakeTransientMesh();
+		Sphere->GetBodySetup()->AggGeom.SphereElems.Add(FKSphereElem(SphereRadius));
+		Sphere->GetBodySetup()->AggGeom.SphereElems[0].Center = FVector(10.0, -5.0, 20.0);
+		UStaticMeshComponent* Component = Env.SpawnMesh(
+			Sphere, FTransform(FRotator::ZeroRotator, FVector(300.0, 200.0, 150.0), FVector(4.0, 1.0, 1.0)));
+		const FCustomNavGeometryChunk Chunk = CollectComponent(Component);
+		if (!TestTrue(TEXT("Sphere has a physics body"), Component->GetBodyInstance()->IsValidBodyInstance())
+			|| !TestTrue(TEXT("Sphere exported"), Chunk.Indices.Num() > 0))
+		{
+			return false;
+		}
+		const FBox Live = Component->GetBodyInstance()->GetBodyBounds();
+		const FBox Exported(Chunk.Vertices);
+		TestTrue(FString::Printf(TEXT("Sphere centre %s matches the body's %s"), *Exported.GetCenter().ToString(),
+					 *Live.GetCenter().ToString()),
+			Exported.GetCenter().Equals(Live.GetCenter(), SurfaceTolerance));
+		TestTrue(FString::Printf(TEXT("Sphere extent %s matches the body's %s"), *Exported.GetExtent().ToString(),
+					 *Live.GetExtent().ToString()),
+			Exported.GetExtent().Equals(Live.GetExtent(), SurfaceTolerance));
+		ProbeAxes(*this, FSurfaceProbe{TEXT("Sphere"), Component, &Chunk}, FQuat::Identity);
+	}
+
+	{
+		UStaticMesh* Capsule = MakeTransientMesh();
+		Capsule->GetBodySetup()->AggGeom.SphylElems.Add(FKSphylElem(CapsuleRadius, CapsuleLength));
+		Capsule->GetBodySetup()->AggGeom.SphylElems[0].Center = FVector(15.0, 20.0, -10.0);
+		const FTransform ToWorld(FRotator(40.0, 30.0, 0.0), FVector(-400.0, 250.0, 200.0), FVector(1.0, 3.0, 2.0));
+		UStaticMeshComponent* Component = Env.SpawnMesh(Capsule, ToWorld);
+		const FCustomNavGeometryChunk Chunk = CollectComponent(Component);
+		if (!TestTrue(TEXT("Capsule has a physics body"), Component->GetBodyInstance()->IsValidBodyInstance())
+			|| !TestTrue(TEXT("Capsule exported"), Chunk.Indices.Num() > 0))
+		{
+			return false;
+		}
+		// The body's bounds are centred on the capsule whatever its rotation, even where they are not tight.
+		const FVector LiveCenter = Component->GetBodyInstance()->GetBodyBounds().GetCenter();
+		const FVector ExportedCenter = FBox(Chunk.Vertices).GetCenter();
+		TestTrue(FString::Printf(TEXT("Capsule centre %s matches the body's %s"), *ExportedCenter.ToString(),
+					 *LiveCenter.ToString()),
+			ExportedCenter.Equals(LiveCenter, SurfaceTolerance));
+		ProbeAxes(*this, FSurfaceProbe{TEXT("Capsule"), Component, &Chunk}, ToWorld.GetRotation());
 	}
 	return true;
 }

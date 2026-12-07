@@ -2,7 +2,10 @@
 
 #include "Navigation/CustomNavigationSimplePartsCache.h"
 #include "Navigation/CustomNavigationSimpleCollision.h"
+// The Chaos shape headers behind this include call accessors deprecated in UE 5.6.
+PRAGMA_DISABLE_DEPRECATION_WARNINGS
 #include "PhysicsEngine/BodySetup.h"
+PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
 TConstArrayView<FCustomNavConvexPart> FCustomNavSimplePartsCache::FindOrBuild(
 	const UBodySetup& BodySetup, const FVector& Scale3D)

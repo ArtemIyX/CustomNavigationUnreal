@@ -5,7 +5,10 @@
 #include "Navigation/CustomNavigationSimpleCollisionParams.h"
 #include "Navigation/CustomNavigationSimplePartsCache.h"
 #include "Navigation/CustomNavigationStaticMeshSource.h"
+// The Chaos shape headers behind this include call accessors deprecated in UE 5.6.
+PRAGMA_DISABLE_DEPRECATION_WARNINGS
 #include "PhysicsEngine/BodySetup.h"
+PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
 FCustomNavChaosStaticMeshProvider::FCustomNavChaosStaticMeshProvider(const FName InDomain)
 	: FCustomNavStaticMeshProviderBase(InDomain)

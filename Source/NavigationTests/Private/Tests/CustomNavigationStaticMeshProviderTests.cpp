@@ -7,7 +7,10 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+// The Chaos shape headers behind this include call accessors deprecated in UE 5.6.
+PRAGMA_DISABLE_DEPRECATION_WARNINGS
 #include "PhysicsEngine/BodySetup.h"
+PRAGMA_ENABLE_DEPRECATION_WARNINGS
 #include "UObject/Package.h"
 #include "Navigation/CustomNavigationTypes.h"
 #include "Navigation/CustomNavigationGeometryProvider.h"
@@ -285,7 +288,7 @@ void AddBakedTriangle(UStaticMesh& Mesh)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Complex collision geometry: transform, winding, obstacle volume, simple collision refused
+// Complex collision geometry: transform, winding, obstacle areas, simple collision refused
 // ---------------------------------------------------------------------------------------------------------------------
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCustomNavStaticMeshGeometryTest, "CustomNavigation.StaticMeshes.Geometry", CustomNavigationStaticMeshTests::Flags)
@@ -364,7 +367,8 @@ bool FCustomNavStaticMeshGeometryTest::RunTest(const FString& Parameters)
 		TestTrue(FString::Printf(TEXT("%s vertices within its bounds"), *Name), bAllInside);
 	}
 
-	// Obstacle-only cube: every triangle carries the null area, a solid volume covers its outline up to the top.
+	// Obstacle-only cube: every triangle carries the null area. The authored triangles alone mark it: a hull prism
+	// would also block the clear opening of an arch or any other concave mesh.
 	{
 		const FTransform ToWorld(FVector(0.0, -500.0, 50.0));
 		FCustomNavStaticMeshProviderFilter Filter;
@@ -373,12 +377,7 @@ bool FCustomNavStaticMeshGeometryTest::RunTest(const FString& Parameters)
 		const FCustomNavGeometryChunk Chunk = CollectComponent(Env.SpawnMesh(Cube, ToWorld), Filter, Diagnostics);
 		TestEqual(TEXT("One area per triangle"), Chunk.TriangleAreas.Num(), Chunk.Indices.Num() / 3);
 		TestFalse(TEXT("Every triangle obstacle-only"), Chunk.TriangleAreas.Contains(CustomNavigation::Area::Walkable));
-		if (TestEqual(TEXT("Obstacle-only cube has a volume"), Chunk.SolidVolumes.Num(), 1))
-		{
-			TestTrue(TEXT("Obstacle-only volume has a solid top"), Chunk.SolidVolumes[0].bSolidTop);
-			TestEqual(TEXT("Obstacle-only volume bottom"), Chunk.SolidVolumes[0].MinZ, 0.0, PointTolerance);
-			TestEqual(TEXT("Obstacle-only volume top"), Chunk.SolidVolumes[0].MaxZ, 100.0, PointTolerance);
-		}
+		TestEqual(TEXT("Obstacle-only cube has no volume"), Chunk.SolidVolumes.Num(), 0);
 	}
 
 	// Simple collision needs the CustomNavigationChaos backend: the core backend warns and adds nothing.
@@ -695,9 +694,11 @@ bool FCustomNavStaticMeshSmokeTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
+	// Complex collision has no inside: obstacle-only meshes are marked by their own triangles only, so the checks
+	// below look at their walls, not at the floor they enclose.
 	const double Clear = 200.0 * UE_DOUBLE_SQRT_2 + Settings.AgentRadius + ClearSlack;
-	TestFalse(TEXT("No floor navmesh inside the rotated obstacle"), IsFloorWalkable(*Mesh, FVector2D(0.0, 0.0)));
-	TestFalse(TEXT("No floor navmesh inside the obstacle (off centre)"), IsFloorWalkable(*Mesh, FVector2D(120.0, 0.0)));
+	const FVector2D WallMidpoint(100.0 * UE_DOUBLE_SQRT_2, 100.0 * UE_DOUBLE_SQRT_2);
+	TestFalse(TEXT("No floor navmesh at the rotated obstacle's wall"), IsFloorWalkable(*Mesh, WallMidpoint));
 	TestFalse(TEXT("Obstacle-only top is not walkable"), IsCovered(*Mesh, FVector2D(0.0, 0.0), 250.0, 350.0));
 	TestTrue(TEXT("Floor walkable at -X of the obstacle"), IsFloorWalkable(*Mesh, FVector2D(-Clear, 0.0)));
 	TestTrue(TEXT("Floor walkable at +Y of the obstacle"), IsFloorWalkable(*Mesh, FVector2D(0.0, Clear)));
@@ -710,7 +711,8 @@ bool FCustomNavStaticMeshSmokeTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Floor walkable beyond the scaled side"),
 		IsFloorWalkable(*Mesh, FVector2D(600.0, 300.0 + Settings.AgentRadius + ClearSlack)));
 
-	TestFalse(TEXT("No floor navmesh inside the pillar"), IsFloorWalkable(*Mesh, PillarCenter));
+	TestFalse(
+		TEXT("No floor navmesh at the pillar's wall"), IsFloorWalkable(*Mesh, PillarCenter + FVector2D(100.0, 0.0)));
 	TestTrue(TEXT("Floor walkable beside the pillar"),
 		IsFloorWalkable(*Mesh, PillarCenter + FVector2D(100.0 + Settings.AgentRadius + ClearSlack, 0.0)));
 
@@ -720,9 +722,9 @@ bool FCustomNavStaticMeshSmokeTest::RunTest(const FString& Parameters)
 	if (TestTrue(TEXT("Moved obstacle builds"), Mesh.IsValid()))
 	{
 		TestTrue(TEXT("Old obstacle place walkable"), IsFloorWalkable(*Mesh, FVector2D(0.0, 0.0)));
-		TestFalse(TEXT("New obstacle place blocked"), IsFloorWalkable(*Mesh, FVector2D(-500.0, 0.0)));
+		TestFalse(TEXT("New obstacle place blocked"), IsFloorWalkable(*Mesh, FVector2D(-500.0, 0.0) + WallMidpoint));
 	}
-	const FVector2D AlongX(-500.0 + 320.0, 0.0);
+	const FVector2D AlongX(-500.0 + 400.0, 0.0);
 	Obstacle->SetWorldRotation(FRotator::ZeroRotator);
 	Obstacle->SetWorldScale3D(FVector(8.0, 2.0, 3.0));
 	Mesh = Env.Rebuild();

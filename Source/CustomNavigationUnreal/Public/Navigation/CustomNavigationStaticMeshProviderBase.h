@@ -153,7 +153,6 @@ private:
 	[[nodiscard]] const FCachedTriangles& FindTriangles(UStaticMesh& Mesh);
 	static void AppendWorldTriangles(const FCustomNavMeshTriangles& Triangles, const FTransform& ComponentToWorld,
 		FCustomNavStaticMeshGeometry& OutGeometry);
-	static void AppendObstacleVolume(FCustomNavStaticMeshGeometry& InOutGeometry);
 	static void ReportTriangleStatus(const FCustomNavStaticMeshSource& Source, ECustomNavMeshTriangleStatus Status,
 		FCustomNavDiagnostics& Diagnostics);
 	static void ReportState(

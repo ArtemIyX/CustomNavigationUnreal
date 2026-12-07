@@ -1,8 +1,8 @@
 // Created by Stalker7274
 
 #include "Navigation/CustomNavigationStaticMeshGeometryProvider.h"
+#include "Navigation/CustomNavigationBodySetupFields.h"
 #include "Navigation/CustomNavigationStaticMeshSource.h"
-#include "PhysicsEngine/BodySetup.h"
 
 FCustomNavStaticMeshGeometryProvider::FCustomNavStaticMeshGeometryProvider(const FName InDomain)
 	: FCustomNavStaticMeshProviderBase(InDomain)
@@ -35,6 +35,6 @@ bool FCustomNavStaticMeshGeometryProvider::NeedsSimpleShapes(const FCustomNavSta
 	{
 		return true;
 	}
-	return Source.CollisionSource == ECustomNavMeshCollisionSource::Default && Source.BodySetup
-		&& Source.BodySetup->GetCollisionTraceFlag() == CTF_UseSimpleAsComplex;
+	return Source.CollisionSource == ECustomNavMeshCollisionSource::Default
+		&& FCustomNavBodySetupFields::GetCollisionTraceFlag(Source.BodySetup) == CTF_UseSimpleAsComplex;
 }
