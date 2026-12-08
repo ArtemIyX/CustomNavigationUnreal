@@ -21,6 +21,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <float.h>
+#include <cmath>
+#include <limits.h>
 #include "DetourNavMesh.h"
 #include "DetourCommon.h"
 #include "DetourMath.h"
@@ -171,10 +173,15 @@ static void subdivide(BVItem* items, int nitems, int imin, int imax, int& curNod
 	}
 }
 
+static unsigned short clampBVBound(const double quantized)
+{
+	return static_cast<unsigned short>(dtClamp(quantized, 0.0, static_cast<double>(USHRT_MAX)));
+}
+
 static int createBVTree(dtNavMeshCreateParams* params, dtBVNode* nodes, int /*nnodes*/)
 {
 	// Build tree
-	float quantFactor = 1 / params->cs;
+	const double cellSize = params->cs;
 	BVItem* items = (BVItem*)dtAlloc(sizeof(BVItem)*params->polyCount, DT_ALLOC_TEMP);
 	for (int i = 0; i < params->polyCount; i++)
 	{
@@ -198,14 +205,14 @@ static int createBVTree(dtNavMeshCreateParams* params, dtBVNode* nodes, int /*nn
 				dtVmax(bmax, &dv[j * 3]);
 			}
 
-			// BV-tree uses cs for all dimensions
-			it.bmin[0] = (unsigned short)dtClamp((int)((bmin[0] - params->bmin[0])*quantFactor), 0, 0xffff);
-			it.bmin[1] = (unsigned short)dtClamp((int)((bmin[1] - params->bmin[1])*quantFactor), 0, 0xffff);
-			it.bmin[2] = (unsigned short)dtClamp((int)((bmin[2] - params->bmin[2])*quantFactor), 0, 0xffff);
-
-			it.bmax[0] = (unsigned short)dtClamp((int)((bmax[0] - params->bmin[0])*quantFactor), 0, 0xffff);
-			it.bmax[1] = (unsigned short)dtClamp((int)((bmax[1] - params->bmin[1])*quantFactor), 0, 0xffff);
-			it.bmax[2] = (unsigned short)dtClamp((int)((bmax[2] - params->bmin[2])*quantFactor), 0, 0xffff);
+			// A BV tree measures every axis in horizontal cell units.
+			for (int axis = 0; axis < 3; ++axis)
+			{
+				const double min = (static_cast<double>(bmin[axis]) - params->bmin[axis]) / cellSize;
+				const double max = (static_cast<double>(bmax[axis]) - params->bmin[axis]) / cellSize;
+				it.bmin[axis] = clampBVBound(std::floor(min));
+				it.bmax[axis] = clampBVBound(std::ceil(max));
+			}
 		}
 		else
 		{
@@ -229,9 +236,10 @@ static int createBVTree(dtNavMeshCreateParams* params, dtBVNode* nodes, int /*nn
 				if (y > it.bmax[1]) it.bmax[1] = y;
 				if (z > it.bmax[2]) it.bmax[2] = z;
 			}
-			// Remap y
-			it.bmin[1] = (unsigned short)dtMathFloorf((float)it.bmin[1] * params->ch / params->cs);
-			it.bmax[1] = (unsigned short)dtMathCeilf((float)it.bmax[1] * params->ch / params->cs);
+			// A valid vertical voxel coordinate can exceed 16 bits in horizontal cell units.
+			const double heightScale = static_cast<double>(params->ch) / cellSize;
+			it.bmin[1] = clampBVBound(std::floor(it.bmin[1] * heightScale));
+			it.bmax[1] = clampBVBound(std::ceil(it.bmax[1] * heightScale));
 		}
 	}
 	
