@@ -33,6 +33,8 @@ protected:
 		FCustomNavDiagnostics& Diagnostics) override;
 	virtual FBox ComputeLocalBounds(const FCustomNavStaticMeshSource& Source) override;
 	virtual uint64 ComputeCollisionStamp(const FCustomNavStaticMeshSource& Source) const override;
+	/** ComplexOnly, and Default on a body setup that uses complex as simple. */
+	virtual bool ExtractsComplexOnly(const FCustomNavStaticMeshSource& Source) const override;
 
 private:
 	[[nodiscard]] static bool UsesComplexAsSimple(const FCustomNavStaticMeshSource& Source);

@@ -114,9 +114,12 @@ bool FCustomNavStaticMeshProviderBase::ReadSource(const FEntry& Entry, FCustomNa
 	OutSource.Mesh = Mesh;
 	OutSource.BodySetup = Mesh ? Mesh->GetBodySetup() : nullptr;
 	OutSource.ComponentToWorld = Component->GetComponentTransform();
-	OutSource.Key = FCustomNavSourceKey(Domain, ComputeKeyObjectId(Entry.ObjectId));
 	OutSource.CollisionSource = Filter.CollisionSource;
 	OutSource.Area = Filter.Area;
+	OutSource.bIsComplexOnly = ExtractsComplexOnly(OutSource);
+	const FName KeyDomain = OutSource.bIsComplexOnly ? GetComplexDomain() : Domain;
+	OutSource.Key =
+		FCustomNavSourceKey(KeyDomain, ComputeKeyObjectId(Entry.ObjectId, GetKeyCollisionSource(OutSource)));
 	return true;
 }
 
@@ -151,14 +154,14 @@ uint64 FCustomNavStaticMeshProviderBase::ComputeRevision(const FCustomNavStaticM
 		Scale.Y,
 		Scale.Z,
 		static_cast<double>(Source.Area),
-		static_cast<double>(Source.CollisionSource),
-		static_cast<double>(FCustomNavBodySetupFields::GetCollisionTraceFlag(BodySetup)),
+		static_cast<double>(GetKeyCollisionSource(Source)),
+		static_cast<double>(FCustomNavBodySetupFields::GetTraceFlagValue(BodySetup)),
 	};
 	// Ids are hashed apart from the doubles, which cannot hold 64 bits exactly.
 	const uint64 Ids[] = {
 		Source.Mesh ? FCustomNavObjectIds::Compute(*Source.Mesh) : 0,
 		FCustomNavBodySetupFields::ComputeObjectId(BodySetup),
-		ComputeCollisionStamp(Source),
+		ComputeKeyCollisionStamp(Source),
 	};
 	const uint64 ValuesHash = CityHash64(reinterpret_cast<const char*>(Values), sizeof(Values));
 	const uint64 Hash = CityHash64WithSeed(reinterpret_cast<const char*>(Ids), sizeof(Ids), ValuesHash);
@@ -166,17 +169,36 @@ uint64 FCustomNavStaticMeshProviderBase::ComputeRevision(const FCustomNavStaticM
 	return Hash != 0 ? Hash : 1;
 }
 
-uint64 FCustomNavStaticMeshProviderBase::ComputeKeyObjectId(const uint64 ObjectId) const
+uint64 FCustomNavStaticMeshProviderBase::ComputeKeyObjectId(
+	const uint64 ObjectId, const ECustomNavMeshCollisionSource CollisionSource) const
 {
 	// Two providers with different filters see different geometry of one component; with the filter in the key they
 	// contribute side by side instead of conflicting, while identical providers still deduplicate.
-	const uint8 FilterValues[] = {Filter.Area, static_cast<uint8>(Filter.CollisionSource)};
+	const uint8 FilterValues[] = {Filter.Area, static_cast<uint8>(CollisionSource)};
 	return CityHash64WithSeed(reinterpret_cast<const char*>(FilterValues), sizeof(FilterValues), ObjectId);
+}
+
+ECustomNavMeshCollisionSource FCustomNavStaticMeshProviderBase::GetKeyCollisionSource(
+	const FCustomNavStaticMeshSource& Source)
+{
+	return Source.bIsComplexOnly ? ECustomNavMeshCollisionSource::ComplexOnly : Source.CollisionSource;
+}
+
+uint64 FCustomNavStaticMeshProviderBase::ComputeKeyCollisionStamp(const FCustomNavStaticMeshSource& Source) const
+{
+	// A backend's own stamp may cover collision it does not read for complex-only output; the revision of identical
+	// chunks must match across backends for the collector to keep them once.
+	if (Source.bIsComplexOnly)
+	{
+		return FCustomNavStaticMeshProviderBase::ComputeCollisionStamp(Source);
+	}
+	return ComputeCollisionStamp(Source);
 }
 
 FBox FCustomNavStaticMeshProviderBase::ComputeBounds(const FCustomNavStaticMeshSource& Source)
 {
-	FBox LocalBounds = ComputeLocalBounds(Source);
+	// Equal bounds give identical complex-only chunks the same crop in every backend.
+	FBox LocalBounds = Source.bIsComplexOnly ? ComputeComplexLocalBounds(Source) : ComputeLocalBounds(Source);
 	if (Source.Mesh)
 	{
 		LocalBounds += Source.Mesh->GetBoundingBox();
@@ -196,6 +218,17 @@ FBox FCustomNavStaticMeshProviderBase::ComputeLocalBounds(const FCustomNavStatic
 uint64 FCustomNavStaticMeshProviderBase::ComputeCollisionStamp(const FCustomNavStaticMeshSource& Source) const
 {
 	return Source.Mesh ? FCustomNavStaticMeshTriangleReader::ComputeStamp(*Source.Mesh) : 0;
+}
+
+bool FCustomNavStaticMeshProviderBase::ExtractsComplexOnly(const FCustomNavStaticMeshSource& Source) const
+{
+	return Source.CollisionSource == ECustomNavMeshCollisionSource::ComplexOnly;
+}
+
+FName FCustomNavStaticMeshProviderBase::GetComplexDomain()
+{
+	static const FName ComplexDomain(TEXT("StaticMeshComplex"));
+	return ComplexDomain;
 }
 
 FString FCustomNavStaticMeshProviderBase::DescribeSource(const FCustomNavStaticMeshSource& Source)

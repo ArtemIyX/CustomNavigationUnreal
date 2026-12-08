@@ -14,7 +14,6 @@ public class CustomNavigationUnreal : ModuleRules
 				"CoreUObject",
 				"Engine",
 		});
-			
 		
 		PrivateDependencyModuleNames.AddRange(new string[]
 		{
@@ -22,8 +21,7 @@ public class CustomNavigationUnreal : ModuleRules
 				"RHI",
 				"Slate",
 				"SlateCore",
-				"RecastThirdParty",
-				"PhysicsCore",
+				"RecastThirdParty"
 		});
 	}
 }

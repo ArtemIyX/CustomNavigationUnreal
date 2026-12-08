@@ -34,8 +34,17 @@ class UStaticMeshComponent;
 class CUSTOMNAVIGATIONUNREAL_API FCustomNavStaticMeshProviderBase : public ICustomNavGeometryProvider
 {
 public:
-	/** @param InDomain Key domain. Providers with the same domain and filter deduplicate a component they both see. */
+	/**
+	 * @param InDomain Key domain. Providers with the same domain and filter deduplicate a component they both see.
+	 * Complex-only output is keyed under GetComplexDomain() instead, whichever backend and domain produced it.
+	 */
 	explicit FCustomNavStaticMeshProviderBase(FName InDomain);
+
+	/**
+	 * Key domain of complex-only output (see ExtractsComplexOnly). Every backend reads the same asset triangles there,
+	 * so providers with the same filter produce identical chunks, which the collector keeps once.
+	 */
+	[[nodiscard]] static FName GetComplexDomain();
 
 	/** False for nullptr, an instanced static mesh component and a spline mesh component. */
 	[[nodiscard]] static bool IsSupportedComponent(const UStaticMeshComponent* Component);
@@ -92,8 +101,14 @@ protected:
 	[[nodiscard]] virtual uint64 ComputeCollisionStamp(const FCustomNavStaticMeshSource& Source) const;
 
 	/**
+	 * True when ExtractGeometry returns exactly what ExtractComplex returns for this source. That output does not
+	 * depend on the backend, so it gets a backend-independent key, revision and bounds. The default covers ComplexOnly.
+	 */
+	[[nodiscard]] virtual bool ExtractsComplexOnly(const FCustomNavStaticMeshSource& Source) const;
+
+	/**
 	 * Complex collision triangles of the mesh asset, transformed to world space. Obstacle-only triangles (Area Null)
-	 * also get a solid volume over their outline, so nothing below a hollow obstacle mesh stays walkable.
+	 * mark the floor they cover; enclosed space gets no solid volume.
 	 * Returns false (with a diagnostic) when the mesh has no triangles to read.
 	 */
 	bool ExtractComplex(const FCustomNavStaticMeshSource& Source, FCustomNavStaticMeshGeometry& OutGeometry,
@@ -144,7 +159,10 @@ private:
 	[[nodiscard]] bool ReadSource(const FEntry& Entry, FCustomNavStaticMeshSource& OutSource) const;
 	[[nodiscard]] bool PassesFilter(const UStaticMeshComponent& Component) const;
 	[[nodiscard]] uint64 ComputeRevision(const FCustomNavStaticMeshSource& Source) const;
-	[[nodiscard]] uint64 ComputeKeyObjectId(uint64 ObjectId) const;
+	[[nodiscard]] uint64 ComputeKeyObjectId(uint64 ObjectId, ECustomNavMeshCollisionSource CollisionSource) const;
+	/** The filter's collision source, or ComplexOnly for complex-only output, which every backend shares. */
+	[[nodiscard]] static ECustomNavMeshCollisionSource GetKeyCollisionSource(const FCustomNavStaticMeshSource& Source);
+	[[nodiscard]] uint64 ComputeKeyCollisionStamp(const FCustomNavStaticMeshSource& Source) const;
 	[[nodiscard]] FBox ComputeBounds(const FCustomNavStaticMeshSource& Source);
 	/** Adds the cached geometry, cut down to Request.KeepBounds when the component reaches past it. */
 	[[nodiscard]] static bool CollectComponent(const FEntry& Entry, const FMeshState& State,

@@ -29,6 +29,11 @@ void FCustomNavStaticMeshGeometryProvider::ExtractGeometry(const FCustomNavStati
 	ExtractComplex(Source, OutGeometry, Diagnostics);
 }
 
+bool FCustomNavStaticMeshGeometryProvider::ExtractsComplexOnly(const FCustomNavStaticMeshSource& Source) const
+{
+	return !NeedsSimpleShapes(Source);
+}
+
 bool FCustomNavStaticMeshGeometryProvider::NeedsSimpleShapes(const FCustomNavStaticMeshSource& Source)
 {
 	if (Source.CollisionSource == ECustomNavMeshCollisionSource::SimpleOnly)
@@ -36,5 +41,5 @@ bool FCustomNavStaticMeshGeometryProvider::NeedsSimpleShapes(const FCustomNavSta
 		return true;
 	}
 	return Source.CollisionSource == ECustomNavMeshCollisionSource::Default
-		&& FCustomNavBodySetupFields::GetCollisionTraceFlag(Source.BodySetup) == CTF_UseSimpleAsComplex;
+		&& FCustomNavBodySetupFields::UsesSimpleAsComplex(Source.BodySetup);
 }

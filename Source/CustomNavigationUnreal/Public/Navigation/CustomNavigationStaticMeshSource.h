@@ -21,4 +21,6 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavStaticMeshSource
 	ECustomNavMeshCollisionSource CollisionSource = ECustomNavMeshCollisionSource::Default;
 	/** Area id of the triangles; Null makes them obstacle only. */
 	uint8 Area = CustomNavigation::Area::Walkable;
+	/** The backend returns only the complex triangles for this source (see ExtractsComplexOnly). */
+	uint8 bIsComplexOnly : 1 = false;
 };

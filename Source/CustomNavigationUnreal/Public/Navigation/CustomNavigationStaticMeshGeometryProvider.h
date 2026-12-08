@@ -26,6 +26,7 @@ public:
 protected:
 	virtual void ExtractGeometry(const FCustomNavStaticMeshSource& Source, FCustomNavStaticMeshGeometry& OutGeometry,
 		FCustomNavDiagnostics& Diagnostics) override;
+	virtual bool ExtractsComplexOnly(const FCustomNavStaticMeshSource& Source) const override;
 
 private:
 	[[nodiscard]] static bool NeedsSimpleShapes(const FCustomNavStaticMeshSource& Source);

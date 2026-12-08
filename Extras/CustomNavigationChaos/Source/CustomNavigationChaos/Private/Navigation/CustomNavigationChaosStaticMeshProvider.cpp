@@ -64,6 +64,15 @@ uint64 FCustomNavChaosStaticMeshProvider::ComputeCollisionStamp(const FCustomNav
 	return CityHash64WithSeed(reinterpret_cast<const char*>(&SimpleStamp), sizeof(SimpleStamp), ComplexStamp);
 }
 
+bool FCustomNavChaosStaticMeshProvider::ExtractsComplexOnly(const FCustomNavStaticMeshSource& Source) const
+{
+	if (Source.CollisionSource == ECustomNavMeshCollisionSource::ComplexOnly)
+	{
+		return true;
+	}
+	return Source.CollisionSource == ECustomNavMeshCollisionSource::Default && UsesComplexAsSimple(Source);
+}
+
 bool FCustomNavChaosStaticMeshProvider::UsesComplexAsSimple(const FCustomNavStaticMeshSource& Source)
 {
 	return Source.BodySetup && Source.BodySetup->GetCollisionTraceFlag() == CTF_UseComplexAsSimple;
