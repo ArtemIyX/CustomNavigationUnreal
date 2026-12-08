@@ -81,6 +81,7 @@ private:
 	static constexpr float PathDashSize = 15.f;
 
 	void AddPathToProxy(FDebugRenderSceneProxy& Proxy) const;
+	[[nodiscard]] FVector GetPathLift() const;
 	[[nodiscard]] FBox GetPathBounds() const;
 
 	FCustomNavRegionMeshPtr Mesh;

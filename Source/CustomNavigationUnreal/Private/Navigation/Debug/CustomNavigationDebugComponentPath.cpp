@@ -46,7 +46,7 @@ void UCustomNavigationDebugComponent::AddPathToProxy(FDebugRenderSceneProxy& Pro
 		return;
 	}
 	// Above the mesh fill and edges, so the route is never hidden by them.
-	const FVector Lift(0.0, 0.0, DrawOffsetZ * PathLiftScale);
+	const FVector Lift = GetPathLift();
 	Proxy.Lines.Reserve(Proxy.Lines.Num() + Route.Waypoints.Num());
 	for (int32 PointIndex = 0; PointIndex + 1 < Route.Waypoints.Num(); ++PointIndex)
 	{
@@ -63,19 +63,27 @@ void UCustomNavigationDebugComponent::AddPathToProxy(FDebugRenderSceneProxy& Pro
 	Proxy.DashedLines.Emplace(Route.RequestedGoal, Route.Waypoints.Last() + Lift, Route.Color, PathDashSize);
 }
 
+FVector UCustomNavigationDebugComponent::GetPathLift() const
+{
+	return FVector(0.0, 0.0, static_cast<double>(DrawOffsetZ) * PathLiftScale);
+}
+
 FBox UCustomNavigationDebugComponent::GetPathBounds() const
 {
-	FBox PathBox(ForceInit);
 	if (!Path.IsSet())
 	{
-		return PathBox;
+		return FBox(ForceInit);
 	}
 	const FCustomNavDebugPath& Route = Path.GetValue();
-	PathBox += Route.RequestedStart;
-	PathBox += Route.RequestedGoal;
+	const FVector MarkerExtent(PathMarkerSize);
+	FBox PathBox = FBox::BuildAABB(Route.RequestedStart, MarkerExtent);
+	PathBox += FBox::BuildAABB(Route.RequestedGoal, MarkerExtent);
+
+	const FVector Lift = GetPathLift();
+	const FVector WaypointExtent(PathWaypointRadius);
 	for (const FVector& Point : Route.Waypoints)
 	{
-		PathBox += Point;
+		PathBox += FBox::BuildAABB(Point + Lift, WaypointExtent);
 	}
-	return PathBox.ExpandBy(PathMarkerSize);
+	return PathBox;
 }
