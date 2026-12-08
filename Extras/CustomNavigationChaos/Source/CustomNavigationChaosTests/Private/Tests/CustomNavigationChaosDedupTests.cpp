@@ -6,6 +6,11 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+// The Chaos shape headers behind this include call accessors deprecated in UE 5.6.
+PRAGMA_DISABLE_DEPRECATION_WARNINGS
+#include "PhysicsEngine/BodySetup.h"
+PRAGMA_ENABLE_DEPRECATION_WARNINGS
+#include "UObject/Package.h"
 #include "Navigation/CustomNavigationTypes.h"
 #include "Navigation/CustomNavigationGeometryProvider.h"
 #include "Navigation/CustomNavigationChaosStaticMeshProvider.h"
@@ -71,6 +76,17 @@ FPairResult CollectPair(
 	}
 	return Result;
 }
+
+#if WITH_EDITORONLY_DATA
+/** Mesh whose collision is the cube's complex triangles, with no simple shape. */
+UStaticMesh* MakeComplexOnlyMesh(UStaticMesh* Cube)
+{
+	UStaticMesh* Mesh = NewObject<UStaticMesh>(GetTransientPackage());
+	Mesh->SetBodySetup(NewObject<UBodySetup>(Mesh));
+	Mesh->ComplexCollisionMesh = Cube;
+	return Mesh;
+}
+#endif
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -143,6 +159,22 @@ bool FCustomNavChaosCrossProviderDedupTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Different areas: two chunks"), Result.NumChunks, 2);
 		TestFalse(TEXT("Different areas: no conflict"), static_cast<bool>(Result.bHasConflict));
 	}
+
+#if WITH_EDITORONLY_DATA
+	// No simple shape: the Chaos Default falls back to the same complex triangles the core Default reads.
+	{
+		FCustomNavStaticMeshGeometryProvider Core;
+		FCustomNavChaosStaticMeshProvider Chaos;
+		const FPairResult Result = CollectPair(Chaos, Core, SpawnMesh(TestWorld, MakeComplexOnlyMesh(Cube)));
+		TestEqual(TEXT("Default complex fallback in both backends: one chunk"), Result.NumChunks, 1);
+		TestFalse(
+			TEXT("Default complex fallback in both backends: no conflict"), static_cast<bool>(Result.bHasConflict));
+		TestTrue(TEXT("Default complex fallback in both backends: duplicate reported"),
+			static_cast<bool>(Result.bHasDuplicate));
+		TestEqual(TEXT("Default complex fallback uses the shared complex domain"), Result.FirstKey.Domain,
+			FCustomNavStaticMeshProviderBase::GetComplexDomain());
+	}
+#endif
 	return true;
 }
 

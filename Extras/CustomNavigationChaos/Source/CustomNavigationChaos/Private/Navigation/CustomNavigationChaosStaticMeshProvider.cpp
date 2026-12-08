@@ -70,12 +70,29 @@ bool FCustomNavChaosStaticMeshProvider::ExtractsComplexOnly(const FCustomNavStat
 	{
 		return true;
 	}
-	return Source.CollisionSource == ECustomNavMeshCollisionSource::Default && UsesComplexAsSimple(Source);
+	return Source.CollisionSource == ECustomNavMeshCollisionSource::Default && UsesComplexForDefault(Source);
 }
 
 bool FCustomNavChaosStaticMeshProvider::UsesComplexAsSimple(const FCustomNavStaticMeshSource& Source)
 {
 	return Source.BodySetup && Source.BodySetup->GetCollisionTraceFlag() == CTF_UseComplexAsSimple;
+}
+
+bool FCustomNavChaosStaticMeshProvider::UsesComplexForDefault(const FCustomNavStaticMeshSource& Source) const
+{
+	return UsesComplexAsSimple(Source) || !HasSimpleParts(Source);
+}
+
+bool FCustomNavChaosStaticMeshProvider::HasSimpleParts(const FCustomNavStaticMeshSource& Source) const
+{
+	if (!Source.BodySetup)
+	{
+		return false;
+	}
+	// The key is chosen before extraction; the shapes built here are cached and reused by AppendSimple.
+	const TConstArrayView<FCustomNavConvexPart> Parts =
+		SimplePartsCache->FindOrBuild(*Source.BodySetup, Source.ComponentToWorld.GetScale3D());
+	return !Parts.IsEmpty();
 }
 
 void FCustomNavChaosStaticMeshProvider::ExtractDefault(const FCustomNavStaticMeshSource& Source,
@@ -86,9 +103,9 @@ void FCustomNavChaosStaticMeshProvider::ExtractDefault(const FCustomNavStaticMes
 		ExtractComplex(Source, OutGeometry, Diagnostics);
 		return;
 	}
-	AppendSimple(Source, OutGeometry);
-	if (!OutGeometry.Indices.IsEmpty())
+	if (HasSimpleParts(Source))
 	{
+		AppendSimple(Source, OutGeometry);
 		ReportUnsupported(Source, Diagnostics);
 		return;
 	}

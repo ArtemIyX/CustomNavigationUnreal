@@ -33,11 +33,15 @@ protected:
 		FCustomNavDiagnostics& Diagnostics) override;
 	virtual FBox ComputeLocalBounds(const FCustomNavStaticMeshSource& Source) override;
 	virtual uint64 ComputeCollisionStamp(const FCustomNavStaticMeshSource& Source) const override;
-	/** ComplexOnly, and Default on a body setup that uses complex as simple. */
+	/** ComplexOnly, and Default where the complex collision stands in: complex as simple, or no enabled simple shape. */
 	virtual bool ExtractsComplexOnly(const FCustomNavStaticMeshSource& Source) const override;
 
 private:
 	[[nodiscard]] static bool UsesComplexAsSimple(const FCustomNavStaticMeshSource& Source);
+	/** Default reads the complex collision instead of simple shapes. */
+	[[nodiscard]] bool UsesComplexForDefault(const FCustomNavStaticMeshSource& Source) const;
+	/** The source has at least one enabled, convertible simple shape. */
+	[[nodiscard]] bool HasSimpleParts(const FCustomNavStaticMeshSource& Source) const;
 	void ExtractDefault(const FCustomNavStaticMeshSource& Source, FCustomNavStaticMeshGeometry& OutGeometry,
 		FCustomNavDiagnostics& Diagnostics);
 	void ExtractSimpleOnly(const FCustomNavStaticMeshSource& Source, FCustomNavStaticMeshGeometry& OutGeometry,
