@@ -225,6 +225,8 @@ private:
 	void UpdateTickInterval();
 	/** Runs the preview query again if the preview is on. */
 	void RefreshPathPreview();
+	void InvalidatePathPreviewForWorldShift(const FVector& Offset);
+	void UpdatePathPreviewDrawing(const FCustomNavPathRequest& Request);
 	[[nodiscard]] FCustomNavPathRequest MakePathPreviewRequest() const;
 	[[nodiscard]] FCustomNavPathResult FindPreviewPath(const FCustomNavPathRequest& Request) const;
 	[[nodiscard]] static FCustomNavDebugPath MakeDebugPath(

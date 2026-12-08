@@ -7,6 +7,8 @@
 #include "Navigation/Debug/CustomNavigationDebugActor.h"
 #include "Navigation/Debug/CustomNavigationDebugComponent.h"
 #include "Navigation/Debug/CustomNavigationDebugPath.h"
+#include "Components/SceneComponent.h"
+#include "Engine/World.h"
 #include "Misc/AutomationTest.h"
 #include <limits>
 
@@ -91,6 +93,8 @@ bool FCustomNavPathDebugPreviewTest::RunTest(const FString& Parameters)
 
 	const FVector WorldOffset(10000.0, 0.0, 0.0);
 	Actor->ApplyWorldOffset(WorldOffset, true);
+	FCustomNavPathTestChecks::TestFailure(
+		*this, TEXT("Actor rebased before the subsystem"), Actor->GetLastPathResult(), ECustomNavPathStatus::MeshUnavailable);
 	Subsystem.ApplyWorldOriginShift(WorldOffset);
 	FCustomNavPathTestChecks::TestFailure(
 		*this, TEXT("After world origin shift"), Actor->GetLastPathResult(), ECustomNavPathStatus::MeshUnavailable);
@@ -138,6 +142,81 @@ bool FCustomNavPathDebugPreviewTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Cleared: status property"), Actor->LastPathStatus, ECustomNavPathStatus::None);
 	TestTrue(TEXT("Cleared: no summary"), Actor->LastPathSummary.IsEmpty());
 	TestFalse(TEXT("Cleared: nothing drawn"), DebugDraw.GetPath().IsSet());
+	Actor->Destroy();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavPathDebugPreviewRebaseTest, "CustomNavigation.Path.DebugPreviewRebase", FCustomNavPathTestEnv::Flags)
+
+bool FCustomNavPathDebugPreviewRebaseTest::RunTest(const FString& Parameters)
+{
+	FCustomNavPathTestEnv Env(*this);
+	if (!Env.Init())
+	{
+		return false;
+	}
+	ACustomNavigationDebugActor* Actor = Env.SpawnDebugActor();
+	if (Actor == nullptr)
+	{
+		return false;
+	}
+	const UCustomNavigationDebugComponent& DebugDraw = *Actor->GetDebugDrawComponent();
+	Actor->PreviewPath();
+
+	const FVector Offset(10000.0, 0.0, 0.0);
+	Actor->ApplyWorldOffset(Offset, true);
+	Env.GetSubsystem().ApplyWorldOriginShift(Offset);
+	FCustomNavPathTestChecks::TestFailure(*this, TEXT("Rebase before publication"), Actor->GetLastPathResult(),
+		ECustomNavPathStatus::MeshUnavailable);
+	if (TestTrue(TEXT("Rebase before publication: endpoint markers"), DebugDraw.GetPath().IsSet()))
+	{
+		TestEqual(TEXT("Rebase before publication: start moved"),
+			DebugDraw.GetPath()->RequestedStart, Actor->GetActorTransform().TransformPosition(Actor->PathStart));
+		TestEqual(TEXT("Rebase before publication: goal moved"),
+			DebugDraw.GetPath()->RequestedGoal, Actor->GetActorTransform().TransformPosition(Actor->PathGoal));
+		TestTrue(TEXT("Rebase before publication: no drawn route"), DebugDraw.GetPath()->Waypoints.IsEmpty());
+	}
+
+	AActor* Parent = Env.GetWorld()->SpawnActor<AActor>();
+	if (!TestNotNull(TEXT("Attachment parent spawns"), Parent))
+	{
+		return false;
+	}
+	USceneComponent* ParentRoot = NewObject<USceneComponent>(Parent);
+	Parent->SetRootComponent(ParentRoot);
+	ParentRoot->RegisterComponent();
+	if (!TestTrue(TEXT("Preview actor attaches"), Actor->AttachToActor(Parent, FAttachmentTransformRules::KeepWorldTransform)))
+	{
+		return false;
+	}
+	const FVector BeforeParentShift = Actor->GetActorLocation();
+	Actor->ApplyWorldOffset(Offset, true);
+	TestEqual(TEXT("Attached actor waits for parent movement"), Actor->GetActorLocation(), BeforeParentShift);
+	Parent->ApplyWorldOffset(Offset, true);
+	Env.GetSubsystem().ApplyWorldOriginShift(Offset);
+	if (TestTrue(TEXT("Attached preview still draws markers"), DebugDraw.GetPath().IsSet()))
+	{
+		TestEqual(TEXT("Attached preview: start moved"),
+			DebugDraw.GetPath()->RequestedStart, Actor->GetActorTransform().TransformPosition(Actor->PathStart));
+		TestEqual(TEXT("Attached preview: goal moved"),
+			DebugDraw.GetPath()->RequestedGoal, Actor->GetActorTransform().TransformPosition(Actor->PathGoal));
+	}
+	Actor->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+	Parent->Destroy();
+
+	Actor->PathProjectionExtent = FVector::ZeroVector;
+	Actor->PreviewPath();
+	Actor->ApplyWorldOffset(Offset, true);
+	Env.GetSubsystem().ApplyWorldOriginShift(Offset);
+	FCustomNavPathTestChecks::TestFailure(*this, TEXT("Rebase preserves invalid input"), Actor->GetLastPathResult(),
+		ECustomNavPathStatus::InvalidInput);
+
+	Actor->ClearPathPreview();
+	Actor->ApplyWorldOffset(Offset, true);
+	Env.GetSubsystem().ApplyWorldOriginShift(Offset);
+	TestEqual(TEXT("Cleared preview remains off across rebase"), Actor->LastPathStatus, ECustomNavPathStatus::None);
+	TestFalse(TEXT("Cleared preview still has no markers"), DebugDraw.GetPath().IsSet());
 	Actor->Destroy();
 	return true;
 }

@@ -41,6 +41,30 @@ void ACustomNavigationDebugActor::RefreshPathPreview()
 	}
 	const FCustomNavPathRequest Request = MakePathPreviewRequest();
 	LastPathResult = FindPreviewPath(Request);
+	UpdatePathPreviewDrawing(Request);
+}
+
+void ACustomNavigationDebugActor::InvalidatePathPreviewForWorldShift(const FVector& Offset)
+{
+	if (!bIsPathPreviewShown)
+	{
+		return;
+	}
+	// The subsystem may still hold the old frame, and the actor's attachment parent may not have shifted yet.
+	FCustomNavPathRequest Request = MakePathPreviewRequest();
+	LastPathResult = FCustomNavPathResult();
+	LastPathResult.Status = Request.IsValid() ? ECustomNavPathStatus::MeshUnavailable : ECustomNavPathStatus::InvalidInput;
+	const TOptional<FCustomNavDebugPath>& DrawnPath = DebugDraw->GetPath();
+	if (DrawnPath.IsSet() && !Request.Start.ContainsNaN() && !Request.Goal.ContainsNaN())
+	{
+		Request.Start = DrawnPath->RequestedStart + Offset;
+		Request.Goal = DrawnPath->RequestedGoal + Offset;
+	}
+	UpdatePathPreviewDrawing(Request);
+}
+
+void ACustomNavigationDebugActor::UpdatePathPreviewDrawing(const FCustomNavPathRequest& Request)
+{
 	LastPathStatus = LastPathResult.Status;
 	LastPathSummary = MakePathSummary(LastPathResult);
 	DebugDraw->SetPath(MakeDebugPath(Request, LastPathResult));

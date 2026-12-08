@@ -272,13 +272,17 @@ bool ACustomNavigationDebugActor::ShouldAutoBuildInEditor() const
 void ACustomNavigationDebugActor::ApplyWorldOffset(const FVector& InOffset, bool bWorldShift)
 {
 	Super::ApplyWorldOffset(InOffset, bWorldShift);
-	// The subsystem moves the test scene provider on a world shift; only the values cached here to detect changes have to follow,
-	// otherwise the next BuildNavigation sees a moved centre and rebuilds an identical scene.
-	if (bWorldShift && TestSceneBounds.IsValid)
+	if (!bWorldShift || InOffset.IsZero())
+	{
+		return;
+	}
+	// The subsystem moves the provider. Keep the cached values in sync so BuildNavigation can detect an unchanged scene.
+	if (TestSceneBounds.IsValid)
 	{
 		TestSceneBounds = TestSceneBounds.ShiftBy(InOffset);
 		TestSceneCenter += InOffset;
 	}
+	InvalidatePathPreviewForWorldShift(InOffset);
 }
 
 void ACustomNavigationDebugActor::Destroyed()
