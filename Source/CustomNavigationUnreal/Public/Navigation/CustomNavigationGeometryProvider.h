@@ -36,7 +36,14 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavGeometryRequest
 {
 	/** World-space volume of the build [cm]. Return every source that intersects it; chunks may extend beyond it. */
 	FBox WorldBounds = FBox(ForceInit);
+	/**
+	 * WorldBounds plus the slack the build keeps [cm]. Triangles and solids entirely outside it are dropped by the
+	 * build, so a provider may leave them out of its chunks. Invalid when unknown: send whole sources.
+	 */
+	FBox KeepBounds = FBox(ForceInit);
 	FName AgentProfile;
+	/** MaxSlopeDegrees of the region's settings: surfaces steeper than this are not walkable anyway. */
+	float MaxSlopeDegrees = FCustomNavBuildSettings().MaxSlopeDegrees;
 };
 
 /** One copied piece of geometry, owned by the collector. World space, centimeters. */
@@ -82,6 +89,11 @@ public:
 	              TConstArrayView<FVector> Vertices, TConstArrayView<int32> Indices,
 	              TConstArrayView<uint8> TriangleAreas = TConstArrayView<uint8>());
 
+	/** Like AddChunk, plus closed solids of the source whose inside must never become walkable. */
+	bool AddChunkWithVolumes(const FCustomNavSourceKey& Key, uint64 Revision, TConstArrayView<FVector> Vertices,
+		TConstArrayView<int32> Indices, TConstArrayView<uint8> TriangleAreas,
+		TConstArrayView<FCustomNavSolidVolume> SolidVolumes);
+
 	/** Convenience: axis-aligned box (12 triangles, outward winding, top face walkable). */
 	bool AddBox(const FCustomNavSourceKey& Key, uint64 Revision, const FBox& Box, uint8 Area = CustomNavigation::Area::Walkable);
 
@@ -103,10 +115,6 @@ public:
 	void SetCurrentProvider(const FString& Name, int32 Priority) { CurrentProviderName = Name; CurrentProviderPriority = Priority; }
 
 private:
-	bool AddChunkWithVolumes(const FCustomNavSourceKey& Key, uint64 Revision, TConstArrayView<FVector> Vertices,
-		TConstArrayView<int32> Indices, TConstArrayView<uint8> TriangleAreas,
-		TConstArrayView<FCustomNavSolidVolume> SolidVolumes);
-
 	FCustomNavDiagnostics& Diagnostics;
 	TArray<FCustomNavGeometryChunk> Chunks;
 	TMap<FCustomNavSourceKey, int32> ChunkIndexByKey;

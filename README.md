@@ -2,7 +2,7 @@
 
 Builds a Recast navmesh for a world-space volume from geometry supplied by **providers**, asynchronously, without touching Unreal's own navigation system. The result is an immutable, Unreal-space mesh (polygons and a detail mesh) that you can draw or query.
 
-Current scope: one region is built in one piece (no tiles), there is no Detour navmesh or path queries yet, and geometry comes only from registered providers. The level is not scanned. A ready-made provider turns registered `UBoxComponent`s into navigation geometry (see [Box provider](#box-provider)).
+Current scope: one region is built in one piece (no tiles), there is no Detour navmesh or path queries yet, and geometry comes only from registered providers. The level is not scanned. Ready-made providers turn registered `UBoxComponent`s (see [Box provider](#box-provider)) and the collision of registered `UStaticMeshComponent`s (see [Static mesh provider](#static-mesh-provider)) into navigation geometry.
 
 | Module | Type | Contents |
 |---|---|---|
@@ -175,6 +175,8 @@ Contract:
 - **Changes**: call `InvalidateGeometry(OldBounds)` and `InvalidateGeometry(NewBounds)`, or `InvalidateAll()`. Without this the subsystem never learns a mesh is out of date.
 - **`ReportsGeometryChanges()`**: return `true` only if every change to your geometry is followed by such an invalidation. The default is `false`: the provider is still used, but every build that includes it gets the warning `ProviderChangesNotReported`, and its published mesh has `bDynamicCorrectnessUnsupported = true` (valid for static geometry only).
 - A provider may call back into the subsystem from `CollectGeometry`, for example to invalidate. The subsystem re-checks its state afterwards. If the region's revision changed during collection, the collected data is dropped and collection runs again later.
+- **Request**: `FCustomNavGeometryRequest` carries the region's `WorldBounds`, `AgentProfile` and `MaxSlopeDegrees` (from the region's settings), so a provider can decide which of its faces count as a walkable top. `KeepBounds` is `WorldBounds` plus the few cells of slack the build keeps: triangles and solid volumes entirely outside it are dropped by the build anyway, so a provider may leave them out of its chunks. It is invalid when the caller does not know it; then send whole sources.
+- `AddChunkWithVolumes(Key, Revision, Vertices, Indices, TriangleAreas, SolidVolumes)` adds a chunk together with its solid volumes (see [Box provider](#box-provider) for what a volume does).
 - `FCustomNavGeometryCollector` helpers: `AddBox` (12 triangles, outward winding, walkable top), `AddOrientedBox` (the same for a box with any transform, plus a solid volume, see [Box provider](#box-provider)) and `AddPlane` (an upward rectangle).
 
 `FCustomNavHardcodedGeometryProvider` is a ready-made provider for tests and samples:
@@ -218,6 +220,67 @@ if (Boxes->GatherChanges(Dirty) > 0)
 `ACustomNavigationDebugActor` can use the box provider instead of (or together with) its hardcoded scene: add actors to `BoxSourceActors`, or call `RegisterBoxActor`, `UnregisterBoxActor`, `RegisterBoxComponent`, `UnregisterBoxComponent` from code or Blueprint. With `bAutoDetectBoxChanges` the actor polls the boxes every `BoxPollInterval` seconds (also in the editor viewport) and invalidates only the changed area. Blueprint writes to `bAutoDetectBoxChanges` and `BoxPollInterval` go through `SetAutoDetectBoxChanges` and `SetBoxPollInterval`, so polling starts, stops or changes its interval at once. Destroyed boxes registered with `RegisterBoxComponent` are dropped from the actor's list at the next refresh. When the actor has no boxes left it unregisters its box provider (which rebuilds the regions the boxes were in) and registers a new one when boxes come back, so an empty provider never adds `ProviderChangesNotReported` to builds while `bAutoDetectBoxChanges` is off. Boxes and actors from another world (for example another PIE instance) are ignored, and the actor's own build volume is never registered as a box. Drawing is toggled with the **Navigation** show flag (`P` in the editor, `show Navigation` in game) or permanently with `bAlwaysDraw` on its `DebugDraw` component.
 
 `ACustomNavigationDemoBox` is a box component plus a cube mesh that follows its extent, tinted by `Color`. Use it to try things out; `SetBoxExtent` resizes both.
+
+## Static mesh provider
+
+`FCustomNavStaticMeshGeometryProvider` turns the **collision** (never the render geometry) of explicitly registered `UStaticMeshComponent`s into navigation geometry, with the full component transform (location, rotation, non-uniform and mirroring scale). The core plugin reads only the **complex** (per-polygon) collision and does not depend on the physics engine. Simple shapes (boxes, spheres, capsules, convex hulls) come from the opt-in [CustomNavigationChaos](#customnavigationchaos-simple-collision) plugin.
+
+```cpp
+#include "Navigation/CustomNavigationStaticMeshProviderFactories.h"
+
+// The best registered backend: Chaos when that plugin is enabled, otherwise the core complex-collision provider.
+TSharedRef<FCustomNavStaticMeshProviderBase> Meshes = FCustomNavStaticMeshProviderFactories::CreateProvider();
+Meshes->RegisterActor(SomeActor);              // every supported UStaticMeshComponent of the actor
+Meshes->RegisterComponent(SomeMeshComponent);  // or one component
+Meshes->SetReportsGeometryChanges(true);       // only if you call GatherChanges after changes, as for boxes
+Subsystem->RegisterGeometryProvider(Meshes);
+
+// After components were added, removed, moved, rotated, scaled or got another mesh:
+TArray<FBox> Dirty;
+if (Meshes->GatherChanges(Dirty) > 0)
+{
+	for (const FBox& Bounds : Dirty)
+	{
+		Subsystem->InvalidateGeometry(Bounds);
+	}
+}
+```
+
+- **Registration and change tracking** work exactly like the [box provider](#box-provider): `RegisterComponent`, `RegisterActor`, `UnregisterComponent`, `UnregisterActor`, `Clear`, `IsRegistered`, `NumComponents`, `GetRegisteredComponents`, `GatherChanges`, weak pointers only, game thread only. `nullptr`, a component registered twice, an `UInstancedStaticMeshComponent` (collision per instance) and a `USplineMeshComponent` (collision deformed along the spline, which the mesh asset does not describe) are refused; `IsSupportedComponent` tells them apart. A change is a new transform, mesh, body setup, collision trace flag, rebuilt mesh or changed collision settings, filter area or collision source. A mesh that is still being built asynchronously is skipped until it finishes and then reported as a change.
+- **Backends.** `FCustomNavStaticMeshProviderBase` owns registration, change tracking, caching and collection; a backend only implements `ExtractGeometry` for one component. Another module adds a backend by implementing `ICustomNavStaticMeshProviderFactory` (backend name, priority, `CreateProvider`) and calling `FCustomNavStaticMeshProviderFactories::Register` in `StartupModule` and `Unregister` in `ShutdownModule`. `CreateProvider` uses the registered factory with the highest priority and falls back to the core provider. The debug actor creates its provider this way.
+- **Collection** runs on the game thread and copies world-space triangles (and solid volumes) into the collector, so the worker only ever sees the snapshot. Each component is one chunk with the key `{Domain, object identity of the component and the filter's area and collision source, 0}`. Default domains: `StaticMeshComponent` (core) and `StaticMeshComponentChaos` (Chaos). Output that is only the complex triangles of the asset (`ComplexOnly`, the core's `Default`, and the Chaos `Default` where the complex collision stands in: a body setup that uses complex as simple, or one with no enabled simple shape) is the same whichever backend reads it: it is keyed under the shared domain `StaticMeshComplex` with `ComplexOnly` as the collision source, and its revision and bounds leave out backend-only collision such as simple shapes. A core and a Chaos provider with the same area therefore deduplicate a component they both read as complex collision. Two providers with the same domain and filter that register the same component produce identical chunks, which the collector keeps once (Info `DuplicateSourceSkipped`), so an actor registered through more than one provider is not doubled. Providers with different filters (for example a walkable one and an obstacle-only one) contribute side by side instead of conflicting.
+- **Collision source** (`FCustomNavStaticMeshProviderFilter::CollisionSource`, `ECustomNavMeshCollisionSource`):
+
+  | Source | Core | CustomNavigationChaos |
+  |---|---|---|
+  | `Default` | Complex collision. A mesh whose trace flag is `CTF_UseSimpleAsComplex` adds `CollisionUnavailable` and nothing else. | Complex collision if the trace flag is `CTF_UseComplexAsSimple`, otherwise the simple shapes; a mesh without simple shapes falls back to complex collision (Info `CollisionUnavailable`). Like the engine navmesh. |
+  | `SimpleOnly` | Not available: `CollisionUnavailable` warning, nothing added. | Simple shapes only. |
+  | `ComplexOnly` | Complex collision. | Complex collision. |
+
+- **Complex collision** is read without the physics engine, by the same `UStaticMesh::GetPhysicsTriMeshData` call the physics cooking makes, so the custom complex collision mesh (`ComplexCollisionMesh`), the collision LOD, per-section collision flags and `bMeshCollideAll` are honoured. The triangles are cached per mesh and shared by the components that use it, and rewound under a mirroring transform. They have **no inside**: a floor running through a closed complex mesh stays walkable inside it, just as with the engine navmesh. For obstacles that stand on a floor use a provider whose filter has `Area` = `Null` (obstacle only): its triangles are unwalkable, so its walls block the floor around them (with `AgentRadius` clear) and its top is not walkable. Only the authored triangles mark it; no volume is added, since a prism over the mesh's outline would also close the clear opening of an arch, a doorway or any other concave mesh. A floor enclosed by a closed mesh therefore stays as an island inside it that no agent outside can reach (Recast drops it when it is smaller than `MinRegionAreaCells`). For a solid inside, use the box provider or the simple shapes of CustomNavigationChaos, whose volumes follow the shape.
+- **Cooked builds.** A cooked build has no editor data to read the triangles from. Add the **Custom Navigation Collision Data** asset user data (`UCustomNavMeshCollisionData`) to every mesh whose complex collision the navigation reads in a packaged game: it stores the triangles and refreshes itself whenever the mesh is saved or cooked. Without it a mesh is read live only when it has **Allow CPU Access**; otherwise it adds a `CollisionUnavailable` warning that names both options.
+- **Missing collision** is a warning, not a failure: a component without a mesh, or whose mesh has none of the requested collision, adds `CollisionUnavailable` and contributes nothing; the build goes on. Null, destroyed, unregistered and filtered components are skipped silently, as for boxes.
+- **Filter** (`SetFilter`): `bSkipWithoutCollision` (default on: a component with `NoCollision` is ignored, which also leaves out purely visual meshes), `bSkipHiddenInGame` (default off), `CollisionSource` (default `Default`), `Area` (area id for all triangles, default `Walkable`).
+- **Bounds** for the request test and the change reports are the mesh bounds joined with the collision bounds, transformed by the component.
+- **Cost per region.** A component's world-space geometry is extracted once per change and cached. A component that reaches past the region's `KeepBounds` sends only the triangles and solid volumes that touch it (with their areas), so a large floor is not copied whole into every small region it crosses.
+
+The debug actor uses the provider for `MeshSourceActors` and `RegisterMeshActor`, `UnregisterMeshActor`, `RegisterMeshComponent`, `UnregisterMeshComponent` (see [Debug actor reference](#debug-actor-reference)); `bAutoDetectBoxChanges` and `BoxPollInterval` drive the polling of meshes too, and the actor gives up its mesh provider when its last mesh goes, as for boxes.
+
+### CustomNavigationChaos (simple collision)
+
+`Extras/CustomNavigationChaos` is a separate, opt-in plugin with the Chaos-dependent code; the core plugin never links against it. Unreal stops looking for plugins below the first `.uplugin` it finds, so the companion inside this plugin's folder is not found on its own. Its descriptor sets `"EnabledByDefault": false`, so a visible copy stays off until the project lists it with `"Enabled": true`. Enable it and make it visible in one of two ways:
+
+- **Core plugin under the project's `Plugins/`** (the usual case): copy or link `Extras/CustomNavigationChaos` into `Plugins/`, for example `New-Item -ItemType Junction -Path Plugins/CustomNavigationChaos -Target Plugins/CustomNavigationUnreal/Extras/CustomNavigationChaos`. `AdditionalPluginDirectories` does not work here: the editor drops any additional directory inside `Plugins/` (UnrealBuildTool still builds from it, so the build succeeds and the editor then fails to find the plugin).
+- **Core plugin outside the project** (added through `AdditionalPluginDirectories`): add its `Extras` folder there as well.
+
+```json
+"Plugins": [{ "Name": "CustomNavigationChaos", "Enabled": true }],
+"AdditionalPluginDirectories": ["../Shared/CustomNavigationUnreal/Extras"]
+```
+
+Its module registers `FCustomNavChaosStaticMeshProvider` (backend `Chaos`, priority 100) in `StartupModule`, so `CreateProvider` returns it from then on. It reads the simple shapes of the body setup: boxes, spheres, capsules (sphyls, 16 segments around) and convex hulls, scaled the way the physics engine scales them (a sphere keeps its smallest absolute scale, a capsule its largest radial one) and wound outward. Elements with `NoCollision` are skipped. Every simple shape is a closed convex solid and gets an `FCustomNavSolidVolume` with its outward planes, so a floor running through the shape is not walkable inside it, while the floor under a rounded or sloped bottom (a sphere, a capsule, a wedge) stays walkable outside the body. Its walkable top stays walkable; an obstacle-only shape gets a solid top. Tapered capsules and level sets are skipped with an `UnsupportedCollision` warning; the rest of the mesh is still used. The scaled shapes (tessellated spheres and capsules, convex hulls with their indices, all wound outward) are cached per body setup and scale, so components that share a mesh build them once; each component only rotates and moves them and builds their solid volumes. Editing the simple collision (element count, enabled elements, outline) changes the cache key.
+
+`FCustomNavSolidVolume::Planes` is available to any provider: without planes a volume is the whole vertical prism over its footprint; with them it is the convex body they bound, tested per column of cells (`FCustomNavSolidTopMarker::MarkSurfaces`).
 
 ## Threads and lifetime
 
@@ -311,6 +374,7 @@ Validation runs on the game thread before any worker is launched. Each failure y
 
 Not every problem fails validation:
 - Degenerate triangles are dropped with a `DegenerateTriangleDropped` warning.
+- Providers report collection problems that do not stop the build: `CollisionUnavailable` (a registered source has no usable collision) and `UnsupportedCollision` (collision elements of a kind the provider cannot convert were skipped).
 - If nothing usable remains, the outcome is `NoGeometry`.
 - Valid input can still exceed a Recast capacity limit once voxelized. The worker then returns `InvalidInput` with `OutputTooLarge` (see the capacity limits above).
 
@@ -330,10 +394,12 @@ Not every problem fails validation:
 | `bBuildOnBeginPlay`, `bAutoRebuildInEditor` | When builds happen automatically: on BeginPlay in game worlds; in editor worlds on level load, placement, move and property change. An unchanged scene and an identical request start no new build. |
 | `BoxSourceActors` | Actors whose `UBoxComponent`s are navigation geometry (the actor's own `BuildVolume` never is). |
 | `BoxFilter` | `FCustomNavBoxProviderFilter` for those boxes. |
-| `bAutoDetectBoxChanges`, `BoxPollInterval` | Poll the boxes and rebuild only the changed area; when off, changes are picked up by `BuildNavigation()` only. |
+| `MeshSourceActors` | Actors whose `UStaticMeshComponent`s contribute their collision (instanced components are skipped). |
+| `MeshFilter` | `FCustomNavStaticMeshProviderFilter` for those components. |
+| `bAutoDetectBoxChanges`, `BoxPollInterval` | Poll the boxes and meshes and rebuild only the changed area; when off, changes are picked up by `BuildNavigation()` only. |
 | `LastBuildSummary` | Result of the last finished build. |
 
-Each actor registers its test provider under its own domain (`DebugActor_<path>`, boxes under `DebugBoxes_<path>`), so several actors never conflict. `EndPlay` and `Destroyed` unregister the provider and remove the region.
+Each actor registers its test provider under its own domain (`DebugActor_<path>`, boxes under `DebugBoxes_<path>`, meshes under `DebugMeshes_<path>`), so several actors never conflict. `EndPlay` and `Destroyed` unregister the provider and remove the region.
 
 `UCustomNavigationDebugComponent` can be used on its own: call `SetMesh(Mesh)`.
 - Properties: `bDrawFill`, `bDrawPolygonEdges`, `bPreferDetailMesh`, `DrawOffsetZ`, `FillAlpha`, `EdgeColor`, `bAlwaysDraw`.
@@ -373,6 +439,22 @@ Close the editor, build the editor target, then run:
 | `CustomNavigation.Boxes.ShallowRamp` | A long box pitched by 0.8° (no solid volume) still produces a walkable navmesh on its top surface |
 | `CustomNavigation.Boxes.ObstacleOnly` | A broad 30 cm obstacle-only box (`Area` = `Null`, lower than the step height) has no walkable top, blocks the floor inside and within `AgentRadius` of it, and leaves the floor around walkable; the same for an obstacle-only box pitched by 3°; a box 2·10¹² cm tall is clipped before Recast and still blocks the floor inside it; a 5 cm obstacle-only strip placed between two cell centres and a 0.01 cm strip centred on a cell boundary block the floor |
 | `CustomNavigation.Boxes.DebugActorProvider` | The debug actor (auto-detect off) unregisters its box provider when its last box is removed, so the next build has no `ProviderChangesNotReported` warning, and registers it again for a new box |
+| `CustomNavigation.Build.SolidTopMarker.Surfaces` | Convex solids with height surfaces on a small heightfield: sloped lower and upper surfaces clear exactly the columns they pass under or over the floor, a flat top and a raised bottom with and without `TopOffset` / `BottomPadding`, a strip thinner than a cell cleared only with `bCoverPartialCells` |
+| `CustomNavigation.Build.ObstacleArch` | Full build of a floor with an obstacle-only arch from authored triangles (two supports, a lintel above agent height): both supports block the floor, the opening under the lintel stays walkable; a prism over the arch's outline closes it |
+| `CustomNavigation.Build.SolidVolumePlanes` | Full build: the floor under a sphere bounded by planes stays walkable outside the sphere and is removed inside it, while the same outline as a prism removes it; the floor under a wedge overhang stays walkable, under the same box it is removed |
+| `CustomNavigation.StaticMeshes.Geometry` | Core (complex) provider on engine basic shapes: cube triangles under rotation, non-uniform and mirroring scale (every corner, outward winding, no volume), top facing +Z at the scaled height; sphere and cylinder outward and within their bounds; obstacle-only cube with null areas and no volume; `SimpleOnly` and a simple-as-complex mesh report `CollisionUnavailable` and add nothing |
+| `CustomNavigation.StaticMeshes.TriangleSource` | A mesh without triangles reports `CollisionUnavailable`; the complex collision mesh override is read in place of the mesh; in a simulated cooked build baked triangles are read and transformed, and a mesh without them reports the missing Custom Navigation Collision Data |
+| `CustomNavigation.StaticMeshes.Provider` | Null and duplicate registration, change reports for add, move, rotate, scale, filter and mesh swap, request bounds, a component without mesh (`CollisionUnavailable`, collection still succeeds), instanced components refused, one chunk and no conflict for a component seen by two identical providers (`DuplicateSourceSkipped`), two chunks and no conflict for a walkable and an obstacle-only provider, unregistered and destroyed components, actor registration, origin shift, `Clear` |
+| `CustomNavigation.StaticMeshes.Smoke` | Floor (a scaled cube), a tower and a ×6 scaled platform (walkable provider), a 45° cube obstacle and a scaled cylinder pillar (obstacle-only provider) through the full pipeline: no floor navmesh at the obstacles' walls, no walkable obstacle top, floor walkable around them, walkable tower and platform tops; moving, rotating and scaling the obstacle, unregistering it and destroying the platform's actor update the navmesh |
+| `CustomNavigation.StaticMeshes.CropToRegion` | A slab-shaped cube collected with no `KeepBounds` and with bounds around it sends all its triangles; a small region in one corner gets only the triangles touching it, only their vertices and one area per triangle, with no solid volume from complex collision; a region far away gets no chunk |
+| `CustomNavigation.StaticMeshes.DebugActor` | The debug actor adds one mesh provider for a mesh actor and a runtime component, builds a region with a walkable floor and a walkable block top, and releases the provider when the last mesh goes |
+| `CustomNavigation.Chaos.Factory` | (CustomNavigationChaos) The Chaos backend is registered and preferred; `CreateProvider` returns a provider with its domain |
+| `CustomNavigation.Chaos.SimpleShapes` | (CustomNavigationChaos) Cube box collision under rotation, non-uniform and mirroring scale with one solid volume, volume height and footprint of an upright scaled cube; sphere and cylinder outward, within their bounds, one volume each; a non-uniformly scaled sphere and capsule match `GetFinalScaled` |
+| `CustomNavigation.Chaos.SharedShapes` | (CustomNavigationChaos) Three cubes sharing a mesh, two at the same scale: each chunk has its own corners, outward winding and one solid volume |
+| `CustomNavigation.Chaos.LiveBodies` | (CustomNavigationChaos) An offset sphere scaled (4, 1, 1) and a rotated, offset capsule scaled (1, 3, 2) against their live physics bodies: exported centre and extent match the body bounds, and the body contains a point 2 cm inside the exported surface and misses one 2 cm outside it along each axis |
+| `CustomNavigation.Chaos.CrossProviderDedup` | (CustomNavigationChaos) A component registered with the core and the Chaos provider: `ComplexOnly` in both, the core's `Default` with the Chaos `ComplexOnly`, and `Default` in both on a mesh without simple shapes (the Chaos complex fallback), give one chunk under `StaticMeshComplex` (`DuplicateSourceSkipped`, no conflict); the Chaos simple box next to the core complex triangles, and the same triangles with a different area, give two chunks without a conflict |
+| `CustomNavigation.Chaos.CollisionSource` | (CustomNavigationChaos) A box next to a tapered capsule (`UnsupportedCollision`, box kept); a tapered capsule alone with no complex triangles adds nothing and reports both `UnsupportedCollision` and `CollisionUnavailable`; complex as simple reads the complex triangles; `SimpleOnly` without shapes reports `CollisionUnavailable` |
+| `CustomNavigation.Chaos.CollisionModeDiagnostics` | (CustomNavigationChaos) Switching from `Default` fallback to `ComplexOnly` clears the fallback message and switching back restores it. Both modes use the same chunk key and revision |
 | `CustomNavigation.API.*`, `CustomNavigation.Workflow.*` | Raw Recast and Detour smoke tests |
 
 Coordinator tests swap in a manual executor (`SetBuildExecutorForTesting`, `SetAutoScheduleForTesting(false)`), so the test decides exactly when jobs run (`FManualQueue::RunWorkers`) and when results are applied (`ProcessCompletedBuilds`). They also set a fake clock (`SetClockForTesting`) and zero debounce, so scheduling is deterministic.
@@ -381,12 +463,13 @@ Coordinator tests swap in a manual executor (`SetBuildExecutorForTesting`, `SetA
 
 - **Single region, single tile.** Large worlds need tiling (planned). `MaxGridCells` guards against huge single builds.
 - **No Detour or queries yet.** The output is a polygon mesh for drawing and inspection. Path finding comes with the Detour step.
-- **Geometry only from providers.** There is no automatic collection of static meshes, landscape or collision yet.
+- **Geometry only from providers.** The level is not scanned: only registered boxes and static mesh components (and custom providers) contribute; there is no automatic collection of landscape or other collision yet.
+- **Static mesh collision.** Instanced and spline mesh components, tapered capsules and level sets are not supported. The core provider reads only complex collision, which has no inside: register obstacles that stand on a floor through an obstacle-only provider (`Area` = `Null`), whose walls and top block the agent, or enable CustomNavigationChaos for solid simple shapes; a floor enclosed by a closed complex mesh stays as an unreachable island. Static mesh LODs and per-section collision flags are honoured through `GetPhysicsTriMeshData`, but not covered by automation tests (that needs a built test mesh). The providers have been verified in the editor (automation tests, cooked path simulated); a packaged build has not been tested yet.
 - **One build thread for the whole process.** Builds of all worlds (editor, PIE clients) run one after another on `CustomNavBuild`; there is no parallelism across cores yet.
 - **One build per world at a time.** Under constant changes a region gets a stale mesh about every `MaxLatencySeconds`, not a current one.
 - **Vendored Recast lives in `CustomNavRecast`.** The engine's `Navmesh` module has its own Recast and Detour with the same names, so the vendored copy is wrapped in a namespace to link into one binary in monolithic (Game) builds. Code that calls it directly writes `using namespace CustomNavRecast;` or qualifies the names.
 - Actor rotation is ignored for the debug actor's volume. Only axis-aligned bounds are supported.
 - **Box transforms.** A tilted box (no axis vertical, even slightly) is still a correct closed obstacle, but gets no solid volume, so a small walkable patch can remain on the floor inside it; an obstacle-only box gets a hull volume instead (see [Box provider](#box-provider)), so it never keeps a walkable top, but it also blocks walkable space under its raised side. A box under a parent with non-uniform scale and a rotated child is sheared in Unreal, which `FTransform` cannot express: the provider uses the component's `FTransform`, not the true sheared shape.
 - **Small box tops vanish.** After erosion by `AgentRadius`, a top smaller than `MinRegionAreaCells` is dropped by Recast; this is normal Recast behaviour.
-- **Box changes are polled.** The provider learns about changes only when its owner calls `GatherChanges`; the debug actor does it every `BoxPollInterval`.
+- **Box and mesh changes are polled.** The providers learn about changes only when their owner calls `GatherChanges`; the debug actor does it every `BoxPollInterval`.
 - Cancellation granularity is one Recast stage (one row of cells while solid tops are marked).
