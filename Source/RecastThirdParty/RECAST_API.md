@@ -123,7 +123,7 @@ Each `rcAlloc*` has a matching `rcFree*`. They return `nullptr` on out-of-memory
 
 ## Detour (runtime navmesh and queries)
 
-Detour is not used by `CustomNavigationUnreal` yet. Typical single-tile setup:
+`CustomNavigationUnreal` builds one single-tile navmesh per region on the worker (`FCustomNavDetourMeshBuilder`) and searches it on the game thread (`FCustomNavPathQuery`, behind `UCustomNavigationWorldSubsystem::FindPath`). Typical single-tile setup:
 
 ```cpp
 // 1. Fill the create params from rcPolyMesh + rcPolyMeshDetail (vertices in Recast space).
@@ -160,6 +160,7 @@ Other query calls (in `DetourNavMeshQuery.h`): `raycast`, `moveAlongSurface`, `f
 
 - **Status**: every call returns `dtStatus`. Check it with `dtStatusSucceed(s)`, `dtStatusFailed(s)`, `dtStatusInProgress(s)` and `dtStatusDetail(s, DT_BUFFER_TOO_SMALL)`, among others.
 - **Threading**: a `dtNavMesh` may be read concurrently, but each thread needs its own `dtNavMeshQuery`. Mutating tiles (`addTile` / `removeTile`) needs exclusive access.
+- **Node pool reuse**: `dtNavMeshQuery::init` keeps the node pool of an earlier call when it is at least `maxNodes` large, so a reused query object can visit more nodes than the last `init` asked for. Allocate a new query to lower the limit.
 
 ## Unit conversion used by this plugin
 

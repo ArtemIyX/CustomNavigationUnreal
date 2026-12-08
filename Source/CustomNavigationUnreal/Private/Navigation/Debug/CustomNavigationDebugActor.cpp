@@ -29,6 +29,8 @@ ACustomNavigationDebugActor::ACustomNavigationDebugActor()
 	DebugDraw->SetUsingAbsoluteLocation(true);
 	DebugDraw->SetUsingAbsoluteRotation(true);
 	DebugDraw->SetUsingAbsoluteScale(true);
+
+	bIsPathPreviewShown = false;
 }
 
 FCustomNavRegionKey ACustomNavigationDebugActor::GetRegionKey() const
@@ -177,6 +179,7 @@ void ACustomNavigationDebugActor::ClearNavigation()
 	UnbindFromSubsystem();
 	DebugDraw->SetMesh(nullptr);
 	LastBuildSummary.Reset();
+	ClearPathPreview();
 }
 
 void ACustomNavigationDebugActor::HandleRegionBuildFinished(const FCustomNavRegionKey& Key, const FCustomNavRegionStatus& Status)
@@ -198,6 +201,7 @@ void ACustomNavigationDebugActor::HandleRegionBuildFinished(const FCustomNavRegi
 	                                   Status.LastDiagnostics.ErrorCount,
 	                                   FirstError ? TEXT(" | ") : TEXT(""),
 	                                   FirstError ? *FirstError->ToString() : TEXT(""));
+	RefreshPathPreview();
 }
 
 void ACustomNavigationDebugActor::BeginPlay()
@@ -223,6 +227,8 @@ void ACustomNavigationDebugActor::OnConstruction(const FTransform& Transform)
 	{
 		BuildNavigation();
 	}
+	// Dragging a path widget only changes the preview; a pending rebuild refreshes it again once published.
+	RefreshPathPreview();
 }
 
 void ACustomNavigationDebugActor::PostRegisterAllComponents()

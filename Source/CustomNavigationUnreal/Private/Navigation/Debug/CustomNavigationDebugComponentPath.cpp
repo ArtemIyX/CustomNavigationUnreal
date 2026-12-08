@@ -1,0 +1,68 @@
+// Created by Stalker7274
+
+#include "Navigation/Debug/CustomNavigationDebugComponent.h"
+#include "DebugRenderSceneProxy.h"
+
+void UCustomNavigationDebugComponent::SetPath(const FCustomNavDebugPath& InPath)
+{
+	Path = InPath;
+	RefreshDrawing();
+}
+
+void UCustomNavigationDebugComponent::ClearPath()
+{
+	if (!Path.IsSet())
+	{
+		return;
+	}
+	Path.Reset();
+	RefreshDrawing();
+}
+
+void UCustomNavigationDebugComponent::AddPathToProxy(FDebugRenderSceneProxy& Proxy) const
+{
+	if (!Path.IsSet())
+	{
+		return;
+	}
+	const FCustomNavDebugPath& Route = Path.GetValue();
+	Proxy.Stars.Emplace(Route.RequestedStart, Route.Color, PathMarkerSize);
+	Proxy.Stars.Emplace(Route.RequestedGoal, Route.Color, PathMarkerSize);
+	if (Route.Waypoints.IsEmpty())
+	{
+		return;
+	}
+	// Above the mesh fill and edges, so the route is never hidden by them.
+	const FVector Lift(0.0, 0.0, DrawOffsetZ * PathLiftScale);
+	Proxy.Lines.Reserve(Proxy.Lines.Num() + Route.Waypoints.Num());
+	for (int32 PointIndex = 0; PointIndex + 1 < Route.Waypoints.Num(); ++PointIndex)
+	{
+		const FVector SegmentStart = Route.Waypoints[PointIndex] + Lift;
+		const FVector SegmentEnd = Route.Waypoints[PointIndex + 1] + Lift;
+		Proxy.Lines.Emplace(SegmentStart, SegmentEnd, Route.Color, PathThickness);
+	}
+	for (const FVector& Point : Route.Waypoints)
+	{
+		Proxy.Spheres.Emplace(PathWaypointRadius, Point + Lift, FLinearColor(Route.Color));
+	}
+	// Dashes show how far the endpoints were projected, and where a partial route stops short of the goal.
+	Proxy.DashedLines.Emplace(Route.RequestedStart, Route.Waypoints[0] + Lift, Route.Color, PathDashSize);
+	Proxy.DashedLines.Emplace(Route.RequestedGoal, Route.Waypoints.Last() + Lift, Route.Color, PathDashSize);
+}
+
+FBox UCustomNavigationDebugComponent::GetPathBounds() const
+{
+	FBox PathBox(ForceInit);
+	if (!Path.IsSet())
+	{
+		return PathBox;
+	}
+	const FCustomNavDebugPath& Route = Path.GetValue();
+	PathBox += Route.RequestedStart;
+	PathBox += Route.RequestedGoal;
+	for (const FVector& Point : Route.Waypoints)
+	{
+		PathBox += Point;
+	}
+	return PathBox.ExpandBy(PathMarkerSize);
+}

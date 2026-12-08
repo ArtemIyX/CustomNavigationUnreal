@@ -8,8 +8,11 @@
 #include "Navigation/CustomNavigationGeometryProvider.h"
 #include "Navigation/CustomNavigationBoxProviderFilter.h"
 #include "Navigation/CustomNavigationStaticMeshProviderFilter.h"
+#include "Navigation/CustomNavigationPathRequest.h"
+#include "Navigation/CustomNavigationPathResult.h"
 #include "CustomNavigationDebugActor.generated.h"
 
+struct FCustomNavDebugPath;
 class UBoxComponent;
 class UCustomNavigationDebugComponent;
 class UCustomNavigationWorldSubsystem;
@@ -147,6 +150,47 @@ public:
 	UPROPERTY(VisibleInstanceOnly, Transient, BlueprintReadOnly, Category = "Custom Navigation")
 	FString LastBuildSummary;
 
+	/**
+	 * Searches the region's current navmesh for a route from PathStart to PathGoal and draws it: green when complete,
+	 * orange when partial, only red endpoint markers when there is no route. The preview stays on and is searched again
+	 * after every rebuild and every change of the actor until ClearPathPreview.
+	 */
+	UFUNCTION(CallInEditor, BlueprintCallable, Category = "Custom Navigation|Path Preview")
+	void PreviewPath();
+
+	/** Stops the path preview and removes its drawing. */
+	UFUNCTION(CallInEditor, BlueprintCallable, Category = "Custom Navigation|Path Preview")
+	void ClearPathPreview();
+
+	/** Route start relative to the actor [cm]; drag its widget in the viewport. The default goes around a test block. */
+	UPROPERTY(
+		EditAnywhere, BlueprintReadWrite, Category = "Custom Navigation|Path Preview", meta = (MakeEditWidget = true))
+	FVector PathStart = FVector(-750.0, -1500.0, 50.0);
+
+	/** Route goal relative to the actor [cm]; drag its widget in the viewport. */
+	UPROPERTY(
+		EditAnywhere, BlueprintReadWrite, Category = "Custom Navigation|Path Preview", meta = (MakeEditWidget = true))
+	FVector PathGoal = FVector(-750.0, 300.0, 50.0);
+
+	/**
+	 * Half size of the box searched around PathStart and PathGoal for the navmesh [cm], at most
+	 * FCustomNavPathRequest::MaxProjectionExtent; larger values from Blueprint make the query InvalidInput.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Custom Navigation|Path Preview",
+		meta = (ClampMin = "1.0", ClampMax = "100000.0"))
+	FVector PathProjectionExtent = FCustomNavPathRequest::DefaultProjectionExtent;
+
+	/** Status of the last preview query. */
+	UPROPERTY(VisibleInstanceOnly, Transient, BlueprintReadOnly, Category = "Custom Navigation|Path Preview")
+	ECustomNavPathStatus LastPathStatus = ECustomNavPathStatus::None;
+
+	/** Last preview query: status, navmesh revision, waypoint count and route length. */
+	UPROPERTY(VisibleInstanceOnly, Transient, BlueprintReadOnly, Category = "Custom Navigation|Path Preview")
+	FString LastPathSummary;
+
+	/** Result of the last preview query; status None when the preview is off. */
+	[[nodiscard]] const FCustomNavPathResult& GetLastPathResult() const { return LastPathResult; }
+
 	UBoxComponent* GetBuildVolume() const { return BuildVolume; }
 	UCustomNavigationDebugComponent* GetDebugDrawComponent() const { return DebugDraw; }
 	FCustomNavRegionKey GetRegionKey() const;
@@ -178,6 +222,18 @@ private:
 	void SyncMeshRegistrations(const TSet<UStaticMeshComponent*>& WantedComponents);
 	void ReleaseMeshProvider(UCustomNavigationWorldSubsystem* Subsystem);
 	void UpdateTickInterval();
+	/** Runs the preview query again if the preview is on. */
+	void RefreshPathPreview();
+	[[nodiscard]] FCustomNavPathRequest MakePathPreviewRequest() const;
+	[[nodiscard]] FCustomNavPathResult FindPreviewPath(const FCustomNavPathRequest& Request) const;
+	[[nodiscard]] static FCustomNavDebugPath MakeDebugPath(
+		const FCustomNavPathRequest& Request, const FCustomNavPathResult& Result);
+	[[nodiscard]] static FString MakePathSummary(const FCustomNavPathResult& Result);
+	[[nodiscard]] static double ComputePathLength(const TArray<FVector>& Waypoints);
+
+	static const FColor PathCompleteColor;
+	static const FColor PathPartialColor;
+	static const FColor PathFailedColor;
 
 	UPROPERTY(VisibleAnywhere, Category = "Custom Navigation")
 	TObjectPtr<UBoxComponent> BuildVolume;
@@ -199,4 +255,7 @@ private:
 	TSharedPtr<FCustomNavStaticMeshProviderBase> MeshProvider;
 	FCustomNavGeometryProviderHandle MeshProviderHandle;
 	TArray<TWeakObjectPtr<UStaticMeshComponent>> RuntimeMeshes;
+	FCustomNavPathResult LastPathResult;
+	/** PreviewPath was called and ClearPathPreview was not; not saved. */
+	uint8 bIsPathPreviewShown : 1;
 };

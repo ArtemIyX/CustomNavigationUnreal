@@ -5,6 +5,7 @@
 #include "Navigation/Internal/CustomNavigationRecastBuilder.h"
 #include "Navigation/CustomNavigationBuildThread.h"
 #include "Navigation/CustomNavigationSnapshotClipper.h"
+#include "Navigation/CustomNavigationPathQuery.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
@@ -49,6 +50,7 @@ void UCustomNavigationWorldSubsystem::Initialize(FSubsystemCollectionBase& Colle
 	WorldLifetimeId = CustomNavigationPrivate::GNextWorldLifetimeId.fetch_add(1);
 	Executor = FCustomNavBuildExecutor::MakeDefault();
 	Completions = MakeShared<FCustomNavBuildCompletionQueue, ESPMode::ThreadSafe>();
+	PathQuery = MakeShared<FCustomNavPathQuery>();
 	bClosing = false;
 	OriginShiftHandle = FCoreDelegates::PostWorldOriginOffset.AddUObject(this, &UCustomNavigationWorldSubsystem::OnWorldOriginShifted);
 }
@@ -74,6 +76,7 @@ void UCustomNavigationWorldSubsystem::Deinitialize()
 		TickerHandle.Reset();
 	}
 	Completions.Reset();
+	PathQuery.Reset();
 	Regions.Empty();
 	PendingQueue.Empty();
 	DeferredQueue.Empty();

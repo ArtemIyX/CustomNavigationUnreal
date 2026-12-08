@@ -9,6 +9,9 @@
 #include "Navigation/CustomNavigationGeometryProvider.h"
 #include "CustomNavigationWorldSubsystem.generated.h"
 
+class FCustomNavPathQuery;
+struct FCustomNavPathRequest;
+struct FCustomNavPathResult;
 struct FCustomNavBuildResult;
 struct FCustomNavBuildToken;
 struct FCustomNavCancellation;
@@ -103,6 +106,16 @@ public:
 	 * last good mesh while a rebuild is pending or after a failure (check status.bPublishedIsStale).
 	 */
 	FCustomNavRegionMeshPtr GetPublishedRegion(const FCustomNavRegionKey& Key, bool bAllowStale = false) const;
+
+	// --- Path queries ---
+
+	/**
+	 * Finds a route on the current navmesh of Request.Key (region and agent profile), synchronously.
+	 * Only a mesh built for the region's desired revision is searched: before the first publication, while a
+	 * replacement is pending, after a failed rebuild, after the region was removed and after the world origin moved
+	 * the result is MeshUnavailable. Result.Revision names the searched mesh. Cost grows with Request.Limits.
+	 */
+	[[nodiscard]] FCustomNavPathResult FindPath(const FCustomNavPathRequest& Request) const;
 
 	/** Starts due pending builds now instead of waiting for the ticker (debounce still applies). Normally not needed. */
 	void FlushPendingBuilds();
@@ -218,6 +231,8 @@ private:
 	bool TryStartBuild(const FCustomNavRegionKey& Key);
 	void FinishWithoutWorker(FRegionRecord& Record, ECustomNavBuildStatus Status, FCustomNavDiagnostics&& Diagnostics);
 	FCustomNavRegionStatus MakeStatus(const FRegionRecord& Record) const;
+	/** Current published mesh of the region if FindPath may search it, otherwise nullptr. */
+	FCustomNavRegionMeshPtr FindQueryableMesh(const FCustomNavRegionKey& Key) const;
 	ECustomNavRegionState ComputeState(const FRegionRecord& Record) const;
 
 	TArray<FProviderEntry> Providers;
@@ -233,6 +248,8 @@ private:
 	TSharedPtr<FCustomNavBuildCompletionQueue, ESPMode::ThreadSafe> Completions;
 	FTSTicker::FDelegateHandle TickerHandle;
 	FDelegateHandle OriginShiftHandle;
+	/** Detour query scratch state reused by FindPath on the game thread; not part of the subsystem's logical state. */
+	TSharedPtr<FCustomNavPathQuery> PathQuery;
 
 	uint64 WorldLifetimeId = 0;
 	uint64 NextProviderId = 1;
