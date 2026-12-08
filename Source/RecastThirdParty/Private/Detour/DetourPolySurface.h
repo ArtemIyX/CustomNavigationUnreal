@@ -11,6 +11,7 @@ public:
 	static bool closestPoint(const dtMeshTile& tile, const dtPoly& poly, const float* center, float* closest);
 	static bool closestPointInBox(
 		const dtMeshTile& tile, const dtPoly& poly, const double* center, const double* halfExtents, float* closest);
+	static bool containsPointXZ(const dtMeshTile& tile, const dtPoly& poly, const float* point);
 	static double distanceSquared(const float* a, const float* b);
 
 private:

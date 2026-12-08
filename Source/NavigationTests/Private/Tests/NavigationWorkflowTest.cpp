@@ -279,6 +279,107 @@ bool FDetourClippedProjectionTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDetourLargeClippedProjectionTest,
+	"CustomNavigation.Workflow.Detour.LargeClippedProjection",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FDetourLargeClippedProjectionTest::RunTest(const FString& Parameters)
+{
+	constexpr uint16 GridWidth = 1000;
+	const uint16 GridDepths[] = {1000, 101};
+	const float CellSizes[] = {10000.0f, 1000.0f};
+	const double Centers[][3] = {{-4999999.5, 0.0, 4999997.25}, {-9995.5, 0.0, 1009.2955}};
+	const double Extents[][3] = {{1.0, 1.0, 2.25}, {1.0, 1.0, 0.25}};
+	constexpr uint16 NoNeighbor = 0xffff;
+	const uint16 Polygons[] = {0, 1, 2, NoNeighbor, NoNeighbor, NoNeighbor};
+	const uint16 Flags[] = {1};
+	const uint8 Areas[] = {0};
+	for (int32 Case = 0; Case < UE_ARRAY_COUNT(GridDepths); ++Case)
+	{
+		const uint16 GridDepth = GridDepths[Case];
+		const float CellSize = CellSizes[Case];
+		const uint16 Vertices[] = {0, 0, GridDepth, GridWidth, 0, GridDepth, GridWidth, 0, 0};
+		const float HalfWidth = GridWidth * CellSize / 2.0f;
+		const float HalfDepth = GridDepth * CellSize / 2.0f;
+		dtNavMeshCreateParams Params{};
+		Params.verts = Vertices;
+		Params.vertCount = 3;
+		Params.polys = Polygons;
+		Params.polyFlags = Flags;
+		Params.polyAreas = Areas;
+		Params.polyCount = 1;
+		Params.nvp = 3;
+		Params.bmin[0] = -HalfWidth;
+		Params.bmin[2] = -HalfDepth;
+		Params.bmax[0] = HalfWidth;
+		Params.bmax[1] = 2.0f;
+		Params.bmax[2] = HalfDepth;
+		Params.cs = CellSize;
+		Params.ch = 1.0f;
+		Params.buildBvTree = true;
+
+		uint8* Data = nullptr;
+		int32 DataSize = 0;
+		if (!TestTrue(TEXT("Create large diagonal tile"), dtCreateNavMeshData(&Params, &Data, &DataSize)))
+		{
+			return false;
+		}
+		dtNavMesh Mesh;
+		if (!TestTrue(TEXT("Initialize large tile"), dtStatusSucceed(Mesh.init(Data, DataSize, DT_TILE_FREE_DATA))))
+		{
+			dtFree(Data);
+			return false;
+		}
+		const dtNavMesh& ReadOnlyMesh = Mesh;
+		dtNavMeshQuery Query;
+		constexpr int32 NodeLimit = 8;
+		if (!TestTrue(TEXT("Initialize query"), dtStatusSucceed(Query.init(&Mesh, NodeLimit))))
+		{
+			return false;
+		}
+
+		const double* Center = Centers[Case];
+		const double* Extent = Extents[Case];
+		const dtQueryFilter Filter;
+		dtPolyRef Ref = 0;
+		float Point[3] = {};
+		const dtStatus Projection =
+			Query.findNearestPolyInTile(ReadOnlyMesh.getTile(0), Center, Extent, &Filter, &Ref, Point);
+		if (!TestTrue(TEXT("Tight box intersects the large diagonal surface"), dtStatusSucceed(Projection) && Ref != 0))
+		{
+			return false;
+		}
+		TestTrue(TEXT("Projected point remains inside its original box"),
+			Point[0] >= Center[0] - Extent[0] && Point[0] <= Center[0] + Extent[0] && Point[2] >= Center[2] - Extent[2]
+				&& Point[2] <= Center[2] + Extent[2]);
+		TestTrue(TEXT("Projected point is on the triangle"),
+			static_cast<double>(Point[0]) * HalfDepth + static_cast<double>(Point[2]) * HalfWidth >= 0.0);
+		TestEqual(TEXT("Projected point remains on the floor"), Point[1], 0.0f);
+		const FVector Projected(Point[0], Point[1], Point[2]);
+
+		constexpr int32 WaypointCapacity = 3;
+		const float Interior[] = {HalfWidth / 2.0f, 0.0f, HalfDepth / 2.0f};
+		float Waypoints[WaypointCapacity * 3] = {};
+		int32 Count = 0;
+		const dtStatus Forward =
+			Query.findStraightPath(Point, Interior, &Ref, 1, Waypoints, nullptr, nullptr, &Count, WaypointCapacity);
+		if (TestTrue(TEXT("Straight path from the projected start succeeds"), dtStatusSucceed(Forward) && Count == 2))
+		{
+			TestEqual(TEXT("Straight path preserves the projected start"),
+				FVector(Waypoints[0], Waypoints[1], Waypoints[2]), Projected);
+		}
+
+		const dtStatus Reverse =
+			Query.findStraightPath(Interior, Point, &Ref, 1, Waypoints, nullptr, nullptr, &Count, WaypointCapacity);
+		if (TestTrue(TEXT("Straight path to the projected goal succeeds"), dtStatusSucceed(Reverse) && Count == 2))
+		{
+			TestEqual(TEXT("Straight path preserves the projected goal"),
+				FVector(Waypoints[3], Waypoints[4], Waypoints[5]), Projected);
+		}
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDetourTileAdjacencyLimitTest, "CustomNavigation.Workflow.Detour.TileAdjacencyLimit",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 

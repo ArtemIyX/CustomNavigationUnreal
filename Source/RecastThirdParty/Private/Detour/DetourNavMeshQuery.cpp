@@ -550,6 +550,14 @@ dtStatus dtNavMeshQuery::closestPointOnPolyBoundary(dtPolyRef ref, const float* 
 	if (!pos || !dtVisfinite(pos) || !closest)
 		return DT_FAILURE | DT_INVALID_PARAM;
 	
+	// The strict projection can land exactly on an edge. Preserve an in-bounds point
+	// before the float edge calculation can move it to the other side of a tight box.
+	if (poly->getType() == DT_POLYTYPE_GROUND && dtPolySurface::containsPointXZ(*tile, *poly, pos))
+	{
+		dtVcopy(closest, pos);
+		return DT_SUCCESS;
+	}
+
 	// Collect vertices.
 	float verts[DT_VERTS_PER_POLYGON*3];	
 	float edged[DT_VERTS_PER_POLYGON];
@@ -658,8 +666,9 @@ public:
 		}
 		for (int axis = 0; axis < 3; ++axis)
 		{
-			const double delta = point[axis] - m_exactCenter[axis];
-			if (!(delta >= -m_halfExtents[axis] && delta <= m_halfExtents[axis]))
+			const double lower = m_exactCenter[axis] - m_halfExtents[axis];
+			const double upper = m_exactCenter[axis] + m_halfExtents[axis];
+			if (!(point[axis] >= lower && point[axis] <= upper))
 			{
 				return false;
 			}
@@ -680,10 +689,14 @@ public:
 			{
 				continue;
 			}
-			if (!isWithinExtents(closestPtPoly))
+			const dtPoly& poly = *polys[i];
+			const bool isOnGround = poly.getType() == DT_POLYTYPE_GROUND;
+			const bool needsPreciseProjection = m_halfExtents && isOnGround
+				&& !dtPolySurface::containsPointXZ(*tile, poly, closestPtPoly);
+			if (!isWithinExtents(closestPtPoly) || needsPreciseProjection)
 			{
-				if (!dtPolySurface::closestPointInBox(*tile, *polys[i], m_exactCenter, m_halfExtents, closestPtPoly)
-					|| !isWithinExtents(closestPtPoly))
+				if (!dtPolySurface::closestPointInBox(*tile, poly, m_exactCenter, m_halfExtents, closestPtPoly)
+					|| !isWithinExtents(closestPtPoly) || !dtPolySurface::containsPointXZ(*tile, poly, closestPtPoly))
 				{
 					continue;
 				}
