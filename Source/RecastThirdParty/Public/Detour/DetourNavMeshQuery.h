@@ -196,6 +196,13 @@ public:
 					  const dtQueryFilter* filter,
 					  dtPolyRef* path, int* pathCount, const int maxPath) const;
 
+	/// Like findPath, but a completed search with an unreachable goal selects the closest
+	/// reachable ground surface point and writes it to partialEnd.
+	dtStatus findPathToClosestReachable(dtPolyRef startRef, dtPolyRef endRef,
+									   const float* startPos, const float* endPos,
+									   const dtQueryFilter* filter, dtPolyRef* path, int* pathCount,
+									   int maxPath, float* partialEnd) const;
+
 	/// Finds the straight path from the start to the end position within the polygon corridor.
 	///  @param[in]		startPos			Path start position. [(x, y, z)]
 	///  @param[in]		endPos				Path end position. [(x, y, z)]
@@ -328,6 +335,16 @@ public:
 	dtStatus findNearestPoly(const float* center, const float* halfExtents,
 							 const dtQueryFilter* filter,
 							 dtPolyRef* nearestRef, float* nearestPt) const;
+
+	/// Searches a populated tile owned by this query's navmesh. Only projected points inside
+	/// the original box are eligible. On a miss nearestRef is zero and nearestPt is unchanged.
+	dtStatus findNearestPolyInTile(const dtMeshTile* tile, const double* center, const double* halfExtents,
+								  const dtQueryFilter* filter, dtPolyRef* nearestRef, float* nearestPt) const;
+
+	/// Preserves a double-precision surface hit when the box contains no float projection.
+	/// routePt is a float routing anchor on the selected polygon and may be outside the box.
+	dtStatus findNearestPolyInTilePrecise(const dtMeshTile* tile, const double* center, const double* halfExtents,
+		const dtQueryFilter* filter, dtPolyRef* nearestRef, double* nearestPt, float* routePt) const;
 
 	/// Finds the polygon nearest to the specified center point.
 	/// [opt] means the specified parameter can be a null pointer, in that case the output parameter will not be set.
@@ -530,7 +547,10 @@ private:
 	// Explicitly disabled copy constructor and copy assignment operator
 	dtNavMeshQuery(const dtNavMeshQuery&);
 	dtNavMeshQuery& operator=(const dtNavMeshQuery&);
-	
+
+	dtStatus findNearestPolyInTileImpl(const dtMeshTile* tile, const double* center, const double* halfExtents,
+		const dtQueryFilter* filter, dtPolyRef* nearestRef, float* routePt, double* precisePt) const;
+
 	/// Queries polygons within a tile.
 	void queryPolygonsInTile(const dtMeshTile* tile, const float* qmin, const float* qmax,
 							 const dtQueryFilter* filter, dtPolyQuery* query) const;
@@ -560,6 +580,10 @@ private:
 
 	// Gets the path leading to the specified end node.
 	dtStatus getPathToNode(struct dtNode* endNode, dtPolyRef* path, int* pathCount, int maxPath) const;
+	dtStatus findPathImpl(dtPolyRef startRef, dtPolyRef endRef, const float* startPos, const float* endPos,
+						  const dtQueryFilter* filter, dtPolyRef* path, int* pathCount, int maxPath,
+						  float* partialEnd) const;
+	struct dtNode* findClosestReachableNode(const float* goal, float* closest) const;
 	
 	const dtNavMesh* m_nav;				///< Pointer to navmesh data.
 

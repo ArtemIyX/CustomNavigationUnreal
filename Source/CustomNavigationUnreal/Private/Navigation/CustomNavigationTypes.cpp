@@ -1,6 +1,7 @@
 // Created by Stalker7274
 
 #include "Navigation/CustomNavigationTypes.h"
+#include "Navigation/Internal/CustomNavigationDetourMesh.h"
 
 DEFINE_LOG_CATEGORY(LogCustomNavigation);
 
@@ -116,5 +117,6 @@ SIZE_T FCustomNavRegionMesh::GetAllocatedSize() const
 {
 	return PolyVertices.GetAllocatedSize() + PolyIndices.GetAllocatedSize() + PolyOffsets.GetAllocatedSize()
 		+ PolyAreas.GetAllocatedSize() + PolyRegions.GetAllocatedSize() + DetailVertices.GetAllocatedSize()
-		+ DetailTriangles.GetAllocatedSize() + DetailTrianglePolys.GetAllocatedSize() + StageTimingsMs.GetAllocatedSize();
+		+ DetailTriangles.GetAllocatedSize() + DetailTrianglePolys.GetAllocatedSize() + StageTimingsMs.GetAllocatedSize()
+		+ (DetourMesh.IsValid() ? DetourMesh->GetAllocatedSize() : 0);
 }

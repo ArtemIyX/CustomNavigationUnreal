@@ -9,6 +9,9 @@
 #include "Navigation/CustomNavigationGeometryProvider.h"
 #include "CustomNavigationWorldSubsystem.generated.h"
 
+class FCustomNavPathQuery;
+struct FCustomNavPathRequest;
+struct FCustomNavPathResult;
 struct FCustomNavBuildResult;
 struct FCustomNavBuildToken;
 struct FCustomNavCancellation;
@@ -27,6 +30,7 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavBuildExecutor
 };
 
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnCustomNavRegionBuildFinished, const FCustomNavRegionKey& /*Key*/, const FCustomNavRegionStatus& /*Status*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnCustomNavRegionMeshInvalidated, const FCustomNavRegionKey& /*Key*/);
 
 /**
  * Per-world coordinator of custom (Recast) navmesh builds. Separate from Unreal's own navigation system.
@@ -104,6 +108,16 @@ public:
 	 */
 	FCustomNavRegionMeshPtr GetPublishedRegion(const FCustomNavRegionKey& Key, bool bAllowStale = false) const;
 
+	// --- Path queries ---
+
+	/**
+	 * Finds a route on the current navmesh of Request.Key (region and agent profile), synchronously.
+	 * Only a mesh built for the region's desired revision is searched: before the first publication, while a
+	 * replacement is pending, after a failed rebuild, after the region was removed and after the world origin moved
+	 * the result is MeshUnavailable. Result.Revision names the searched mesh. Cost grows with Request.Limits.
+	 */
+	[[nodiscard]] FCustomNavPathResult FindPath(const FCustomNavPathRequest& Request) const;
+
 	/** Starts due pending builds now instead of waiting for the ticker (debounce still applies). Normally not needed. */
 	void FlushPendingBuilds();
 
@@ -131,6 +145,8 @@ public:
 
 	/** Fired on the game thread after a build of the region finished (published, failed or rejected). Not fired for discarded completions. */
 	FOnCustomNavRegionBuildFinished OnRegionBuildFinished;
+	/** Fired on the game thread after a queryable mesh becomes unavailable. */
+	FOnCustomNavRegionMeshInvalidated OnRegionMeshInvalidated;
 
 	// --- Test hooks ---
 
@@ -204,6 +220,8 @@ private:
 	bool HasUndrainedResults() const;
 	void OnBuildCompleted(FCustomNavBuildResult&& Result);
 	void MarkDirty(FRegionRecord& Record, EDirtyReason Reason = EDirtyReason::Geometry);
+	[[nodiscard]] static bool HasCurrentPathMesh(const FRegionRecord& Record);
+	void NotifyMeshInvalidated(FCustomNavRegionKey Key);
 	void InvalidateAllInternal(EDirtyReason Reason);
 	void OnWorldOriginShifted(UWorld* InWorld, FIntVector OldOrigin, FIntVector NewOrigin);
 	void EnqueuePending(const FCustomNavRegionKey& Key);
@@ -218,6 +236,8 @@ private:
 	bool TryStartBuild(const FCustomNavRegionKey& Key);
 	void FinishWithoutWorker(FRegionRecord& Record, ECustomNavBuildStatus Status, FCustomNavDiagnostics&& Diagnostics);
 	FCustomNavRegionStatus MakeStatus(const FRegionRecord& Record) const;
+	/** Current published mesh of the region if FindPath may search it, otherwise nullptr. */
+	FCustomNavRegionMeshPtr FindQueryableMesh(const FCustomNavRegionKey& Key) const;
 	ECustomNavRegionState ComputeState(const FRegionRecord& Record) const;
 
 	TArray<FProviderEntry> Providers;
@@ -233,6 +253,8 @@ private:
 	TSharedPtr<FCustomNavBuildCompletionQueue, ESPMode::ThreadSafe> Completions;
 	FTSTicker::FDelegateHandle TickerHandle;
 	FDelegateHandle OriginShiftHandle;
+	/** Detour query scratch state reused by FindPath on the game thread; not part of the subsystem's logical state. */
+	TSharedPtr<FCustomNavPathQuery> PathQuery;
 
 	uint64 WorldLifetimeId = 0;
 	uint64 NextProviderId = 1;

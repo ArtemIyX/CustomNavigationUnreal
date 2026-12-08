@@ -3,6 +3,9 @@
 #include "Navigation/Internal/CustomNavigationRecastBuilder.h"
 #include "Navigation/Internal/CustomNavigationSolidTopMarker.h"
 #include "Navigation/Internal/CustomNavigationVolumeMarkRange.h"
+#include "Navigation/Internal/CustomNavigationDetourMesh.h"
+#include "Navigation/CustomNavigationDetourMeshBuilder.h"
+#include "Navigation/CustomNavigationDetourMeshInput.h"
 #include "HAL/PlatformTime.h"
 #include "Algo/Reverse.h"
 
@@ -571,6 +574,26 @@ FCustomNavBuildResult FCustomNavRecastBuilder::Build(const FCustomNavBuildSnapsh
 		return Finish(ECustomNavBuildStatus::Cancelled);
 	}
 
+	// 10b. Detour tile, built from the polygon mesh while its adjacency is still available
+	FCustomNavDetourMeshPtr DetourMesh;
+	{
+		FStageScope Scope(Timings, Ctx, FCustomNavDetourMeshBuilder::StageName);
+		FCustomNavDetourMeshInput DetourInput;
+		DetourInput.PolyMesh = PMesh.Ptr;
+		DetourInput.DetailMesh = DMesh.Ptr;
+		DetourInput.Settings = &S;
+		DetourInput.Origin = Snapshot.WorldOrigin;
+		DetourMesh = FCustomNavDetourMeshBuilder::Build(DetourInput, Diag);
+	}
+	if (!DetourMesh.IsValid())
+	{
+		return Finish(ECustomNavBuildStatus::BuildFailed);
+	}
+	if (IsCancelled())
+	{
+		return Finish(ECustomNavBuildStatus::Cancelled);
+	}
+
 	// 11. Copy into the engine-side immutable mesh (world space).
 	TSharedPtr<FCustomNavRegionMesh, ESPMode::ThreadSafe> Mesh = MakeShared<FCustomNavRegionMesh, ESPMode::ThreadSafe>();
 	{
@@ -655,6 +678,7 @@ FCustomNavBuildResult FCustomNavRecastBuilder::Build(const FCustomNavBuildSnapsh
 	}
 
 	Mesh->StageTimingsMs = MoveTemp(Timings);
+	Mesh->DetourMesh = MoveTemp(DetourMesh);
 	Result.Mesh = MoveTemp(Mesh);
 	return Finish(ECustomNavBuildStatus::Success);
 }
