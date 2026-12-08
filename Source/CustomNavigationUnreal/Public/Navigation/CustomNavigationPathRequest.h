@@ -11,10 +11,7 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavPathRequest
 {
 	/** Half size of the box searched around an endpoint for the navmesh [cm]: tight horizontally, tall vertically. */
 	static const FVector DefaultProjectionExtent;
-	/**
-	 * Upper bound of every ProjectionExtent component [cm]. Detour visits every tile cell the projection box touches,
-	 * and the cells of a single-tile navmesh are as wide as the region, so a huge extent would stall the game thread.
-	 */
+	/** Upper bound of every ProjectionExtent component [cm]. */
 	static constexpr double MaxProjectionExtent = 100000.0;
 
 	/** Region and agent profile whose current navmesh is searched. */
@@ -27,6 +24,6 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavPathRequest
 	FVector ProjectionExtent = DefaultProjectionExtent;
 	FCustomNavPathLimits Limits;
 
-	/** False for a request FindPath rejects with InvalidInput. */
+	/** Validates request fields before FindPath selects a mesh and checks its local endpoint coordinates. */
 	[[nodiscard]] bool IsValid() const;
 };

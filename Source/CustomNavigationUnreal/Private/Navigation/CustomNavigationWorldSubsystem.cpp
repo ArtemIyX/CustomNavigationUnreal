@@ -84,6 +84,7 @@ void UCustomNavigationWorldSubsystem::Deinitialize()
 	ActiveRequestId = 0;
 	ActiveKey = FCustomNavRegionKey();
 	OnRegionBuildFinished.Clear();
+	OnRegionMeshInvalidated.Clear();
 
 	Super::Deinitialize();
 }
@@ -139,12 +140,23 @@ void UCustomNavigationWorldSubsystem::InvalidateGeometry(const FBox& Bounds)
 	{
 		return;
 	}
+	TArray<FCustomNavRegionKey> Invalidated;
 	for (TPair<FCustomNavRegionKey, FRegionRecord>& Pair : Regions)
 	{
-		if (Pair.Value.WorldBounds.IsValid && Pair.Value.WorldBounds.Intersect(Bounds))
+		FRegionRecord& Record = Pair.Value;
+		if (!Record.WorldBounds.IsValid || !Record.WorldBounds.Intersect(Bounds))
 		{
-			MarkDirty(Pair.Value);
+			continue;
 		}
+		if (HasCurrentPathMesh(Record))
+		{
+			Invalidated.Add(Pair.Key);
+		}
+		MarkDirty(Record);
+	}
+	for (const FCustomNavRegionKey& Key : Invalidated)
+	{
+		NotifyMeshInvalidated(Key);
 	}
 }
 
@@ -160,9 +172,33 @@ void UCustomNavigationWorldSubsystem::InvalidateAllInternal(EDirtyReason Reason)
 	{
 		return;
 	}
+	TArray<FCustomNavRegionKey> Invalidated;
 	for (TPair<FCustomNavRegionKey, FRegionRecord>& Pair : Regions)
 	{
+		if (HasCurrentPathMesh(Pair.Value))
+		{
+			Invalidated.Add(Pair.Key);
+		}
 		MarkDirty(Pair.Value, Reason);
+	}
+	for (const FCustomNavRegionKey& Key : Invalidated)
+	{
+		NotifyMeshInvalidated(Key);
+	}
+}
+
+bool UCustomNavigationWorldSubsystem::HasCurrentPathMesh(const FRegionRecord& Record)
+{
+	return Record.Published.IsValid() && Record.PublishedRevision == Record.DesiredRevision
+		&& Record.Published->DetourMesh.IsValid();
+}
+
+void UCustomNavigationWorldSubsystem::NotifyMeshInvalidated(const FCustomNavRegionKey Key)
+{
+	// An earlier callback in this batch may already have published a replacement.
+	if (!bClosing && !FindQueryableMesh(Key).IsValid())
+	{
+		OnRegionMeshInvalidated.Broadcast(Key);
 	}
 }
 
@@ -369,15 +405,23 @@ uint64 UCustomNavigationWorldSubsystem::RequestRegionBuild(const FCustomNavRegio
 	Record.Key = Request.Key;
 	Record.WorldBounds = Request.WorldBounds;
 	Record.Settings = Request.Settings;
+	const bool bHadCurrentMesh = HasCurrentPathMesh(Record);
 	MarkDirty(Record, EDirtyReason::Inputs);
-	return Record.DesiredRevision;
+	const uint64 Revision = Record.DesiredRevision;
+	if (bHadCurrentMesh)
+	{
+		NotifyMeshInvalidated(Request.Key);
+	}
+	return Revision;
 }
 
 void UCustomNavigationWorldSubsystem::RemoveRegion(const FCustomNavRegionKey& Key)
 {
 	check(IsInGameThread());
+	bool bHadCurrentMesh = false;
 	if (FRegionRecord* Record = Regions.Find(Key))
 	{
+		bHadCurrentMesh = HasCurrentPathMesh(*Record);
 		if (Record->RunningCancellation.IsValid())
 		{
 			Record->RunningCancellation->Cancel();
@@ -388,6 +432,10 @@ void UCustomNavigationWorldSubsystem::RemoveRegion(const FCustomNavRegionKey& Ke
 	PendingQueue.Remove(Key);
 	DeferredQueue.Remove(Key);
 	PromoteDeferred();
+	if (bHadCurrentMesh)
+	{
+		NotifyMeshInvalidated(Key);
+	}
 }
 
 FCustomNavRegionStatus UCustomNavigationWorldSubsystem::GetRegionStatus(const FCustomNavRegionKey& Key) const
@@ -750,9 +798,14 @@ void UCustomNavigationWorldSubsystem::ApplyWorldOriginShift(const FVector& Offse
 	++OriginGeneration;
 	// Regions move first. A provider callback may then request a region with bounds that are already in the new
 	// frame; those are stored as they are and never shifted a second time.
+	TArray<FCustomNavRegionKey> Invalidated;
 	for (TPair<FCustomNavRegionKey, FRegionRecord>& Pair : Regions)
 	{
 		FRegionRecord& Record = Pair.Value;
+		if (HasCurrentPathMesh(Record))
+		{
+			Invalidated.Add(Pair.Key);
+		}
 		if (Record.WorldBounds.IsValid)
 		{
 			Record.WorldBounds = Record.WorldBounds.ShiftBy(Offset);
@@ -777,6 +830,10 @@ void UCustomNavigationWorldSubsystem::ApplyWorldOriginShift(const FVector& Offse
 		{
 			Entry.Provider->ApplyWorldOriginShift(Offset);
 		}
+	}
+	for (const FCustomNavRegionKey& Key : Invalidated)
+	{
+		NotifyMeshInvalidated(Key);
 	}
 	UE_LOG(LogCustomNavigation, Log, TEXT("World origin shifted by %s: %d regions moved and rebuilding"), *Offset.ToString(), Regions.Num());
 }

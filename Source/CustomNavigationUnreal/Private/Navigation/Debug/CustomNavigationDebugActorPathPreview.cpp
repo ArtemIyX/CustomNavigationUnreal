@@ -12,6 +12,7 @@ const FColor ACustomNavigationDebugActor::PathFailedColor(230, 40, 40);
 void ACustomNavigationDebugActor::PreviewPath()
 {
 	bIsPathPreviewShown = true;
+	BindToSubsystem();
 	RefreshPathPreview();
 }
 
@@ -22,6 +23,14 @@ void ACustomNavigationDebugActor::ClearPathPreview()
 	LastPathStatus = LastPathResult.Status;
 	LastPathSummary.Reset();
 	DebugDraw->ClearPath();
+}
+
+void ACustomNavigationDebugActor::HandleRegionMeshInvalidated(const FCustomNavRegionKey& Key)
+{
+	if (Key == GetRegionKey())
+	{
+		RefreshPathPreview();
+	}
 }
 
 void ACustomNavigationDebugActor::RefreshPathPreview()

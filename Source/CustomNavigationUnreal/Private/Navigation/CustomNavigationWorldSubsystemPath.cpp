@@ -22,7 +22,10 @@ FCustomNavPathResult UCustomNavigationWorldSubsystem::FindPath(const FCustomNavP
 		return Result;
 	}
 	Result = PathQuery->FindPath(*Mesh->DetourMesh, Request);
-	Result.Revision = Mesh->Revision;
+	if (Result.Status != ECustomNavPathStatus::InvalidInput)
+	{
+		Result.Revision = Mesh->Revision;
+	}
 	return Result;
 }
 

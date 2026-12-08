@@ -79,7 +79,34 @@ bool FCustomNavPathProjectionTest::RunTest(const FString& Parameters)
 	const FVector Lift(0.0, 0.0, LiftHeight);
 
 	const FCustomNavPathRequest OnFloor = FCustomNavPathTestEnv::MakePathRequest(Key, Start, Goal);
-	FCustomNavPathTestChecks::TestCompleteRoute(*this, TEXT("Translated region"), Subsystem.FindPath(OnFloor), OnFloor);
+	const FCustomNavPathResult OnFloorResult = Subsystem.FindPath(OnFloor);
+	FCustomNavPathTestChecks::TestCompleteRoute(*this, TEXT("Translated region"), OnFloorResult, OnFloor);
+	if (OnFloorResult.HasRoute() && OnFloorResult.Waypoints.Num() >= 2)
+	{
+		constexpr double HeightOffset = 2.0;
+		constexpr double TightExtent = 1.0;
+		FCustomNavPathRequest Quantized = OnFloor;
+		Quantized.Start = OnFloorResult.Waypoints[0];
+		Quantized.Goal = OnFloorResult.Waypoints.Last();
+		Quantized.ProjectionExtent.Z = TightExtent;
+		Quantized.Start.Z += HeightOffset;
+		FCustomNavPathTestChecks::TestFailure(*this, TEXT("Start outside the exact box"), Subsystem.FindPath(Quantized),
+			ECustomNavPathStatus::StartOffMesh);
+		Quantized.Goal.Z += HeightOffset;
+		FCustomNavPathTestChecks::TestFailure(*this, TEXT("Both outside the exact box"), Subsystem.FindPath(Quantized),
+			ECustomNavPathStatus::StartOffMesh);
+		Quantized.Start.Z -= HeightOffset;
+		FCustomNavPathTestChecks::TestFailure(*this, TEXT("Goal outside the exact box"), Subsystem.FindPath(Quantized),
+			ECustomNavPathStatus::GoalOffMesh);
+		Quantized.ProjectionExtent.Z = HeightOffset;
+		const FCustomNavPathResult OnBoundary = Subsystem.FindPath(Quantized);
+		TestEqual(TEXT("Goal on the box face"), OnBoundary.Status, ECustomNavPathStatus::Complete);
+		if (OnBoundary.HasRoute())
+		{
+			TestEqual(
+				TEXT("Goal projected to the box face"), OnBoundary.Waypoints.Last(), OnFloorResult.Waypoints.Last());
+		}
+	}
 
 	const FCustomNavPathRequest LiftedStart = FCustomNavPathTestEnv::MakePathRequest(Key, Start + Lift, Goal);
 	FCustomNavPathTestChecks::TestFailure(
@@ -137,10 +164,23 @@ bool FCustomNavPathInvalidInputTest::RunTest(const FString& Parameters)
 	const FCustomNavPathRequest Valid = FCustomNavPathTestEnv::MakePathRequest(
 		Key, Center - FVector(EndpointOffset, 0.0, 0.0), Center + FVector(EndpointOffset, 0.0, 0.0));
 	FCustomNavPathTestChecks::TestCompleteRoute(*this, TEXT("Valid request"), Subsystem.FindPath(Valid), Valid);
-	FCustomNavPathRequest LargestExtent = Valid;
-	LargestExtent.ProjectionExtent = FVector(FCustomNavPathRequest::MaxProjectionExtent);
-	FCustomNavPathTestChecks::TestCompleteRoute(
-		*this, TEXT("Largest extent"), Subsystem.FindPath(LargestExtent), LargestExtent);
+	constexpr double UnrepresentableCoordinate = 1e40;
+	constexpr double DistantCoordinate = 1e15;
+	FCustomNavPathRequest Oversized = Valid;
+	Oversized.Start.X = UnrepresentableCoordinate;
+	FCustomNavPathTestChecks::TestFailure(*this, TEXT("Finite start outside float range"),
+		Subsystem.FindPath(Oversized), ECustomNavPathStatus::InvalidInput);
+	Oversized.Start.X = DistantCoordinate;
+	Oversized.Goal.Y = UnrepresentableCoordinate;
+	FCustomNavPathTestChecks::TestFailure(*this, TEXT("Finite goal outside float range"), Subsystem.FindPath(Oversized),
+		ECustomNavPathStatus::InvalidInput);
+	Oversized.Goal = Valid.Goal;
+	FCustomNavPathTestChecks::TestFailure(
+		*this, TEXT("Distant start"), Subsystem.FindPath(Oversized), ECustomNavPathStatus::StartOffMesh);
+	Oversized.Start = Valid.Start;
+	Oversized.Goal.Y = DistantCoordinate;
+	FCustomNavPathTestChecks::TestFailure(
+		*this, TEXT("Distant goal"), Subsystem.FindPath(Oversized), ECustomNavPathStatus::GoalOffMesh);
 
 	TArray<TPair<FString, FCustomNavPathRequest>> Cases;
 	Cases.Reserve(NumInvalidCases);
@@ -184,6 +224,46 @@ bool FCustomNavPathInvalidInputTest::RunTest(const FString& Parameters)
 		FCustomNavPathTestChecks::TestFailure(
 			*this, Case.Key, Subsystem.FindPath(Case.Value), ECustomNavPathStatus::InvalidInput);
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavPathCompactProjectionTest, "CustomNavigation.Path.CompactProjection", FCustomNavPathTestEnv::Flags)
+
+bool FCustomNavPathCompactProjectionTest::RunTest(const FString& Parameters)
+{
+	constexpr double HalfTileSize = 50.0;
+	constexpr double HalfTileHeight = 20.0;
+	constexpr double HalfFloorSize = 40.0;
+	constexpr double EndpointOffset = 20.0;
+	FCustomNavPathTestEnv Env(*this);
+	if (!Env.Init())
+	{
+		return false;
+	}
+	Env.GetProvider().AddPlane(FVector::ZeroVector, FVector2D(HalfFloorSize));
+	FCustomNavRegionRequest Region;
+	Region.Key = FCustomNavRegionKey(TEXT("CompactProjection"), TEXT("Default"));
+	Region.WorldBounds = FBox::BuildAABB(FVector::ZeroVector, FVector(HalfTileSize, HalfTileSize, HalfTileHeight));
+	Region.Settings.CellSize = 1.0f;
+	Region.Settings.CellHeight = 1.0f;
+	Region.Settings.AgentRadius = 2.0f;
+	Region.Settings.AgentHeight = 12.0f;
+	Region.Settings.AgentMaxClimb = 2.0f;
+	Region.Settings.bBuildDetailMesh = false;
+	UCustomNavigationWorldSubsystem& Subsystem = Env.GetSubsystem();
+	const uint64 Revision = Subsystem.RequestRegionBuild(Region);
+	Env.BuildUntilIdle();
+	if (!TestTrue(TEXT("Compact region published"), Subsystem.GetPublishedRegion(Region.Key).IsValid()))
+	{
+		return false;
+	}
+	FCustomNavPathRequest Request = FCustomNavPathTestEnv::MakePathRequest(
+		Region.Key, FVector(-EndpointOffset, 0.0, 0.0), FVector(EndpointOffset, 0.0, 0.0));
+	Request.ProjectionExtent = FVector(FCustomNavPathRequest::MaxProjectionExtent);
+	const FCustomNavPathResult Result = Subsystem.FindPath(Request);
+	FCustomNavPathTestChecks::TestCompleteRoute(*this, TEXT("Compact region with maximum extent"), Result, Request);
+	TestEqual(TEXT("Compact region revision"), Result.Revision, Revision);
 	return true;
 }
 

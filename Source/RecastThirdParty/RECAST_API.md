@@ -123,7 +123,7 @@ Each `rcAlloc*` has a matching `rcFree*`. They return `nullptr` on out-of-memory
 
 ## Detour (runtime navmesh and queries)
 
-`CustomNavigationUnreal` builds one single-tile navmesh per region on the worker (`FCustomNavDetourMeshBuilder`) and searches it on the game thread (`FCustomNavPathQuery`, behind `UCustomNavigationWorldSubsystem::FindPath`). Typical single-tile setup:
+`CustomNavigationUnreal` builds one single-tile navmesh per region on the worker (`FCustomNavDetourMeshBuilder`) and searches it on the game thread (`FCustomNavPathQuery`, behind `UCustomNavigationWorldSubsystem::FindPath`). Endpoint projection uses the vendored `findNearestPolyInTile` entry point to traverse the published tile's BV tree directly and check projected points against the original box. Typical single-tile setup:
 
 ```cpp
 // 1. Fill the create params from rcPolyMesh + rcPolyMeshDetail (vertices in Recast space).

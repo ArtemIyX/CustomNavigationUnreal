@@ -6,7 +6,6 @@
 #include "Navigation/CustomNavigationPathRequest.h"
 #include "Navigation/CustomNavigationPathResult.h"
 #include "Navigation/Internal/CustomNavigationDetourMesh.h"
-#include "Navigation/Internal/CustomNavigationSnapshot.h"
 
 THIRD_PARTY_INCLUDES_START
 #include "Detour/DetourNavMesh.h"
@@ -31,13 +30,19 @@ FCustomNavPathResult FCustomNavPathQuery::FindPath(
 {
 	check(Request.IsValid());
 	FCustomNavPathResult Result;
-	if (!PrepareQuery(Mesh, Request.Limits.MaxSearchNodes))
+	FCustomNavPathQueryState State;
+	if (!FillState(Mesh, Request, State))
+	{
+		Result.Status = ECustomNavPathStatus::InvalidInput;
+		return Result;
+	}
+	if (!ensure(State.Tile != nullptr && State.Tile->header != nullptr)
+		|| !PrepareQuery(Mesh, Request.Limits.MaxSearchNodes))
 	{
 		Result.Status = ECustomNavPathStatus::QueryFailed;
 		return Result;
 	}
-	FCustomNavPathQueryState State;
-	FillState(Mesh, Request, State);
+	State.Query = Query.Get();
 	Result.Status = RunSteps(State, Result.Waypoints);
 	return Result;
 }
@@ -67,19 +72,35 @@ bool FCustomNavPathQuery::HasLargerNodePool(const int32 MaxSearchNodes) const
 	return NodePool != nullptr && NodePool->getMaxNodes() > MaxSearchNodes;
 }
 
-void FCustomNavPathQuery::FillState(
-	const FCustomNavDetourMesh& Mesh, const FCustomNavPathRequest& Request, FCustomNavPathQueryState& OutState) const
+bool FCustomNavPathQuery::FillState(
+	const FCustomNavDetourMesh& Mesh, const FCustomNavPathRequest& Request, FCustomNavPathQueryState& OutState)
 {
-	OutState.Query = Query.Get();
+	const dtNavMesh& NavMesh = Mesh.GetNavMesh();
+	if (ensure(NavMesh.getMaxTiles() == 1))
+	{
+		OutState.Tile = NavMesh.getTile(0);
+	}
 	OutState.Filter.setIncludeFlags(FCustomNavDetourMesh::WalkablePolyFlag);
 	OutState.Origin = Mesh.GetOrigin();
 	OutState.Limits = Request.Limits;
-	// An extent is a size, not a position: it only swaps to the Y-up axis order, without the origin offset.
 	const FVector& Extent = Request.ProjectionExtent;
-	OutState.Extent =
-		FVector3f(static_cast<float>(Extent.X), static_cast<float>(Extent.Z), static_cast<float>(Extent.Y));
-	OutState.Start.Requested = CustomNavigation::WorldToRecast(Request.Start, OutState.Origin);
-	OutState.Goal.Requested = CustomNavigation::WorldToRecast(Request.Goal, OutState.Origin);
+	OutState.Extent = FVector(Extent.X, Extent.Z, Extent.Y);
+	return ConvertEndpoint(Request.Start, OutState.Origin, OutState.Start.Requested)
+		&& ConvertEndpoint(Request.Goal, OutState.Origin, OutState.Goal.Requested);
+}
+
+bool FCustomNavPathQuery::ConvertEndpoint(const FVector& World, const FVector& Origin, FVector& OutLocal)
+{
+	const double X = World.X - Origin.X;
+	const double Y = World.Y - Origin.Y;
+	const double Z = World.Z - Origin.Z;
+	constexpr double MaxCoordinate = TNumericLimits<float>::Max();
+	if (!(FMath::Abs(X) <= MaxCoordinate && FMath::Abs(Y) <= MaxCoordinate && FMath::Abs(Z) <= MaxCoordinate))
+	{
+		return false;
+	}
+	OutLocal = FVector(X, Z, Y);
+	return true;
 }
 
 ECustomNavPathStatus FCustomNavPathQuery::RunSteps(FCustomNavPathQueryState& State, TArray<FVector>& OutWaypoints)
@@ -120,7 +141,9 @@ ECustomNavPathStatus FCustomNavPathQuery::ProjectEndpoints(FCustomNavPathQuerySt
 
 bool FCustomNavPathQuery::ProjectEndpoint(const FCustomNavPathQueryState& State, FCustomNavPathEndpoint& Endpoint)
 {
-	const dtStatus Status = State.Query->findNearestPoly(
-		&Endpoint.Requested.X, &State.Extent.X, &State.Filter, &Endpoint.Ref, &Endpoint.Projected.X);
+	const double Center[] = {Endpoint.Requested.X, Endpoint.Requested.Y, Endpoint.Requested.Z};
+	const double Extent[] = {State.Extent.X, State.Extent.Y, State.Extent.Z};
+	const dtStatus Status = State.Query->findNearestPolyInTile(
+		State.Tile, Center, Extent, &State.Filter, &Endpoint.Ref, &Endpoint.Projected.X);
 	return dtStatusSucceed(Status);
 }

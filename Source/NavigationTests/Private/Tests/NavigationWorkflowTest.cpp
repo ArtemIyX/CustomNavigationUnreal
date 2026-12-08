@@ -134,3 +134,71 @@ bool FDetourNavigationWorkflowTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Excluded polygon is not returned"), FilteredRef == 0);
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDetourStrictProjectionTest, "CustomNavigation.Workflow.Detour.StrictProjection",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FDetourStrictProjectionTest::RunTest(const FString& Parameters)
+{
+	const uint16 Vertices[] = {0, 0, 0, 0, 0, 4, 4, 0, 4, 4, 0, 0, 4, 1, 0, 4, 1, 4, 8, 1, 4, 8, 1, 0};
+	constexpr uint16 NoNeighbor = 0xffff;
+	const uint16 Polygons[] = {0, 1, 2, 3, NoNeighbor, NoNeighbor, NoNeighbor, NoNeighbor, 4, 5, 6, 7, NoNeighbor,
+		NoNeighbor, NoNeighbor, NoNeighbor};
+	const uint16 Flags[] = {1, 1};
+	const uint8 Areas[UE_ARRAY_COUNT(Flags)] = {};
+	dtNavMeshCreateParams Params{};
+	Params.verts = Vertices;
+	Params.vertCount = UE_ARRAY_COUNT(Vertices) / 3;
+	Params.polys = Polygons;
+	Params.polyFlags = Flags;
+	Params.polyAreas = Areas;
+	Params.polyCount = UE_ARRAY_COUNT(Flags);
+	Params.nvp = 4;
+	Params.bmax[0] = 8.0f;
+	Params.bmax[1] = 4.0f;
+	Params.bmax[2] = 4.0f;
+	Params.cs = 1.0f;
+	Params.ch = 1.0f;
+	Params.walkableClimb = 1.0f;
+	Params.buildBvTree = true;
+
+	uint8* Data = nullptr;
+	int32 DataSize = 0;
+	if (!TestTrue(TEXT("Create projection tile"), dtCreateNavMeshData(&Params, &Data, &DataSize)))
+	{
+		return false;
+	}
+	dtNavMesh Mesh;
+	if (!TestTrue(TEXT("Initialize projection mesh"), dtStatusSucceed(Mesh.init(Data, DataSize, DT_TILE_FREE_DATA))))
+	{
+		dtFree(Data);
+		return false;
+	}
+	dtNavMeshQuery Query;
+	constexpr int32 NodeLimit = 8;
+	if (!TestTrue(TEXT("Initialize projection query"), dtStatusSucceed(Query.init(&Mesh, NodeLimit))))
+	{
+		return false;
+	}
+
+	const dtNavMesh& ReadOnlyMesh = Mesh;
+	const dtMeshTile* Tile = ReadOnlyMesh.getTile(0);
+	const dtPolyRef LowPoly = Mesh.getPolyRefBase(Tile);
+	const dtPolyRef HighPoly = LowPoly | 1;
+	const float Center[] = {3.5f, 1.0f, 2.0f};
+	const float Extents[] = {1.0f, 0.25f, 0.5f};
+	const dtQueryFilter Filter;
+	dtPolyRef Ref = 0;
+	TestTrue(TEXT("Legacy projection succeeds"),
+		dtStatusSucceed(Query.findNearestPoly(Center, Extents, &Filter, &Ref, nullptr)));
+	TestEqual(TEXT("Legacy scoring prefers the polygon outside the box"), Ref, LowPoly);
+
+	const double ExactCenter[] = {Center[0], Center[1], Center[2]};
+	const double ExactExtents[] = {Extents[0], Extents[1], Extents[2]};
+	float Point[3] = {};
+	TestTrue(TEXT("Strict projection succeeds"),
+		dtStatusSucceed(Query.findNearestPolyInTile(Tile, ExactCenter, ExactExtents, &Filter, &Ref, Point)));
+	TestEqual(TEXT("Strict projection chooses the eligible polygon"), Ref, HighPoly);
+	TestEqual(TEXT("Strict projection hits the eligible polygon height"), Point[1], 1.0f);
+	return true;
+}

@@ -92,7 +92,6 @@ bool FCustomNavPathLimitsTest::RunTest(const FString& Parameters)
 	FCustomNavPathTestChecks::TestCompleteRoute(*this, TEXT("Default limits"), Complete, Unlimited);
 	const int32 NumWaypoints = Complete.Waypoints.Num();
 
-	// Running out of nodes after reaching the goal keeps the route, so the search has to need more polygons than nodes.
 	// The queries above used the default node limit, so this also checks that a smaller limit is honoured afterwards.
 	const double FarCorner = FarCornerScale * FCustomNavPathTestEnv::SceneHalfSize;
 	FCustomNavPathRequest Request = FCustomNavPathTestEnv::MakePathRequest(

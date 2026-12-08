@@ -44,8 +44,9 @@ private:
 	/** Binds the query to Mesh with a node pool of exactly MaxSearchNodes; a larger pool from an earlier query is dropped. */
 	[[nodiscard]] bool PrepareQuery(const FCustomNavDetourMesh& Mesh, int32 MaxSearchNodes);
 	[[nodiscard]] bool HasLargerNodePool(int32 MaxSearchNodes) const;
-	void FillState(const FCustomNavDetourMesh& Mesh, const FCustomNavPathRequest& Request,
-		FCustomNavPathQueryState& OutState) const;
+	[[nodiscard]] static bool FillState(
+		const FCustomNavDetourMesh& Mesh, const FCustomNavPathRequest& Request, FCustomNavPathQueryState& OutState);
+	[[nodiscard]] static bool ConvertEndpoint(const FVector& World, const FVector& Origin, FVector& OutLocal);
 
 	/** Each step returns None when the query goes on, or the final status. */
 	[[nodiscard]] static ECustomNavPathStatus RunSteps(FCustomNavPathQueryState& State, TArray<FVector>& OutWaypoints);

@@ -211,6 +211,7 @@ private:
 	void UnbindFromSubsystem();
 	void RefreshTestScene(UCustomNavigationWorldSubsystem& Subsystem);
 	void HandleRegionBuildFinished(const FCustomNavRegionKey& Key, const FCustomNavRegionStatus& Status);
+	void HandleRegionMeshInvalidated(const FCustomNavRegionKey& Key);
 	bool ShouldAutoBuildInEditor() const;
 	void RefreshBoxSources(UCustomNavigationWorldSubsystem& Subsystem);
 	/** Drops runtime boxes that were destroyed; the provider still reports their last bounds. */
@@ -243,6 +244,7 @@ private:
 
 	TWeakObjectPtr<UCustomNavigationWorldSubsystem> BoundSubsystem;
 	FDelegateHandle BuildFinishedHandle;
+	FDelegateHandle MeshInvalidatedHandle;
 	TSharedPtr<FCustomNavHardcodedGeometryProvider> TestSceneProvider;
 	FCustomNavGeometryProviderHandle TestSceneHandle;
 	FBox TestSceneBounds = FBox(ForceInit);

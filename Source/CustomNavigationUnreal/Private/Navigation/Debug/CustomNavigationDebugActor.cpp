@@ -50,6 +50,8 @@ UCustomNavigationWorldSubsystem* ACustomNavigationDebugActor::BindToSubsystem()
 		UnbindFromSubsystem();
 		BoundSubsystem = Subsystem;
 		BuildFinishedHandle = Subsystem->OnRegionBuildFinished.AddUObject(this, &ACustomNavigationDebugActor::HandleRegionBuildFinished);
+		MeshInvalidatedHandle = Subsystem->OnRegionMeshInvalidated.AddUObject(
+			this, &ACustomNavigationDebugActor::HandleRegionMeshInvalidated);
 	}
 	return Subsystem;
 }
@@ -61,6 +63,7 @@ void ACustomNavigationDebugActor::UnbindFromSubsystem()
 		if (!Subsystem->IsClosing())
 		{
 			Subsystem->OnRegionBuildFinished.Remove(BuildFinishedHandle);
+			Subsystem->OnRegionMeshInvalidated.Remove(MeshInvalidatedHandle);
 			if (TestSceneHandle.IsValid())
 			{
 				Subsystem->UnregisterGeometryProvider(TestSceneHandle);
@@ -75,6 +78,7 @@ void ACustomNavigationDebugActor::UnbindFromSubsystem()
 	}
 	BoundSubsystem.Reset();
 	BuildFinishedHandle.Reset();
+	MeshInvalidatedHandle.Reset();
 	TestSceneHandle.Reset();
 	TestSceneProvider.Reset();
 	TestSceneBounds = FBox(ForceInit);
@@ -144,7 +148,8 @@ void ACustomNavigationDebugActor::BuildNavigation()
 	}
 
 	const FCustomNavRegionKey Key = GetRegionKey();
-	if (RequestedKey.RegionId != NAME_None && RequestedKey != Key)
+	const bool bHasNewKey = RequestedKey != Key;
+	if (RequestedKey.RegionId != NAME_None && bHasNewKey)
 	{
 		Subsystem->RemoveRegion(RequestedKey);
 		DebugDraw->SetMesh(nullptr);
@@ -172,6 +177,10 @@ void ACustomNavigationDebugActor::BuildNavigation()
 			DebugDraw->SetMesh(Existing);
 		}
 	}
+	if (bHasNewKey)
+	{
+		RefreshPathPreview();
+	}
 }
 
 void ACustomNavigationDebugActor::ClearNavigation()
@@ -186,6 +195,10 @@ void ACustomNavigationDebugActor::HandleRegionBuildFinished(const FCustomNavRegi
 {
 	if (Key != RequestedKey)
 	{
+		if (Key == GetRegionKey())
+		{
+			RefreshPathPreview();
+		}
 		return;
 	}
 	UCustomNavigationWorldSubsystem* Subsystem = BoundSubsystem.Get();
@@ -201,7 +214,10 @@ void ACustomNavigationDebugActor::HandleRegionBuildFinished(const FCustomNavRegi
 	                                   Status.LastDiagnostics.ErrorCount,
 	                                   FirstError ? TEXT(" | ") : TEXT(""),
 	                                   FirstError ? *FirstError->ToString() : TEXT(""));
-	RefreshPathPreview();
+	if (Key == GetRegionKey())
+	{
+		RefreshPathPreview();
+	}
 }
 
 void ACustomNavigationDebugActor::BeginPlay()

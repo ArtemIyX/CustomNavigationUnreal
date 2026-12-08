@@ -329,6 +329,11 @@ public:
 							 const dtQueryFilter* filter,
 							 dtPolyRef* nearestRef, float* nearestPt) const;
 
+	/// Searches a populated tile owned by this query's navmesh. Only projected points inside
+	/// the original box are eligible. On a miss nearestRef is zero and nearestPt is unchanged.
+	dtStatus findNearestPolyInTile(const dtMeshTile* tile, const double* center, const double* halfExtents,
+								  const dtQueryFilter* filter, dtPolyRef* nearestRef, float* nearestPt) const;
+
 	/// Finds the polygon nearest to the specified center point.
 	/// [opt] means the specified parameter can be a null pointer, in that case the output parameter will not be set.
 	/// 

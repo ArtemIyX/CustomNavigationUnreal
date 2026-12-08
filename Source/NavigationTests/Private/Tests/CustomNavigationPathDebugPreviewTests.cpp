@@ -37,7 +37,7 @@ bool FCustomNavPathDebugPreviewTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	const UCustomNavigationWorldSubsystem& Subsystem = Env.GetSubsystem();
+	UCustomNavigationWorldSubsystem& Subsystem = Env.GetSubsystem();
 	const UCustomNavigationDebugComponent& DebugDraw = *Actor->GetDebugDrawComponent();
 	const FCustomNavRegionKey Key = Actor->GetRegionKey();
 	// The endpoints are relative to the actor, which stands at the origin; the route is expected on the floor.
@@ -69,6 +69,43 @@ bool FCustomNavPathDebugPreviewTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("After the build: drawn waypoints"), DebugDraw.GetPath()->Waypoints == First.Waypoints);
 	}
 
+	Subsystem.InvalidateGeometry(Blocker.ShiftBy(FVector(100000.0, 0.0, 0.0)));
+	TestEqual(
+		TEXT("Unrelated invalidation preserves the preview"), Actor->GetLastPathResult().Revision, First.Revision);
+	Subsystem.InvalidateGeometry(Blocker);
+	FCustomNavPathTestChecks::TestFailure(
+		*this, TEXT("Pending replacement"), Actor->GetLastPathResult(), ECustomNavPathStatus::MeshUnavailable);
+	TestEqual(
+		TEXT("Pending replacement: status property"), Actor->LastPathStatus, ECustomNavPathStatus::MeshUnavailable);
+	TestTrue(
+		TEXT("Pending replacement: summary"), Actor->LastPathSummary.Contains(TEXT("MeshUnavailable | revision 0")));
+	if (TestTrue(TEXT("Pending replacement: endpoints drawn"), DebugDraw.GetPath().IsSet()))
+	{
+		TestEqual(TEXT("Pending replacement: no drawn route"), DebugDraw.GetPath()->Waypoints.Num(), 0);
+	}
+	Env.BuildUntilIdle();
+	const FCustomNavPathResult AfterInvalidation = Actor->GetLastPathResult();
+	FCustomNavPathTestChecks::TestCompleteRoute(*this, TEXT("Replacement preview"), AfterInvalidation, FloorRequest);
+	TestTrue(TEXT("Replacement preview: newer revision"), AfterInvalidation.Revision > First.Revision);
+
+	const FVector WorldOffset(10000.0, 0.0, 0.0);
+	Actor->ApplyWorldOffset(WorldOffset, true);
+	Subsystem.ApplyWorldOriginShift(WorldOffset);
+	FCustomNavPathTestChecks::TestFailure(
+		*this, TEXT("After world origin shift"), Actor->GetLastPathResult(), ECustomNavPathStatus::MeshUnavailable);
+	if (TestTrue(TEXT("Origin shift: endpoints drawn"), DebugDraw.GetPath().IsSet()))
+	{
+		TestEqual(TEXT("Origin shift: no drawn route"), DebugDraw.GetPath()->Waypoints.Num(), 0);
+		TestEqual(
+			TEXT("Origin shift: start moved"), DebugDraw.GetPath()->RequestedStart, Actor->PathStart + WorldOffset);
+	}
+	Env.BuildUntilIdle();
+	FCustomNavPathRequest ShiftedRequest = FloorRequest;
+	ShiftedRequest.Start += WorldOffset;
+	ShiftedRequest.Goal += WorldOffset;
+	FCustomNavPathTestChecks::TestCompleteRoute(
+		*this, TEXT("Preview in the new frame"), Actor->GetLastPathResult(), ShiftedRequest);
+
 	// A goal out of reach of the navmesh fails, and the failure replaces the drawn route.
 	const FVector Goal = Actor->PathGoal;
 	Actor->PathGoal.Z += GoalLift;
@@ -85,7 +122,7 @@ bool FCustomNavPathDebugPreviewTest::RunTest(const FString& Parameters)
 	Actor->Settings.bBuildDetailMesh = false;
 	Env.BuildDebugActor(*Actor);
 	const FCustomNavPathResult Rebuilt = Actor->GetLastPathResult();
-	FCustomNavPathTestChecks::TestCompleteRoute(*this, TEXT("After the rebuild"), Rebuilt, FloorRequest);
+	FCustomNavPathTestChecks::TestCompleteRoute(*this, TEXT("After the rebuild"), Rebuilt, ShiftedRequest);
 	TestTrue(TEXT("After the rebuild: newer revision"), Rebuilt.Revision > First.Revision);
 	TestEqual(TEXT("After the rebuild: published revision"), Rebuilt.Revision,
 		Subsystem.GetRegionStatus(Key).PublishedRevision);

@@ -178,11 +178,11 @@ UE_LOG(LogTemp, Log, TEXT("%s on revision %llu"), *UEnum::GetValueAsString(Resul
 |---|---|
 | `Complete` | The route reaches the goal's projection onto the navmesh. |
 | `Partial` | The goal cannot be reached. The route ends at the reachable navmesh point closest to it. |
-| `InvalidInput` | No region id, a non-finite start, goal or extent, an extent component ≤ 0 or above `FCustomNavPathRequest::MaxProjectionExtent` (100000 cm), or limits out of range (`MaxSearchNodes` 4..65535, buffers 1..65535). |
+| `InvalidInput` | No region id, a non-finite start, goal or extent, an endpoint outside the selected mesh's local float range, an extent component ≤ 0 or above `FCustomNavPathRequest::MaxProjectionExtent` (100000 cm), or limits out of range (`MaxSearchNodes` 4..65535, buffers 1..65535). |
 | `MeshUnavailable` | The region has no current navmesh for this agent profile (see the rules below). |
 | `StartOffMesh` | No walkable polygon within `ProjectionExtent` of the start. Checked first, so both endpoints off the mesh report this. |
 | `GoalOffMesh` | No walkable polygon within `ProjectionExtent` of the goal. |
-| `QueryLimitExceeded` | The search ran out of nodes before it reached the goal, or the route needs more corridor polygons or waypoints than the limits allow. |
+| `QueryLimitExceeded` | The search ran out of nodes, or the route needs more corridor polygons or waypoints than the limits allow. |
 | `QueryFailed` | Detour reported an unexpected failure. |
 
 Rules:
@@ -190,7 +190,6 @@ Rules:
 - **Only the current mesh is searched**: the one `GetPublishedRegion(Key)` returns, built for the region's desired revision. Before the first publication, while a replacement is pending or building, after a failed rebuild, after `RemoveRegion` and after a world origin shift the result is `MeshUnavailable`. A stale mesh (`bAllowStale`) is never searched, because a route on it could cross geometry that has appeared since. Obsolete results are discarded before publication, so they are never searchable either. Once the replacement is published, queries use it.
 - `Result.Revision` is the revision of the searched mesh. It is 0 only for `InvalidInput` and `MeshUnavailable`, where no mesh was used.
 - Only `Complete` and `Partial` come with waypoints. Every other status has an empty `Waypoints` array, never a cut route.
-- Running out of search nodes after the goal was reached keeps the route, because it only costs optimality. Running out before is `QueryLimitExceeded`, not `Partial`.
 - All walkable areas cost the same (Detour's default filter). There are no area costs or off-mesh links yet.
 - A held `FCustomNavRegionMeshPtr` keeps its Detour navmesh alive, but `FindPath` always looks the mesh up by key.
 

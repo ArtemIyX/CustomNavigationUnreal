@@ -25,10 +25,8 @@ ECustomNavPathStatus FCustomNavPathQuery::FindCorridor(FCustomNavPathQueryState&
 	}
 	State.Corridor.SetNum(CorridorSize);
 	State.bIsPartial = dtStatusDetail(Status, DT_PARTIAL_RESULT);
-	// A cut corridor, or a search that gave up before reaching the goal, says nothing about whether the goal is
-	// reachable. Running out of nodes after reaching the goal only costs optimality, so that route is kept.
 	const bool bIsCorridorCut = dtStatusDetail(Status, DT_BUFFER_TOO_SMALL);
-	const bool bIsSearchCut = State.bIsPartial && dtStatusDetail(Status, DT_OUT_OF_NODES);
+	const bool bIsSearchCut = dtStatusDetail(Status, DT_OUT_OF_NODES);
 	if (bIsCorridorCut || bIsSearchCut)
 	{
 		return ECustomNavPathStatus::QueryLimitExceeded;

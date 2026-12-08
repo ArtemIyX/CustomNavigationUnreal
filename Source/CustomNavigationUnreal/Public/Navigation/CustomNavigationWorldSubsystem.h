@@ -30,6 +30,7 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavBuildExecutor
 };
 
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnCustomNavRegionBuildFinished, const FCustomNavRegionKey& /*Key*/, const FCustomNavRegionStatus& /*Status*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnCustomNavRegionMeshInvalidated, const FCustomNavRegionKey& /*Key*/);
 
 /**
  * Per-world coordinator of custom (Recast) navmesh builds. Separate from Unreal's own navigation system.
@@ -144,6 +145,8 @@ public:
 
 	/** Fired on the game thread after a build of the region finished (published, failed or rejected). Not fired for discarded completions. */
 	FOnCustomNavRegionBuildFinished OnRegionBuildFinished;
+	/** Fired on the game thread after a queryable mesh becomes unavailable. */
+	FOnCustomNavRegionMeshInvalidated OnRegionMeshInvalidated;
 
 	// --- Test hooks ---
 
@@ -217,6 +220,8 @@ private:
 	bool HasUndrainedResults() const;
 	void OnBuildCompleted(FCustomNavBuildResult&& Result);
 	void MarkDirty(FRegionRecord& Record, EDirtyReason Reason = EDirtyReason::Geometry);
+	[[nodiscard]] static bool HasCurrentPathMesh(const FRegionRecord& Record);
+	void NotifyMeshInvalidated(FCustomNavRegionKey Key);
 	void InvalidateAllInternal(EDirtyReason Reason);
 	void OnWorldOriginShifted(UWorld* InWorld, FIntVector OldOrigin, FIntVector NewOrigin);
 	void EnqueuePending(const FCustomNavRegionKey& Key);

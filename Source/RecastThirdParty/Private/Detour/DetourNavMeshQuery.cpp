@@ -627,14 +627,18 @@ class dtFindNearestPolyQuery : public dtPolyQuery
 {
 	const dtNavMeshQuery* m_query;
 	const float* m_center;
+	const double* m_exactCenter;
+	const double* m_halfExtents;
 	float m_nearestDistanceSqr;
 	dtPolyRef m_nearestRef;
 	float m_nearestPoint[3];
 	bool m_overPoly;
 
 public:
-	dtFindNearestPolyQuery(const dtNavMeshQuery* query, const float* center)
-		: m_query(query), m_center(center), m_nearestDistanceSqr(FLT_MAX), m_nearestRef(0), m_nearestPoint(), m_overPoly(false)
+	dtFindNearestPolyQuery(const dtNavMeshQuery* query, const float* center,
+						  const double* exactCenter = nullptr, const double* halfExtents = nullptr)
+		: m_query(query), m_center(center), m_exactCenter(exactCenter), m_halfExtents(halfExtents),
+		  m_nearestDistanceSqr(FLT_MAX), m_nearestRef(0), m_nearestPoint(), m_overPoly(false)
 	{
 	}
 
@@ -644,10 +648,26 @@ public:
 	const float* nearestPoint() const { return m_nearestPoint; }
 	bool isOverPoly() const { return m_overPoly; }
 
+	bool isWithinExtents(const float* point) const
+	{
+		if (!m_halfExtents)
+		{
+			return true;
+		}
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			const double delta = point[axis] - m_exactCenter[axis];
+			if (!(delta >= -m_halfExtents[axis] && delta <= m_halfExtents[axis]))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
 	void process(const dtMeshTile* tile, dtPoly** polys, dtPolyRef* refs, int count)
 	{
 		dtIgnoreUnused(polys);
-
 		for (int i = 0; i < count; ++i)
 		{
 			dtPolyRef ref = refs[i];
@@ -655,7 +675,11 @@ public:
 			float diff[3];
 			bool posOverPoly = false;
 			float d;
-			m_query->closestPointOnPoly(ref, m_center, closestPtPoly, &posOverPoly);
+			if (dtStatusFailed(m_query->closestPointOnPoly(ref, m_center, closestPtPoly, &posOverPoly))
+				|| !isWithinExtents(closestPtPoly))
+			{
+				continue;
+			}
 
 			// If a point is directly over a polygon and closer than
 			// climb height, favor that instead of straight line nearest point.
@@ -729,6 +753,48 @@ dtStatus dtNavMeshQuery::findNearestPoly(const float* center, const float* halfE
 			*isOverPoly = query.isOverPoly();
 	}
 	
+	return DT_SUCCESS;
+}
+
+dtStatus dtNavMeshQuery::findNearestPolyInTile(const dtMeshTile* tile, const double* center,
+											 const double* halfExtents, const dtQueryFilter* filter,
+											 dtPolyRef* nearestRef, float* nearestPt) const
+{
+	if (!m_nav || !tile || !tile->header || !center || !halfExtents || !filter || !nearestRef)
+	{
+		return DT_FAILURE | DT_INVALID_PARAM;
+	}
+
+	float queryCenter[3], bmin[3], bmax[3];
+	const dtMeshHeader& header = *tile->header;
+	*nearestRef = 0;
+	for (int axis = 0; axis < 3; ++axis)
+	{
+		if (!(center[axis] >= -FLT_MAX && center[axis] <= FLT_MAX)
+			|| !(halfExtents[axis] >= 0.0 && halfExtents[axis] <= FLT_MAX))
+		{
+			return DT_FAILURE | DT_INVALID_PARAM;
+		}
+
+		const double min = center[axis] - halfExtents[axis];
+		const double max = center[axis] + halfExtents[axis];
+		// Detail heights can differ from the base mesh bounds. The projected point checks the exact height.
+		if (axis != 1 && (min > header.bmax[axis] || max < header.bmin[axis]))
+		{
+			return DT_SUCCESS;
+		}
+		queryCenter[axis] = static_cast<float>(center[axis]);
+		bmin[axis] = static_cast<float>(dtMax(min, static_cast<double>(-FLT_MAX)));
+		bmax[axis] = static_cast<float>(dtMin(max, static_cast<double>(FLT_MAX)));
+	}
+
+	dtFindNearestPolyQuery query(this, queryCenter, center, halfExtents);
+	queryPolygonsInTile(tile, bmin, bmax, filter, &query);
+	*nearestRef = query.nearestRef();
+	if (nearestPt && *nearestRef)
+	{
+		dtVcopy(nearestPt, query.nearestPoint());
+	}
 	return DT_SUCCESS;
 }
 
