@@ -16,9 +16,10 @@ ECustomNavPathStatus FCustomNavPathQuery::FindCorridor(FCustomNavPathQueryState&
 {
 	State.Corridor.SetNumUninitialized(State.Limits.MaxCorridorPolygons);
 	int32 CorridorSize = 0;
-	const dtStatus Status =
-		State.Query->findPath(State.Start.Ref, State.Goal.Ref, &State.Start.Projected.X, &State.Goal.Projected.X,
-			&State.Filter, State.Corridor.GetData(), &CorridorSize, State.Limits.MaxCorridorPolygons);
+	State.RouteEnd = State.Goal.Projected;
+	const dtStatus Status = State.Query->findPathToClosestReachable(State.Start.Ref, State.Goal.Ref,
+		&State.Start.Projected.X, &State.Goal.Projected.X, &State.Filter, State.Corridor.GetData(), &CorridorSize,
+		State.Limits.MaxCorridorPolygons, &State.RouteEnd.X);
 	if (dtStatusFailed(Status) || CorridorSize <= 0)
 	{
 		return ECustomNavPathStatus::QueryFailed;
@@ -30,22 +31,6 @@ ECustomNavPathStatus FCustomNavPathQuery::FindCorridor(FCustomNavPathQueryState&
 	if (bIsCorridorCut || bIsSearchCut)
 	{
 		return ECustomNavPathStatus::QueryLimitExceeded;
-	}
-	return FindRouteEnd(State);
-}
-
-ECustomNavPathStatus FCustomNavPathQuery::FindRouteEnd(FCustomNavPathQueryState& State)
-{
-	if (!State.bIsPartial)
-	{
-		State.RouteEnd = State.Goal.Projected;
-		return ECustomNavPathStatus::None;
-	}
-	const dtStatus Status =
-		State.Query->closestPointOnPoly(State.Corridor.Last(), &State.Goal.Projected.X, &State.RouteEnd.X, nullptr);
-	if (dtStatusFailed(Status))
-	{
-		return ECustomNavPathStatus::QueryFailed;
 	}
 	return ECustomNavPathStatus::None;
 }

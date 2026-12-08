@@ -177,7 +177,7 @@ UE_LOG(LogTemp, Log, TEXT("%s on revision %llu"), *UEnum::GetValueAsString(Resul
 | Status | Meaning |
 |---|---|
 | `Complete` | The route reaches the goal's projection onto the navmesh. |
-| `Partial` | The goal cannot be reached. The route ends at the reachable navmesh point closest to it. |
+| `Partial` | The goal cannot be reached. The route ends at the reachable navmesh point closest to the projected goal. |
 | `InvalidInput` | No region id, a non-finite start, goal or extent, an endpoint outside the selected mesh's local float range, an extent component ≤ 0 or above `FCustomNavPathRequest::MaxProjectionExtent` (100000 cm), or limits out of range (`MaxSearchNodes` 4..65535, buffers 1..65535). |
 | `MeshUnavailable` | The region has no current navmesh for this agent profile (see the rules below). |
 | `StartOffMesh` | No walkable polygon within `ProjectionExtent` of the start. Checked first, so both endpoints off the mesh report this. |
@@ -191,6 +191,7 @@ Rules:
 - `Result.Revision` is the revision of the searched mesh. It is 0 only for `InvalidInput` and `MeshUnavailable`, where no mesh was used.
 - Only `Complete` and `Partial` come with waypoints. Every other status has an empty `Waypoints` array, never a cut route.
 - All walkable areas cost the same (Detour's default filter). There are no area costs or off-mesh links yet.
+- A region can contain up to 32,767 Detour polygons. Larger builds report `OutputTooLarge` without publishing a queryable tile.
 - A held `FCustomNavRegionMeshPtr` keeps its Detour navmesh alive, but `FindPath` always looks the mesh up by key.
 
 ## Writing a provider

@@ -19,6 +19,14 @@ FCustomNavDetourMeshPtr FCustomNavDetourMeshBuilder::Build(
 	check(Input.PolyMesh != nullptr);
 	check(Input.Settings != nullptr);
 	const rcPolyMesh& PolyMesh = *Input.PolyMesh;
+	if (PolyMesh.npolys > DT_MAX_TILE_POLYS)
+	{
+		Diagnostics.Error(ECustomNavDiagnosticCode::OutputTooLarge, StageName,
+			FString::Printf(
+				TEXT("%d polygons exceed Detour's %d-polygon tile limit; increase MaxVertsPerPoly or split the region"),
+				PolyMesh.npolys, DT_MAX_TILE_POLYS));
+		return nullptr;
+	}
 	const TArray<FPolyFlags> PolyFlags = MakePolyFlags(PolyMesh);
 	dtNavMeshCreateParams Params{};
 	FillCreateParams(Input, PolyFlags, Params);

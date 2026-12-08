@@ -104,4 +104,71 @@ bool FCustomNavReachedGoalNodeLimitTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCustomNavClosestPartialEndpointTest, "CustomNavigation.Path.ClosestPartialEndpoint",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCustomNavClosestPartialEndpointTest::RunTest(const FString& Parameters)
+{
+	const uint16 Vertices[] = {0, 0, 0, 0, 0, 100, 100, 0, 100, 100, 0, 0, 300, 0, 100, 300, 0, 0, 310, 0, 80, 310, 0,
+		100, 330, 0, 100, 330, 0, 80};
+	constexpr uint16 NoNeighbor = 0xffff;
+	const uint16 Polygons[] = {0, 1, 2, 3, NoNeighbor, NoNeighbor, 1, NoNeighbor, 3, 2, 4, 5, 0, NoNeighbor, NoNeighbor,
+		NoNeighbor, 6, 7, 8, 9, NoNeighbor, NoNeighbor, NoNeighbor, NoNeighbor};
+	constexpr uint16 Walkable = FCustomNavDetourMesh::WalkablePolyFlag;
+	const uint16 Flags[] = {Walkable, Walkable, Walkable};
+	const uint8 Areas[UE_ARRAY_COUNT(Flags)] = {};
+	dtNavMeshCreateParams Params{};
+	Params.verts = Vertices;
+	Params.vertCount = UE_ARRAY_COUNT(Vertices) / 3;
+	Params.polys = Polygons;
+	Params.polyFlags = Flags;
+	Params.polyAreas = Areas;
+	Params.polyCount = UE_ARRAY_COUNT(Flags);
+	Params.nvp = 4;
+	Params.bmax[0] = 330.0f;
+	Params.bmax[1] = 4.0f;
+	Params.bmax[2] = 100.0f;
+	Params.cs = 1.0f;
+	Params.ch = 1.0f;
+	Params.buildBvTree = true;
+
+	uint8* Data = nullptr;
+	int32 DataSize = 0;
+	if (!TestTrue(TEXT("Create tile with a disconnected goal"), dtCreateNavMeshData(&Params, &Data, &DataSize)))
+	{
+		return false;
+	}
+	TUniquePtr<uint8, FCustomNavDetourTileDataDeleter> TileData(Data);
+	FCustomNavDetourMesh::FNavMeshPtr NavMesh(dtAllocNavMesh());
+	if (!TestTrue(TEXT("Initialize tile with a disconnected goal"),
+			NavMesh.IsValid() && dtStatusSucceed(NavMesh->init(TileData.Get(), DataSize, DT_TILE_FREE_DATA))))
+	{
+		return false;
+	}
+	static_cast<void>(TileData.Release());
+	const FCustomNavDetourMesh Mesh(MoveTemp(NavMesh), FVector::ZeroVector, DataSize);
+
+	// The first portal midpoint (100, 50) is farther from the goal than the start.
+	FCustomNavPathRequest Request;
+	Request.Key = FCustomNavRegionKey(TEXT("ClosestPartialEndpoint"), TEXT("Default"));
+	Request.Start = FVector(99.0, 90.0, 0.0);
+	Request.Goal = FVector(320.0, 90.0, 0.0);
+	Request.ProjectionExtent = FVector(1.0);
+	FCustomNavPathQuery Query;
+	const FCustomNavPathResult Partial = Query.FindPath(Mesh, Request);
+	TestEqual(TEXT("Disconnected goal produces a partial route"), Partial.Status, ECustomNavPathStatus::Partial);
+	if (TestTrue(TEXT("Partial route has a destination"), !Partial.Waypoints.IsEmpty()))
+	{
+		TestEqual(TEXT("Partial route enters the closer reachable polygon"), Partial.Waypoints.Last(),
+			FVector(300.0, 90.0, 0.0));
+	}
+
+	Request.Limits.MaxCorridorPolygons = 1;
+	const FCustomNavPathResult Limited = Query.FindPath(Mesh, Request);
+	TestEqual(TEXT("Closest partial corridor still honors its limit"), Limited.Status,
+		ECustomNavPathStatus::QueryLimitExceeded);
+	TestTrue(TEXT("Limited route has no waypoints"), Limited.Waypoints.IsEmpty());
+	return true;
+}
+
 #endif

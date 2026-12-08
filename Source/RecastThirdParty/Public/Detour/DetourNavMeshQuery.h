@@ -196,6 +196,13 @@ public:
 					  const dtQueryFilter* filter,
 					  dtPolyRef* path, int* pathCount, const int maxPath) const;
 
+	/// Like findPath, but a completed search with an unreachable goal selects the closest
+	/// reachable ground surface point and writes it to partialEnd.
+	dtStatus findPathToClosestReachable(dtPolyRef startRef, dtPolyRef endRef,
+									   const float* startPos, const float* endPos,
+									   const dtQueryFilter* filter, dtPolyRef* path, int* pathCount,
+									   int maxPath, float* partialEnd) const;
+
 	/// Finds the straight path from the start to the end position within the polygon corridor.
 	///  @param[in]		startPos			Path start position. [(x, y, z)]
 	///  @param[in]		endPos				Path end position. [(x, y, z)]
@@ -565,6 +572,10 @@ private:
 
 	// Gets the path leading to the specified end node.
 	dtStatus getPathToNode(struct dtNode* endNode, dtPolyRef* path, int* pathCount, int maxPath) const;
+	dtStatus findPathImpl(dtPolyRef startRef, dtPolyRef endRef, const float* startPos, const float* endPos,
+						  const dtQueryFilter* filter, dtPolyRef* path, int* pathCount, int maxPath,
+						  float* partialEnd) const;
+	struct dtNode* findClosestReachableNode(const float* goal, float* closest) const;
 	
 	const dtNavMesh* m_nav;				///< Pointer to navmesh data.
 

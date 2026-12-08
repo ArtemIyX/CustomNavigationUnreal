@@ -24,6 +24,9 @@
 
 CUSTOMNAV_RECAST_BEGIN
 
+/// Detour's one-based internal adjacency indices reserve the high bit for external links.
+static constexpr int DT_MAX_TILE_POLYS = (1 << 15) - 1;
+
 
 /// Represents the source data used to build an navigation mesh tile.
 /// @ingroup detour

@@ -54,7 +54,6 @@ private:
 	/** False when Detour fails; an endpoint off the navmesh succeeds with Ref left at 0. */
 	[[nodiscard]] static bool ProjectEndpoint(const FCustomNavPathQueryState& State, FCustomNavPathEndpoint& Endpoint);
 	[[nodiscard]] static ECustomNavPathStatus FindCorridor(FCustomNavPathQueryState& State);
-	[[nodiscard]] static ECustomNavPathStatus FindRouteEnd(FCustomNavPathQueryState& State);
 	[[nodiscard]] static ECustomNavPathStatus FindWaypoints(
 		const FCustomNavPathQueryState& State, TArray<FVector>& OutWaypoints);
 

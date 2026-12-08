@@ -288,8 +288,10 @@ bool dtCreateNavMeshData(dtNavMeshCreateParams* params, unsigned char** outData,
 		return false;
 	if (!params->vertCount || !params->verts)
 		return false;
-	if (!params->polyCount || !params->polys)
+	if (params->polyCount <= 0 || params->polyCount > DT_MAX_TILE_POLYS || !params->polys)
+	{
 		return false;
+	}
 
 	const int nvp = params->nvp;
 	

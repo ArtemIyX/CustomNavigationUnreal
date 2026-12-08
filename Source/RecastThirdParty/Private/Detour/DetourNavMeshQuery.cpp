@@ -22,6 +22,7 @@
 #include <string.h>
 #include "DetourNavMesh.h"
 #include "DetourNode.h"
+#include "DetourPolySurface.h"
 #include "DetourCommon.h"
 #include "DetourMath.h"
 #include "DetourAlloc.h"
@@ -668,7 +669,6 @@ public:
 
 	void process(const dtMeshTile* tile, dtPoly** polys, dtPolyRef* refs, int count)
 	{
-		dtIgnoreUnused(polys);
 		for (int i = 0; i < count; ++i)
 		{
 			dtPolyRef ref = refs[i];
@@ -676,10 +676,18 @@ public:
 			float diff[3];
 			bool posOverPoly = false;
 			float d;
-			if (dtStatusFailed(m_query->closestPointOnPoly(ref, m_center, closestPtPoly, &posOverPoly))
-				|| !isWithinExtents(closestPtPoly))
+			if (dtStatusFailed(m_query->closestPointOnPoly(ref, m_center, closestPtPoly, &posOverPoly)))
 			{
 				continue;
+			}
+			if (!isWithinExtents(closestPtPoly))
+			{
+				if (!dtPolySurface::closestPointInBox(*tile, *polys[i], m_exactCenter, m_halfExtents, closestPtPoly)
+					|| !isWithinExtents(closestPtPoly))
+				{
+					continue;
+				}
+				posOverPoly = false;
 			}
 
 			// If a point is directly over a polygon and closer than
@@ -1039,6 +1047,25 @@ dtStatus dtNavMeshQuery::findPath(dtPolyRef startRef, dtPolyRef endRef,
 								  const dtQueryFilter* filter,
 								  dtPolyRef* path, int* pathCount, const int maxPath) const
 {
+	return findPathImpl(startRef, endRef, startPos, endPos, filter, path, pathCount, maxPath, nullptr);
+}
+
+dtStatus dtNavMeshQuery::findPathToClosestReachable(dtPolyRef startRef, dtPolyRef endRef,
+												   const float* startPos, const float* endPos,
+												   const dtQueryFilter* filter, dtPolyRef* path, int* pathCount,
+												   const int maxPath, float* partialEnd) const
+{
+	if (!partialEnd)
+	{
+		return DT_FAILURE | DT_INVALID_PARAM;
+	}
+	return findPathImpl(startRef, endRef, startPos, endPos, filter, path, pathCount, maxPath, partialEnd);
+}
+
+dtStatus dtNavMeshQuery::findPathImpl(dtPolyRef startRef, dtPolyRef endRef, const float* startPos, const float* endPos,
+									 const dtQueryFilter* filter, dtPolyRef* path, int* pathCount,
+									 const int maxPath, float* partialEnd) const
+{
 	dtAssert(m_nav);
 	dtAssert(m_nodePool);
 	dtAssert(m_openList);
@@ -1217,6 +1244,14 @@ dtStatus dtNavMeshQuery::findPath(dtPolyRef startRef, dtPolyRef endRef,
 		}
 	}
 
+	if (partialEnd && !outOfNodes && lastBestNode->id != endRef)
+	{
+		lastBestNode = findClosestReachableNode(endPos, partialEnd);
+		if (!lastBestNode)
+		{
+			return DT_FAILURE | DT_INVALID_PARAM;
+		}
+	}
 	dtStatus status = getPathToNode(lastBestNode, path, pathCount, maxPath);
 
 	if (lastBestNode->id != endRef)
@@ -1226,6 +1261,37 @@ dtStatus dtNavMeshQuery::findPath(dtPolyRef startRef, dtPolyRef endRef,
 		status |= DT_OUT_OF_NODES;
 	
 	return status;
+}
+
+dtNode* dtNavMeshQuery::findClosestReachableNode(const float* goal, float* closest) const
+{
+	dtNode* best = nullptr;
+	double bestDistance = DBL_MAX;
+	const int count = m_nodePool->getNodeCount();
+	for (int i = 1; i <= count; ++i)
+	{
+		dtNode* node = m_nodePool->getNodeAtIdx(i);
+		if (!(node->flags & DT_NODE_CLOSED))
+		{
+			continue;
+		}
+		const dtMeshTile* tile = nullptr;
+		const dtPoly* poly = nullptr;
+		m_nav->getTileAndPolyByRefUnsafe(node->id, &tile, &poly);
+		float point[3];
+		if (!dtPolySurface::closestPoint(*tile, *poly, goal, point))
+		{
+			continue;
+		}
+		const double distance = dtPolySurface::distanceSquared(point, goal);
+		if (distance < bestDistance)
+		{
+			best = node;
+			bestDistance = distance;
+			dtVcopy(closest, point);
+		}
+	}
+	return best;
 }
 
 dtStatus dtNavMeshQuery::getPathToNode(dtNode* endNode, dtPolyRef* path, int* pathCount, int maxPath) const

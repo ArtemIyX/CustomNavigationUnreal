@@ -209,3 +209,138 @@ bool FDetourStrictProjectionTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Maximum tile width retains the containing polygon"), Ref, HighPoly);
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDetourClippedProjectionTest, "CustomNavigation.Workflow.Detour.ClippedProjection",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FDetourClippedProjectionTest::RunTest(const FString& Parameters)
+{
+	const uint16 Vertices[] = {0, 0, 20, 20, 0, 20, 20, 0, 0};
+	constexpr uint16 NoNeighbor = 0xffff;
+	const uint16 Polygons[] = {0, 1, 2, NoNeighbor, NoNeighbor, NoNeighbor};
+	const uint16 Flags[] = {1};
+	const uint8 Areas[] = {0};
+	dtNavMeshCreateParams Params{};
+	Params.verts = Vertices;
+	Params.vertCount = 3;
+	Params.polys = Polygons;
+	Params.polyFlags = Flags;
+	Params.polyAreas = Areas;
+	Params.polyCount = 1;
+	Params.nvp = 3;
+	Params.bmax[0] = 20.0f;
+	Params.bmax[1] = 2.0f;
+	Params.bmax[2] = 20.0f;
+	Params.cs = 1.0f;
+	Params.ch = 1.0f;
+	Params.buildBvTree = true;
+
+	uint8* Data = nullptr;
+	int32 DataSize = 0;
+	if (!TestTrue(TEXT("Create diagonal projection tile"), dtCreateNavMeshData(&Params, &Data, &DataSize)))
+	{
+		return false;
+	}
+	dtNavMesh Mesh;
+	if (!TestTrue(
+			TEXT("Initialize diagonal projection tile"), dtStatusSucceed(Mesh.init(Data, DataSize, DT_TILE_FREE_DATA))))
+	{
+		dtFree(Data);
+		return false;
+	}
+	const dtNavMesh& ReadOnlyMesh = Mesh;
+	const dtMeshTile* Tile = ReadOnlyMesh.getTile(0);
+	dtNavMeshQuery Query;
+	constexpr int32 NodeLimit = 8;
+	if (!TestTrue(TEXT("Initialize diagonal projection query"), dtStatusSucceed(Query.init(&Mesh, NodeLimit))))
+	{
+		return false;
+	}
+
+	const double Center[] = {8.0, 0.0, 8.0};
+	const double Overlapping[] = {1.0, 1.0, 4.0};
+	const double Touching[] = {1.0, 1.0, 3.0};
+	const double Disjoint[] = {1.0, 1.0, 2.0};
+	const dtQueryFilter Filter;
+	dtPolyRef Ref = 0;
+	float Point[3] = {};
+	TestTrue(TEXT("Diagonal overlap query succeeds"),
+		dtStatusSucceed(Query.findNearestPolyInTile(Tile, Center, Overlapping, &Filter, &Ref, Point)));
+	TestEqual(TEXT("Diagonal overlap finds a polygon"), Ref, ReadOnlyMesh.getPolyRefBase(Tile));
+	TestEqual(TEXT("Diagonal overlap projects to the closest in-box point"), FVector(Point[0], Point[1], Point[2]),
+		FVector(9.0, 0.0, 11.0));
+
+	TestTrue(TEXT("Corner-touch query succeeds"),
+		dtStatusSucceed(Query.findNearestPolyInTile(Tile, Center, Touching, &Filter, &Ref, Point)));
+	TestEqual(TEXT("Corner-touch finds a polygon"), Ref, ReadOnlyMesh.getPolyRefBase(Tile));
+	TestTrue(TEXT("Disjoint box query succeeds"),
+		dtStatusSucceed(Query.findNearestPolyInTile(Tile, Center, Disjoint, &Filter, &Ref, Point)));
+	TestEqual(TEXT("Disjoint box has no projection"), Ref, dtPolyRef(0));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDetourTileAdjacencyLimitTest, "CustomNavigation.Workflow.Detour.TileAdjacencyLimit",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FDetourTileAdjacencyLimitTest::RunTest(const FString& Parameters)
+{
+	constexpr int32 LastEncodableCount = 32767;
+	constexpr int32 FirstUnencodableCount = LastEncodableCount + 1;
+	constexpr int32 VertsPerPoly = 3;
+	constexpr int32 PolyStride = 2 * VertsPerPoly;
+	constexpr uint16 NoNeighbor = 0xffff;
+	const uint16 Vertices[] = {0, 0, 0, 0, 0, 2, 2, 0, 0};
+	TArray<uint16> Polygons;
+	Polygons.Init(NoNeighbor, FirstUnencodableCount * PolyStride);
+	for (int32 Index = 0; Index < FirstUnencodableCount; ++Index)
+	{
+		uint16* Poly = &Polygons[Index * PolyStride];
+		Poly[0] = 0;
+		Poly[1] = 1;
+		Poly[2] = 2;
+	}
+	Polygons[VertsPerPoly] = LastEncodableCount - 1;
+	TArray<uint16> Flags;
+	Flags.Init(1, FirstUnencodableCount);
+	TArray<uint8> Areas;
+	Areas.Init(0, FirstUnencodableCount);
+	dtNavMeshCreateParams Params{};
+	Params.verts = Vertices;
+	Params.vertCount = VertsPerPoly;
+	Params.polys = Polygons.GetData();
+	Params.polyFlags = Flags.GetData();
+	Params.polyAreas = Areas.GetData();
+	Params.polyCount = LastEncodableCount;
+	Params.nvp = VertsPerPoly;
+	Params.bmax[0] = 2.0f;
+	Params.bmax[1] = 2.0f;
+	Params.bmax[2] = 2.0f;
+	Params.cs = 1.0f;
+	Params.ch = 1.0f;
+
+	uint8* Data = nullptr;
+	int32 DataSize = 0;
+	if (!TestTrue(TEXT("Last encodable polygon count fits"), dtCreateNavMeshData(&Params, &Data, &DataSize)))
+	{
+		return false;
+	}
+	dtNavMesh Mesh;
+	if (!TestTrue(TEXT("Initialize tile at capacity"), dtStatusSucceed(Mesh.init(Data, DataSize, DT_TILE_FREE_DATA))))
+	{
+		dtFree(Data);
+		return false;
+	}
+	const dtNavMesh& ReadOnlyMesh = Mesh;
+	const dtMeshTile* Tile = ReadOnlyMesh.getTile(0);
+	TestEqual(TEXT("Highest internal link keeps its one-based index"), static_cast<int32>(Tile->polys[0].neis[0]),
+		LastEncodableCount);
+
+	Polygons[VertsPerPoly] = LastEncodableCount;
+	Params.polyCount = FirstUnencodableCount;
+	Data = nullptr;
+	DataSize = 0;
+	const bool bIsCreated = dtCreateNavMeshData(&Params, &Data, &DataSize);
+	TestFalse(TEXT("First unencodable polygon count is rejected"), bIsCreated);
+	dtFree(Data);
+	return true;
+}
