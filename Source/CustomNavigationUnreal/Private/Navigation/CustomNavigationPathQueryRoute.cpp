@@ -55,10 +55,67 @@ ECustomNavPathStatus FCustomNavPathQuery::FindWaypoints(
 	{
 		return ECustomNavPathStatus::QueryLimitExceeded;
 	}
-	OutWaypoints.Reserve(PointCount);
-	for (int32 PointIndex = 0; PointIndex < PointCount; ++PointIndex)
+	if (!WriteWaypoints(State, TConstArrayView<FVector3f>(Points.GetData(), PointCount), OutWaypoints))
 	{
-		OutWaypoints.Add(CustomNavigation::RecastToWorld(Points[PointIndex], State.Origin));
+		return ECustomNavPathStatus::QueryLimitExceeded;
 	}
 	return State.bIsPartial ? ECustomNavPathStatus::Partial : ECustomNavPathStatus::Complete;
+}
+
+bool FCustomNavPathQuery::WriteWaypoints(
+	const FCustomNavPathQueryState& State, const TConstArrayView<FVector3f> Points, TArray<FVector>& OutWaypoints)
+{
+	const FVector& ExactStart = State.Start.PreciseProjected;
+	const FVector ExactEnd = State.bIsPartial ? FVector(State.RouteEnd) : State.Goal.PreciseProjected;
+	const bool bHasPreciseStart = ExactStart != FVector(State.Start.Projected);
+	const bool bHasPreciseGoal = !State.bIsPartial && ExactEnd != FVector(State.Goal.Projected);
+	const FVector StartWorld = State.Origin + FVector(ExactStart.X, ExactStart.Z, ExactStart.Y);
+	const FVector EndWorld = State.Origin + FVector(ExactEnd.X, ExactEnd.Z, ExactEnd.Y);
+	if (Points.Num() == 1 && State.Corridor.Num() == 1 && (bHasPreciseStart || bHasPreciseGoal))
+	{
+		// The funnel may merge distinct endpoints into one float point. On one
+		// convex polygon the exact endpoints can be joined directly.
+		if (StartWorld != EndWorld && State.Limits.MaxWaypoints < 2)
+		{
+			return false;
+		}
+		OutWaypoints.Add(StartWorld);
+		if (StartWorld != EndWorld)
+		{
+			OutWaypoints.Add(EndWorld);
+		}
+		return true;
+	}
+
+	// Keep the funnel's anchors when a precise point differs from its float
+	// proxy, so each endpoint is joined to a point on the same polygon.
+	const bool bAddStart = bHasPreciseStart && ExactStart != FVector(Points[0]);
+	const bool bAddEndAnchor =
+		(bHasPreciseGoal || (bHasPreciseStart && Points.Num() == 1)) && Points.Last() != State.RouteEnd;
+	const FVector3f& LastAnchor = bAddEndAnchor ? State.RouteEnd : Points.Last();
+	const bool bAddEnd = bHasPreciseGoal && ExactEnd != FVector(LastAnchor);
+	const int32 WaypointCount = Points.Num() + bAddStart + bAddEndAnchor + bAddEnd;
+	if (WaypointCount > State.Limits.MaxWaypoints)
+	{
+		return false;
+	}
+
+	OutWaypoints.Reserve(WaypointCount);
+	if (bAddStart)
+	{
+		OutWaypoints.Add(StartWorld);
+	}
+	for (const FVector3f& Point : Points)
+	{
+		OutWaypoints.Add(CustomNavigation::RecastToWorld(Point, State.Origin));
+	}
+	if (bAddEndAnchor)
+	{
+		OutWaypoints.Add(CustomNavigation::RecastToWorld(LastAnchor, State.Origin));
+	}
+	if (bAddEnd)
+	{
+		OutWaypoints.Add(EndWorld);
+	}
+	return true;
 }

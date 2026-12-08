@@ -56,6 +56,8 @@ private:
 	[[nodiscard]] static ECustomNavPathStatus FindCorridor(FCustomNavPathQueryState& State);
 	[[nodiscard]] static ECustomNavPathStatus FindWaypoints(
 		const FCustomNavPathQueryState& State, TArray<FVector>& OutWaypoints);
+	[[nodiscard]] static bool WriteWaypoints(
+		const FCustomNavPathQueryState& State, TConstArrayView<FVector3f> Points, TArray<FVector>& OutWaypoints);
 
 	FQueryPtr Query;
 };

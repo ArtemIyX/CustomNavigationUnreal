@@ -171,4 +171,95 @@ bool FCustomNavClosestPartialEndpointTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCustomNavSubFloatProjectionTest, "CustomNavigation.Path.SubFloatProjection",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCustomNavSubFloatProjectionTest::RunTest(const FString& Parameters)
+{
+	// Two flat islands leave enough room for both the tiny-box endpoints and their routing anchors.
+	const uint16 Vertices[] = {
+		32760, 0, 0, 32760, 0, 20, 32800, 0, 20, 32800, 0, 0, 32760, 0, 25, 32760, 0, 35, 32800, 0, 35, 32800, 0, 25};
+	constexpr uint16 NoNeighbor = 0xffff;
+	const uint16 Polygons[] = {0, 1, 2, 3, NoNeighbor, NoNeighbor, NoNeighbor, NoNeighbor, 4, 5, 6, 7, NoNeighbor,
+		NoNeighbor, NoNeighbor, NoNeighbor};
+	constexpr uint16 Walkable = FCustomNavDetourMesh::WalkablePolyFlag;
+	const uint16 Flags[] = {Walkable, Walkable};
+	const uint8 Areas[UE_ARRAY_COUNT(Flags)] = {};
+	dtNavMeshCreateParams Params{};
+	Params.verts = Vertices;
+	Params.vertCount = UE_ARRAY_COUNT(Vertices) / 3;
+	Params.polys = Polygons;
+	Params.polyFlags = Flags;
+	Params.polyAreas = Areas;
+	Params.polyCount = UE_ARRAY_COUNT(Flags);
+	Params.nvp = 4;
+	Params.bmax[0] = 32800.0f;
+	Params.bmax[1] = 4.0f;
+	Params.bmax[2] = 35.0f;
+	Params.cs = 1.0f;
+	Params.ch = 1.0f;
+	Params.buildBvTree = true;
+
+	uint8* Data = nullptr;
+	int32 DataSize = 0;
+	if (!TestTrue(TEXT("Create tile for sub-float projection"), dtCreateNavMeshData(&Params, &Data, &DataSize)))
+	{
+		return false;
+	}
+	TUniquePtr<uint8, FCustomNavDetourTileDataDeleter> TileData(Data);
+	FCustomNavDetourMesh::FNavMeshPtr NavMesh(dtAllocNavMesh());
+	if (!TestTrue(TEXT("Initialize tile for sub-float projection"),
+			NavMesh.IsValid() && dtStatusSucceed(NavMesh->init(TileData.Get(), DataSize, DT_TILE_FREE_DATA))))
+	{
+		return false;
+	}
+	static_cast<void>(TileData.Release());
+	const FCustomNavDetourMesh Mesh(MoveTemp(NavMesh), FVector::ZeroVector, DataSize);
+
+	constexpr double SubFloatX = 32768.001953125;
+	constexpr double SameFloatX = 32768.0015;
+	constexpr double TinyHalfExtent = 0.001;
+	FCustomNavPathRequest Request;
+	Request.Key = FCustomNavRegionKey(TEXT("SubFloatProjection"), TEXT("Default"));
+	Request.Start = FVector(SubFloatX, 10.0, 0.0);
+	Request.Goal = FVector(SubFloatX + 10.0, 10.0, 0.0);
+	Request.ProjectionExtent = FVector(TinyHalfExtent);
+	FCustomNavPathQuery Query;
+	const FCustomNavPathResult Complete = Query.FindPath(Mesh, Request);
+	TestEqual(TEXT("Sub-float start and goal project"), Complete.Status, ECustomNavPathStatus::Complete);
+	if (TestTrue(TEXT("Complete route contains both endpoints"), Complete.Waypoints.Num() >= 2))
+	{
+		TestTrue(TEXT("First waypoint retains the exact projected start"), Complete.Waypoints[0] == Request.Start);
+		TestTrue(TEXT("Last waypoint retains the exact projected goal"), Complete.Waypoints.Last() == Request.Goal);
+	}
+
+	Request.Goal.X = SameFloatX;
+	TestEqual(TEXT("Distinct exact endpoints round to the same float"), static_cast<float>(SubFloatX),
+		static_cast<float>(SameFloatX));
+	Request.Limits.MaxWaypoints = 1;
+	const FCustomNavPathResult Limited = Query.FindPath(Mesh, Request);
+	TestEqual(TEXT("Limit counts the two exact endpoints"), Limited.Status, ECustomNavPathStatus::QueryLimitExceeded);
+	TestTrue(TEXT("Limited route publishes no waypoints"), Limited.Waypoints.IsEmpty());
+	Request.Limits.MaxWaypoints = 2;
+	const FCustomNavPathResult Collapsed = Query.FindPath(Mesh, Request);
+	TestEqual(TEXT("Two waypoints fit the collapsed route"), Collapsed.Status, ECustomNavPathStatus::Complete);
+	if (TestEqual(TEXT("Collapsed route includes distinct endpoints"), Collapsed.Waypoints.Num(), 2))
+	{
+		TestTrue(TEXT("Collapsed start retains precision"), Collapsed.Waypoints[0] == Request.Start);
+		TestTrue(TEXT("Collapsed goal retains precision"), Collapsed.Waypoints[1] == Request.Goal);
+	}
+
+	Request.Goal.Y = 30.0;
+	Request.Limits = FCustomNavPathLimits();
+	const FCustomNavPathResult Partial = Query.FindPath(Mesh, Request);
+	TestEqual(
+		TEXT("Sub-float goal on another island yields a partial route"), Partial.Status, ECustomNavPathStatus::Partial);
+	if (TestTrue(TEXT("Partial route includes the reachable endpoint"), Partial.Waypoints.Num() >= 2))
+	{
+		TestTrue(TEXT("Partial start retains precision"), Partial.Waypoints[0] == Request.Start);
+		TestEqual(TEXT("Partial route stays on the start island"), Partial.Waypoints.Last().Y, 20.0);
+	}
+	return true;
+}
+
 #endif

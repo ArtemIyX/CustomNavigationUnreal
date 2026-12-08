@@ -341,6 +341,11 @@ public:
 	dtStatus findNearestPolyInTile(const dtMeshTile* tile, const double* center, const double* halfExtents,
 								  const dtQueryFilter* filter, dtPolyRef* nearestRef, float* nearestPt) const;
 
+	/// Preserves a double-precision surface hit when the box contains no float projection.
+	/// routePt is a float routing anchor on the selected polygon and may be outside the box.
+	dtStatus findNearestPolyInTilePrecise(const dtMeshTile* tile, const double* center, const double* halfExtents,
+		const dtQueryFilter* filter, dtPolyRef* nearestRef, double* nearestPt, float* routePt) const;
+
 	/// Finds the polygon nearest to the specified center point.
 	/// [opt] means the specified parameter can be a null pointer, in that case the output parameter will not be set.
 	/// 
@@ -542,7 +547,10 @@ private:
 	// Explicitly disabled copy constructor and copy assignment operator
 	dtNavMeshQuery(const dtNavMeshQuery&);
 	dtNavMeshQuery& operator=(const dtNavMeshQuery&);
-	
+
+	dtStatus findNearestPolyInTileImpl(const dtMeshTile* tile, const double* center, const double* halfExtents,
+		const dtQueryFilter* filter, dtPolyRef* nearestRef, float* routePt, double* precisePt) const;
+
 	/// Queries polygons within a tile.
 	void queryPolygonsInTile(const dtMeshTile* tile, const float* qmin, const float* qmax,
 							 const dtQueryFilter* filter, dtPolyQuery* query) const;

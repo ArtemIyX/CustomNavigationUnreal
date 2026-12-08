@@ -143,7 +143,16 @@ bool FCustomNavPathQuery::ProjectEndpoint(const FCustomNavPathQueryState& State,
 {
 	const double Center[] = {Endpoint.Requested.X, Endpoint.Requested.Y, Endpoint.Requested.Z};
 	const double Extent[] = {State.Extent.X, State.Extent.Y, State.Extent.Z};
-	const dtStatus Status = State.Query->findNearestPolyInTile(
-		State.Tile, Center, Extent, &State.Filter, &Endpoint.Ref, &Endpoint.Projected.X);
-	return dtStatusSucceed(Status);
+	double PrecisePoint[3] = {};
+	const dtStatus Status = State.Query->findNearestPolyInTilePrecise(
+		State.Tile, Center, Extent, &State.Filter, &Endpoint.Ref, PrecisePoint, &Endpoint.Projected.X);
+	if (dtStatusFailed(Status))
+	{
+		return false;
+	}
+	if (Endpoint.Ref)
+	{
+		Endpoint.PreciseProjected = FVector(PrecisePoint[0], PrecisePoint[1], PrecisePoint[2]);
+	}
+	return true;
 }

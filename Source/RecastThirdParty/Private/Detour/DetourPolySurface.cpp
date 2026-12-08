@@ -29,6 +29,7 @@ struct dtPolySurface::Search
 	Point point;
 	double distance = DBL_MAX;
 	bool clipped = false;
+	bool roundToFloat = true;
 
 	bool contains(const Point& candidate) const;
 	void consider(const Point& candidate, const Triangle& triangle);
@@ -42,6 +43,12 @@ struct dtPolySurface::Search
 };
 
 bool dtPolySurface::containsPointXZ(const dtMeshTile& tile, const dtPoly& poly, const float* point)
+{
+	const double exact[]{point[0], point[1], point[2]};
+	return containsPointXZ(tile, poly, exact);
+}
+
+bool dtPolySurface::containsPointXZ(const dtMeshTile& tile, const dtPoly& poly, const double* point)
 {
 	bool inside = false;
 	for (int i = 0, prev = poly.vertCount - 1; i < poly.vertCount; prev = i++)
@@ -143,7 +150,7 @@ bool dtPolySurface::Search::contains(const Point& candidate) const
 void dtPolySurface::Search::consider(const Point& candidate, const Triangle& triangle)
 {
 	Point selected = candidate;
-	if (clipped)
+	if (clipped && roundToFloat)
 	{
 		selected = {
 			static_cast<float>(candidate[0]), static_cast<float>(candidate[1]), static_cast<float>(candidate[2])};
@@ -184,6 +191,10 @@ void dtPolySurface::Search::consider(const Point& candidate, const Triangle& tri
 		}
 	}
 
+	if (clipped && !contains(selected))
+	{
+		return;
+	}
 	const Point delta = subtract(selected, center);
 	const double candidateDistance = dot(delta, delta);
 	if (candidateDistance < distance)
@@ -299,9 +310,12 @@ bool dtPolySurface::searchPoly(const dtMeshTile& tile, const dtPoly& poly, Searc
 	{
 		return false;
 	}
-	for (int axis = 0; axis < 3; ++axis)
+	if (closest)
 	{
-		closest[axis] = static_cast<float>(search.point[axis]);
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			closest[axis] = static_cast<float>(search.point[axis]);
+		}
 	}
 	return true;
 }
@@ -342,6 +356,29 @@ bool dtPolySurface::closestPointInBox(
 		search.bmax[axis] = upper;
 	}
 	return searchPoly(tile, poly, search, closest);
+}
+
+bool dtPolySurface::closestPointInBoxExact(
+	const dtMeshTile& tile, const dtPoly& poly, const double* center, const double* halfExtents, double* closest)
+{
+	Search search{};
+	search.clipped = true;
+	search.roundToFloat = false;
+	for (int axis = 0; axis < 3; ++axis)
+	{
+		search.center[axis] = center[axis];
+		search.bmin[axis] = center[axis] - halfExtents[axis];
+		search.bmax[axis] = center[axis] + halfExtents[axis];
+	}
+	if (!searchPoly(tile, poly, search, nullptr))
+	{
+		return false;
+	}
+	for (int axis = 0; axis < 3; ++axis)
+	{
+		closest[axis] = search.point[axis];
+	}
+	return true;
 }
 
 CUSTOMNAV_RECAST_END
