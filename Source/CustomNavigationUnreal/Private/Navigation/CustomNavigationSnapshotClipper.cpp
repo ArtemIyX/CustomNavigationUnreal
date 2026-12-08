@@ -24,18 +24,30 @@ namespace CustomNavigationClipperPrivate
 
 	/** Squared length of the cross product below which a clipped piece counts as degenerate (area < ~0.00005 cm^2). */
 	static constexpr double DegenerateCrossSizeSquared = 1e-8;
+
+	/**
+	 * Planes closer to vertical than this (about 0.6 degrees) are left out of the height surfaces: their slope would
+	 * reach 100 cm per cm and cost float precision, and the footprint already bounds the body there.
+	 */
+	static constexpr double MinSurfaceNormalZ = 0.01;
 }
 
 FCustomNavSnapshotClipper::FCustomNavSnapshotClipper(
 	const FBox& RegionBounds, const FVector& InOrigin, const FCustomNavBuildSettings& Settings)
-	: Origin(InOrigin)
+	: ClipBounds(ComputeClipBounds(RegionBounds, Settings))
+	, Origin(InOrigin)
 {
 	using namespace CustomNavigationClipperPrivate;
-	const double HorizontalMargin = ClipMarginCells * Settings.CellSize;
-	ClipBounds = RegionBounds.ExpandBy(FVector(HorizontalMargin, HorizontalMargin, ClipMarginCells * Settings.CellHeight));
 	TrianglePoints.Reserve(NumTrianglePoints);
 	ClippedPolygon.Reserve(NumTrianglePoints + BoxClipPlanes);
 	ClipScratch.Reserve(NumTrianglePoints + BoxClipPlanes);
+}
+
+FBox FCustomNavSnapshotClipper::ComputeClipBounds(const FBox& RegionBounds, const FCustomNavBuildSettings& Settings)
+{
+	using namespace CustomNavigationClipperPrivate;
+	const double HorizontalMargin = ClipMarginCells * Settings.CellSize;
+	return RegionBounds.ExpandBy(FVector(HorizontalMargin, HorizontalMargin, ClipMarginCells * Settings.CellHeight));
 }
 
 bool FCustomNavSnapshotClipper::ToSnapshotVolume(const FCustomNavSolidVolume& Volume, FCustomNavSnapshotVolume& Out) const
@@ -75,7 +87,35 @@ bool FCustomNavSnapshotClipper::ToSnapshotVolume(const FCustomNavSolidVolume& Vo
 	Out.MinY = static_cast<float>(MinZ - Origin.Z);
 	Out.MaxY = static_cast<float>(MaxZ - Origin.Z);
 	Out.bSolidTop = Volume.bSolidTop;
+	ConvertPlanes(Volume.Planes, Origin, Out);
 	return true;
+}
+
+void FCustomNavSnapshotClipper::ConvertPlanes(
+	TConstArrayView<FPlane> Planes, const FVector& Origin, FCustomNavSnapshotVolume& Out)
+{
+	using namespace CustomNavigationClipperPrivate;
+	Out.UpperSurfaces.Reset();
+	Out.LowerSurfaces.Reset();
+	for (const FPlane& Plane : Planes)
+	{
+		const double NormalZ = Plane.Z;
+		if (FMath::Abs(NormalZ) < MinSurfaceNormalZ)
+		{
+			continue;
+		}
+		// PlaneDot(Origin + (x, z, y)) <= 0 solved for the height y; dividing by a negative NormalZ flips the bound.
+		const FVector3f Surface(static_cast<float>(-Plane.X / NormalZ), static_cast<float>(-Plane.Y / NormalZ),
+			static_cast<float>(-Plane.PlaneDot(Origin) / NormalZ));
+		if (NormalZ > 0.0)
+		{
+			Out.UpperSurfaces.Add(Surface);
+		}
+		else
+		{
+			Out.LowerSurfaces.Add(Surface);
+		}
+	}
 }
 
 void FCustomNavSnapshotClipper::AppendVertex(const FVector& World, FCustomNavBuildSnapshot& Out) const

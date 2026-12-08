@@ -11,7 +11,7 @@
 
 ACustomNavigationDebugActor::ACustomNavigationDebugActor()
 {
-	// Ticks only to poll box sources for changes (bAutoDetectBoxChanges).
+	// Ticks only to poll box and mesh sources for changes (bAutoDetectBoxChanges).
 	PrimaryActorTick.bCanEverTick = true;
 	// Enabled by UpdateTickInterval while bAutoDetectBoxChanges is on.
 	PrimaryActorTick.bStartWithTickEnabled = false;
@@ -64,6 +64,7 @@ void ACustomNavigationDebugActor::UnbindFromSubsystem()
 				Subsystem->UnregisterGeometryProvider(TestSceneHandle);
 			}
 			ReleaseBoxProvider(Subsystem);
+			ReleaseMeshProvider(Subsystem);
 			if (RequestedKey.RegionId != NAME_None)
 			{
 				Subsystem->RemoveRegion(RequestedKey);
@@ -79,6 +80,7 @@ void ACustomNavigationDebugActor::UnbindFromSubsystem()
 	TestSceneBuiltHalfSize = -1.0;
 	// Already unregistered above when the subsystem was alive; this only drops the provider.
 	ReleaseBoxProvider(nullptr);
+	ReleaseMeshProvider(nullptr);
 }
 
 void ACustomNavigationDebugActor::RefreshTestScene(UCustomNavigationWorldSubsystem& Subsystem)
@@ -149,6 +151,7 @@ void ACustomNavigationDebugActor::BuildNavigation()
 
 	RefreshTestScene(*Subsystem);
 	RefreshBoxSources(*Subsystem);
+	RefreshMeshSources(*Subsystem);
 	UpdateTickInterval();
 
 	FCustomNavRegionRequest Request;

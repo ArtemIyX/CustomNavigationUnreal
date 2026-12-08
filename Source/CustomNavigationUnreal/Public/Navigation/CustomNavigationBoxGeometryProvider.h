@@ -7,6 +7,7 @@
 #include "UObject/ObjectKey.h"
 #include "Navigation/CustomNavigationGeometryProvider.h"
 #include "Navigation/CustomNavigationBoxProviderFilter.h"
+#include "Navigation/CustomNavigationDirtyBoundsQueue.h"
 
 class AActor;
 class UBoxComponent;
@@ -103,21 +104,12 @@ private:
 		FEntry& Entry, const FBoxState& State, uint64 CurrentRevision, TArray<FBox>& OutDirtyBounds);
 	[[nodiscard]] int32 FindEntry(const UBoxComponent* Box) const;
 	void RemoveEntryAt(int32 Index);
-	void QueueDirtyBounds(const FBox& Bounds);
-	/** Queues every bounds of the array and empties it. */
-	void QueueAllDirtyBounds(TArray<FBox>& InOutBounds);
-	[[nodiscard]] static uint64 ComputeObjectId(const UBoxComponent& Box);
-
-	/** Above this many queued bounds they are merged into one box, so a provider nobody polls stays bounded. */
-	static constexpr int32 MaxQueuedBounds = 256;
-	/** The serial number takes the upper half of an object id, the object index the lower half. */
-	static constexpr uint32 ObjectIdSerialShift = 32;
 
 	FName Domain;
 	FCustomNavBoxProviderFilter Filter;
 	TArray<FEntry> Entries;
 	TMap<FObjectKey, int32> EntryIndexByKey;
 	/** Bounds of removed boxes and of changes seen by CollectGeometry, returned by the next GatherChanges. */
-	TArray<FBox> QueuedBounds;
+	FCustomNavDirtyBoundsQueue QueuedBounds;
 	bool bReportsChanges = false;
 };

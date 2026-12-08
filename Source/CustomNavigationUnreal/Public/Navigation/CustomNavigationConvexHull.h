@@ -5,7 +5,7 @@
 #include "CoreMinimal.h"
 
 /** Convex hull of a point set in the XY plane. */
-class FCustomNavConvexHull
+class CUSTOMNAVIGATIONUNREAL_API FCustomNavConvexHull
 {
 public:
 	/** Andrew's monotone chain: counter-clockwise, without collinear points. Sorts Points. */

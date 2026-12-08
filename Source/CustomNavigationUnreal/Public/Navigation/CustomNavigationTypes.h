@@ -225,6 +225,10 @@ enum class ECustomNavDiagnosticCode : uint8
 	PublishedUnderChurn,
 	/** A solid volume has fewer than 3 footprint points, a non-finite value or MaxZ below MinZ. */
 	InvalidSolidVolume,
+	/** A registered source has no usable collision (no mesh, no body setup, or none of the requested kind). */
+	CollisionUnavailable,
+	/** A source has collision elements of a kind the provider cannot convert (tapered capsules, level sets). */
+	UnsupportedCollision,
 };
 
 /** One diagnostic entry. Plain data, safe to copy between threads. */

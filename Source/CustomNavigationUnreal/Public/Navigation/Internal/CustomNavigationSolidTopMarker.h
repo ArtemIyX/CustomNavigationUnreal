@@ -16,6 +16,7 @@ struct rcCompactHeightfield;
 
 struct FCustomNavCancellation;
 struct FCustomNavSnapshotVolume;
+struct FCustomNavVolumeMarkRange;
 
 /**
  * Removes the spans of solid-top volumes from every cell their footprint overlaps with positive area. Recast's
@@ -40,9 +41,46 @@ public:
 	 */
 	[[nodiscard]] bool Mark(const FCustomNavSnapshotVolume& Volume, float MinY, float MaxY);
 
+	/**
+	 * Marks the spans inside a convex solid with height surfaces (see FCustomNavSnapshotVolume::UpperSurfaces): in each
+	 * column, those whose bottom lies between the solid's lower and upper surface there, widened by Range. Partly
+	 * covered cells are sampled inside the footprint, so a cell at its edge never takes the height of empty space.
+	 * Returns false when the build is cancelled; the volume is then only partly marked.
+	 */
+	[[nodiscard]] bool MarkSurfaces(const FCustomNavSnapshotVolume& Volume, const FCustomNavVolumeMarkRange& Range);
+
 private:
+	/** Fills Footprint from the volume, sizes the buffers and returns the footprint bounds. */
+	FBox PrepareFootprint(const FCustomNavSnapshotVolume& Volume);
+
 	/** Fills Footprint from the volume and returns its bounds. */
 	FBox ConvertFootprint(const FCustomNavSnapshotVolume& Volume);
+
+	/** Rows of cells the footprint bounds reach, within the grid. A row that only touches the top edge is left out. */
+	[[nodiscard]] FInt32Interval FindRows(const FBox& FootprintBounds) const;
+
+	/** Columns of cells the bounds reach, within the grid. */
+	[[nodiscard]] FInt32Interval FindColumns(const FBox& Bounds) const;
+
+	/** Clips the footprint to row Z into RowPolygon. Returns false when the row overlaps it by no area. */
+	[[nodiscard]] bool ClipRow(int32 Z, const FBox& FootprintBounds);
+
+	void MarkSurfaceRow(int32 Z, const FBox& FootprintBounds, const FCustomNavSnapshotVolume& Volume,
+		const FCustomNavVolumeMarkRange& Range);
+
+	/** Point of cell (X, Z) inside the footprint where the column is measured, in grid units. False if there is none. */
+	[[nodiscard]] bool FindSamplePoint(
+		int32 X, int32 Z, const FDoubleInterval& CoveredRange, bool bCoverPartialCells, FVector2D& OutPoint);
+
+	/** Span range of the solid in the column at GridPoint. False when the widened range is empty. */
+	[[nodiscard]] bool FindColumnRange(const FCustomNavSnapshotVolume& Volume, const FCustomNavVolumeMarkRange& Range,
+		const FVector2D& GridPoint, FInt32Interval& OutRange) const;
+
+	[[nodiscard]] static bool IsInsideConvex(const TArray<FVector>& Polygon, const FVector2D& Point);
+
+	[[nodiscard]] static FVector2D ComputeCentroid(const TArray<FVector>& Polygon);
+
+	[[nodiscard]] static float EvaluateSurface(const FVector3f& Surface, float X, float Z);
 
 	[[nodiscard]] int32 ToSpanY(float Y) const;
 

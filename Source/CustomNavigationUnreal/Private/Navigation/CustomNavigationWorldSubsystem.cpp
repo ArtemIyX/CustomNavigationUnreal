@@ -4,6 +4,7 @@
 #include "Navigation/Internal/CustomNavigationSnapshot.h"
 #include "Navigation/Internal/CustomNavigationRecastBuilder.h"
 #include "Navigation/CustomNavigationBuildThread.h"
+#include "Navigation/CustomNavigationSnapshotClipper.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
@@ -492,7 +493,9 @@ bool UCustomNavigationWorldSubsystem::TryStartBuild(const FCustomNavRegionKey& K
 	FCustomNavGeometryCollector Collector(Diagnostics);
 	FCustomNavGeometryRequest GeometryRequest;
 	GeometryRequest.WorldBounds = Bounds;
+	GeometryRequest.KeepBounds = FCustomNavSnapshotClipper::ComputeClipBounds(Bounds, Settings);
 	GeometryRequest.AgentProfile = Key.AgentProfile;
+	GeometryRequest.MaxSlopeDegrees = Settings.MaxSlopeDegrees;
 
 	TArray<FProviderEntry> Ordered = Providers;
 	Ordered.StableSort([](const FProviderEntry& A, const FProviderEntry& B)
