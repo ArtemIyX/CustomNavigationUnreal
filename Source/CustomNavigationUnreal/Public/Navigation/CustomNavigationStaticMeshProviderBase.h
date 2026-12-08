@@ -142,6 +142,7 @@ private:
 		FBox CachedBounds = FBox(ForceInit);
 		/** Revision the cached geometry was extracted for; 0 = none. */
 		uint64 GeometryRevision = 0;
+		ECustomNavMeshCollisionSource CachedCollisionSource = ECustomNavMeshCollisionSource::Default;
 		FCustomNavStaticMeshGeometry CachedGeometry;
 		TArray<uint8> CachedAreas;
 		/** Replayed on every collect, so a cached component keeps reporting its missing collision. */

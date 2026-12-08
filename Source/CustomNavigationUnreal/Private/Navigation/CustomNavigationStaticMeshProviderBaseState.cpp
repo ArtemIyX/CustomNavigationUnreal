@@ -66,7 +66,8 @@ bool FCustomNavStaticMeshProviderBase::CollectComponent(const FEntry& Entry, con
 
 void FCustomNavStaticMeshProviderBase::UpdateCachedGeometry(FEntry& Entry, const FMeshState& State)
 {
-	if (Entry.GeometryRevision == State.Revision)
+	// Equivalent complex chunks share a revision, but extraction diagnostics depend on the requested mode.
+	if (Entry.GeometryRevision == State.Revision && Entry.CachedCollisionSource == State.Source.CollisionSource)
 	{
 		return;
 	}
@@ -79,6 +80,7 @@ void FCustomNavStaticMeshProviderBase::UpdateCachedGeometry(FEntry& Entry, const
 		Entry.CachedAreas.Init(Filter.Area, Entry.CachedGeometry.Indices.Num() / 3);
 	}
 	Entry.GeometryRevision = State.Revision;
+	Entry.CachedCollisionSource = State.Source.CollisionSource;
 }
 
 bool FCustomNavStaticMeshProviderBase::ReadMeshState(FEntry& Entry, FMeshState& OutState)

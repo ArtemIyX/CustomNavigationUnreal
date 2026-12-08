@@ -109,17 +109,10 @@ struct FChaosEnv
 	}
 };
 
-/** Collects one component through a fresh Chaos provider; returns its only chunk, or an empty one. */
-FCustomNavGeometryChunk CollectComponent(UStaticMeshComponent* Component,
-	const FCustomNavStaticMeshProviderFilter& Filter, FCustomNavDiagnostics& OutDiagnostics)
+FCustomNavGeometryChunk CollectSingleChunk(
+	FCustomNavChaosStaticMeshProvider& Provider, FCustomNavDiagnostics& OutDiagnostics)
 {
 	constexpr double WideHalfSize = 5000.0;
-	FCustomNavChaosStaticMeshProvider Provider;
-	Provider.SetFilter(Filter);
-	if (!Provider.RegisterComponent(Component))
-	{
-		return FCustomNavGeometryChunk();
-	}
 	FCustomNavGeometryRequest Request;
 	Request.WorldBounds = FBox(FVector(-WideHalfSize), FVector(WideHalfSize));
 	FCustomNavGeometryCollector Collector(OutDiagnostics);
@@ -128,6 +121,18 @@ FCustomNavGeometryChunk CollectComponent(UStaticMeshComponent* Component,
 		return FCustomNavGeometryChunk();
 	}
 	return Collector.GetChunks().Num() == 1 ? Collector.GetChunks()[0] : FCustomNavGeometryChunk();
+}
+
+FCustomNavGeometryChunk CollectComponent(UStaticMeshComponent* Component,
+	const FCustomNavStaticMeshProviderFilter& Filter, FCustomNavDiagnostics& OutDiagnostics)
+{
+	FCustomNavChaosStaticMeshProvider Provider;
+	Provider.SetFilter(Filter);
+	if (!Provider.RegisterComponent(Component))
+	{
+		return FCustomNavGeometryChunk();
+	}
+	return CollectSingleChunk(Provider, OutDiagnostics);
 }
 
 FCustomNavGeometryChunk CollectComponent(UStaticMeshComponent* Component)
@@ -381,19 +386,6 @@ bool FCustomNavChaosCollisionSourceTest::RunTest(const FString& Parameters)
 	}
 
 #if WITH_EDITORONLY_DATA
-	// No simple shapes: the complex collision stands in, with an Info diagnostic.
-	{
-		UStaticMesh* NoSimple = MakeTransientMesh();
-		NoSimple->ComplexCollisionMesh = Cube;
-		FCustomNavDiagnostics Diagnostics;
-		const FCustomNavGeometryChunk Chunk = CollectComponent(
-			Env.SpawnMesh(NoSimple, FTransform::Identity), FCustomNavStaticMeshProviderFilter(), Diagnostics);
-		TestEqual(TEXT("Complex fallback collected"), Chunk.Indices.Num(), CubeMeshIndices);
-		TestEqual(TEXT("Complex fallback has no solid volume"), Chunk.SolidVolumes.Num(), 0);
-		TestTrue(TEXT("Complex fallback reported"), Diagnostics.Contains(ECustomNavDiagnosticCode::CollisionUnavailable));
-		TestEqual(TEXT("Complex fallback is no warning"), Diagnostics.WarningCount, 0);
-	}
-
 	// Complex as simple: the complex triangles, even with a simple box present.
 	{
 		UStaticMesh* ComplexAsSimple = MakeTransientMesh();
@@ -422,6 +414,65 @@ bool FCustomNavChaosCollisionSourceTest::RunTest(const FString& Parameters)
 	}
 	return true;
 }
+
+#if WITH_EDITORONLY_DATA
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCustomNavChaosCollisionModeDiagnosticsTest,
+	"CustomNavigation.Chaos.CollisionModeDiagnostics", CustomNavigationChaosTests::Flags)
+
+bool FCustomNavChaosCollisionModeDiagnosticsTest::RunTest(const FString& Parameters)
+{
+	using namespace CustomNavigationChaosTests;
+	FChaosEnv Env;
+	if (!Env.Init(*this))
+	{
+		return false;
+	}
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, CubePath);
+	if (!TestNotNull(TEXT("Cube loads"), Cube))
+	{
+		return false;
+	}
+	UStaticMesh* Mesh = MakeTransientMesh();
+	Mesh->ComplexCollisionMesh = Cube;
+	Mesh->GetBodySetup()->CollisionTraceFlag = CTF_UseSimpleAndComplex;
+
+	FCustomNavChaosStaticMeshProvider Provider;
+	UStaticMeshComponent* Component = Env.SpawnMesh(Mesh, FTransform::Identity);
+	if (!TestTrue(TEXT("Mesh component registered"), Provider.RegisterComponent(Component)))
+	{
+		return false;
+	}
+
+	FCustomNavDiagnostics DefaultDiagnostics;
+	const FCustomNavGeometryChunk DefaultChunk = CollectSingleChunk(Provider, DefaultDiagnostics);
+	TestEqual(TEXT("Complex fallback collected"), DefaultChunk.Indices.Num(), CubeMeshIndices);
+	TestEqual(TEXT("Complex fallback has no solid volume"), DefaultChunk.SolidVolumes.Num(), 0);
+	TestTrue(
+		TEXT("Default reports fallback"), DefaultDiagnostics.Contains(ECustomNavDiagnosticCode::CollisionUnavailable));
+	TestEqual(TEXT("Complex fallback is no warning"), DefaultDiagnostics.WarningCount, 0);
+
+	FCustomNavStaticMeshProviderFilter Filter;
+	Filter.CollisionSource = ECustomNavMeshCollisionSource::ComplexOnly;
+	Provider.SetFilter(Filter);
+	FCustomNavDiagnostics ComplexDiagnostics;
+	const FCustomNavGeometryChunk ComplexChunk = CollectSingleChunk(Provider, ComplexDiagnostics);
+	TestEqual(
+		TEXT("ComplexOnly collects the same triangle count"), ComplexChunk.Indices.Num(), DefaultChunk.Indices.Num());
+	TestTrue(TEXT("ComplexOnly keeps the same chunk key"), ComplexChunk.Key == DefaultChunk.Key);
+	TestEqual(TEXT("ComplexOnly keeps the same chunk revision"), ComplexChunk.Revision, DefaultChunk.Revision);
+	TestFalse(TEXT("ComplexOnly clears the fallback message"),
+		ComplexDiagnostics.Contains(ECustomNavDiagnosticCode::CollisionUnavailable));
+
+	Filter.CollisionSource = ECustomNavMeshCollisionSource::Default;
+	Provider.SetFilter(Filter);
+	FCustomNavDiagnostics RestoredDiagnostics;
+	const FCustomNavGeometryChunk RestoredChunk = CollectSingleChunk(Provider, RestoredDiagnostics);
+	TestEqual(TEXT("Restored Default collects the same triangle count"), RestoredChunk.Indices.Num(), CubeMeshIndices);
+	TestTrue(TEXT("Restored Default reports fallback"),
+		RestoredDiagnostics.Contains(ECustomNavDiagnosticCode::CollisionUnavailable));
+	return true;
+}
+#endif
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Components sharing a mesh share its cached shapes: each one still gets them at its own place and scale.
