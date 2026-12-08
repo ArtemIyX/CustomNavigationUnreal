@@ -5,6 +5,19 @@
 
 void UCustomNavigationDebugComponent::SetPath(const FCustomNavDebugPath& InPath)
 {
+	if (InPath.RequestedStart.ContainsNaN() || InPath.RequestedGoal.ContainsNaN())
+	{
+		ClearPath();
+		return;
+	}
+	for (const FVector& Point : InPath.Waypoints)
+	{
+		if (Point.ContainsNaN())
+		{
+			ClearPath();
+			return;
+		}
+	}
 	Path = InPath;
 	RefreshDrawing();
 }

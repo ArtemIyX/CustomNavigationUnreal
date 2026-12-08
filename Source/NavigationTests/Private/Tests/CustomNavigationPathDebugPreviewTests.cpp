@@ -8,6 +8,7 @@
 #include "Navigation/Debug/CustomNavigationDebugComponent.h"
 #include "Navigation/Debug/CustomNavigationDebugPath.h"
 #include "Misc/AutomationTest.h"
+#include <limits>
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -138,6 +139,40 @@ bool FCustomNavPathDebugPreviewTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Cleared: no summary"), Actor->LastPathSummary.IsEmpty());
 	TestFalse(TEXT("Cleared: nothing drawn"), DebugDraw.GetPath().IsSet());
 	Actor->Destroy();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCustomNavDebugPathInvalidPositionsTest, "CustomNavigation.Path.DebugInvalidPositions",
+	FCustomNavPathTestEnv::Flags)
+
+bool FCustomNavDebugPathInvalidPositionsTest::RunTest(const FString& Parameters)
+{
+	UCustomNavigationDebugComponent* DebugDraw = NewObject<UCustomNavigationDebugComponent>();
+	FCustomNavDebugPath Valid;
+	Valid.RequestedGoal = FVector(100.0, 0.0, 0.0);
+	Valid.Waypoints = {Valid.RequestedStart, Valid.RequestedGoal};
+	DebugDraw->SetPath(Valid);
+	TestTrue(TEXT("Valid route is retained"), DebugDraw->GetPath().IsSet());
+
+	FCustomNavDebugPath Invalid = Valid;
+	Invalid.RequestedStart.X = std::numeric_limits<double>::quiet_NaN();
+	DebugDraw->SetPath(Invalid);
+	TestFalse(TEXT("Non-finite start clears the route"), DebugDraw->GetPath().IsSet());
+
+	DebugDraw->SetPath(Valid);
+	Invalid = Valid;
+	Invalid.RequestedGoal.Y = std::numeric_limits<double>::infinity();
+	DebugDraw->SetPath(Invalid);
+	TestFalse(TEXT("Non-finite goal clears the route"), DebugDraw->GetPath().IsSet());
+
+	DebugDraw->SetPath(Valid);
+	Invalid = Valid;
+	Invalid.Waypoints.Last().Z = -std::numeric_limits<double>::infinity();
+	DebugDraw->SetPath(Invalid);
+	TestFalse(TEXT("Non-finite waypoint clears the route"), DebugDraw->GetPath().IsSet());
+
+	DebugDraw->SetPath(Valid);
+	TestTrue(TEXT("Valid route is accepted again"), DebugDraw->GetPath().IsSet());
 	return true;
 }
 

@@ -154,7 +154,8 @@ bool FDetourStrictProjectionTest::RunTest(const FString& Parameters)
 	Params.polyAreas = Areas;
 	Params.polyCount = UE_ARRAY_COUNT(Flags);
 	Params.nvp = 4;
-	Params.bmax[0] = 8.0f;
+	constexpr uint16 MaxTileCells = TNumericLimits<uint16>::Max();
+	Params.bmax[0] = MaxTileCells;
 	Params.bmax[1] = 4.0f;
 	Params.bmax[2] = 4.0f;
 	Params.cs = 1.0f;
@@ -200,5 +201,11 @@ bool FDetourStrictProjectionTest::RunTest(const FString& Parameters)
 		dtStatusSucceed(Query.findNearestPolyInTile(Tile, ExactCenter, ExactExtents, &Filter, &Ref, Point)));
 	TestEqual(TEXT("Strict projection chooses the eligible polygon"), Ref, HighPoly);
 	TestEqual(TEXT("Strict projection hits the eligible polygon height"), Point[1], 1.0f);
+
+	const double WideCenter[] = {5.0, ExactCenter[1], ExactCenter[2]};
+	const double WideExtents[] = {MaxTileCells, ExactExtents[1], ExactExtents[2]};
+	TestTrue(TEXT("Projection spans a maximum-width tile"),
+		dtStatusSucceed(Query.findNearestPolyInTile(Tile, WideCenter, WideExtents, &Filter, &Ref, Point)));
+	TestEqual(TEXT("Maximum tile width retains the containing polygon"), Ref, HighPoly);
 	return true;
 }

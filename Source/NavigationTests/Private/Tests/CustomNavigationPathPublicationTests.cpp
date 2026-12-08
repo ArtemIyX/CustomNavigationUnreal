@@ -109,4 +109,57 @@ bool FCustomNavPathPublicationTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCustomNavProviderInvalidationReentryTest,
+	"CustomNavigation.Path.ProviderInvalidationReentry", FCustomNavPathTestEnv::Flags)
+
+bool FCustomNavProviderInvalidationReentryTest::RunTest(const FString& Parameters)
+{
+	FCustomNavPathTestEnv Env(*this);
+	if (!Env.Init())
+	{
+		return false;
+	}
+	UCustomNavigationWorldSubsystem& Subsystem = Env.GetSubsystem();
+	const TSharedRef<FCustomNavHardcodedGeometryProvider> Provider = MakeShared<FCustomNavHardcodedGeometryProvider>();
+	const FCustomNavGeometryProviderHandle Earlier = Subsystem.RegisterGeometryProvider(Provider);
+	const FCustomNavRegionKey Key(TEXT("ProviderInvalidation"), TEXT("Default"));
+	const FVector Center = FVector::ZeroVector;
+	Env.AddDefaultScene(Center);
+	if (!Env.BuildRegion(Key, Center, FCustomNavBuildSettings()))
+	{
+		return false;
+	}
+
+	class FProviderSwap
+	{
+	public:
+		void OnInvalidated(const FCustomNavRegionKey&)
+		{
+			Subsystem.UnregisterGeometryProvider(Earlier);
+			Replacement = Subsystem.RegisterGeometryProvider(Provider);
+		}
+
+		UCustomNavigationWorldSubsystem& Subsystem;
+		const TSharedRef<FCustomNavHardcodedGeometryProvider>& Provider;
+		FCustomNavGeometryProviderHandle Earlier;
+		FCustomNavGeometryProviderHandle Replacement;
+	};
+
+	FProviderSwap Swap{Subsystem, Provider, Earlier, {}};
+	const int32 OriginalCount = Subsystem.NumGeometryProviders();
+	const FDelegateHandle Subscription = Subsystem.OnRegionMeshInvalidated.AddRaw(&Swap, &FProviderSwap::OnInvalidated);
+	const FCustomNavGeometryProviderHandle Outer = Subsystem.RegisterGeometryProvider(Provider);
+	Subsystem.OnRegionMeshInvalidated.Remove(Subscription);
+
+	TestTrue(TEXT("Invalidation callback registered a replacement"), Swap.Replacement.IsValid());
+	TestEqual(TEXT("Outer registration keeps its assigned handle"), Outer.Id, Earlier.Id + 1);
+	TestTrue(TEXT("Replacement gets a different handle"), !(Outer == Swap.Replacement));
+	TestEqual(TEXT("Both new registrations are present"), Subsystem.NumGeometryProviders(), OriginalCount + 1);
+	Subsystem.UnregisterGeometryProvider(Outer);
+	TestEqual(TEXT("Outer registration can be removed"), Subsystem.NumGeometryProviders(), OriginalCount);
+	Subsystem.UnregisterGeometryProvider(Swap.Replacement);
+	TestEqual(TEXT("Replacement can be removed independently"), Subsystem.NumGeometryProviders(), OriginalCount - 1);
+	return true;
+}
+
 #endif

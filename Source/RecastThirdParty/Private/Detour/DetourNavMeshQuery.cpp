@@ -18,6 +18,7 @@
 
 #include "DetourNavMeshQuery.h"
 #include <float.h>
+#include <limits.h>
 #include <string.h>
 #include "DetourNavMesh.h"
 #include "DetourNode.h"
@@ -815,22 +816,16 @@ void dtNavMeshQuery::queryPolygonsInTile(const dtMeshTile* tile, const float* qm
 		const float* tbmax = tile->header->bmax;
 		const float qfac = tile->header->bvQuantFactor;
 
-		// Calculate quantized box
 		unsigned short bmin[3], bmax[3];
-		// dtClamp query box to world box.
-		float minx = dtClamp(qmin[0], tbmin[0], tbmax[0]) - tbmin[0];
-		float miny = dtClamp(qmin[1], tbmin[1], tbmax[1]) - tbmin[1];
-		float minz = dtClamp(qmin[2], tbmin[2], tbmax[2]) - tbmin[2];
-		float maxx = dtClamp(qmax[0], tbmin[0], tbmax[0]) - tbmin[0];
-		float maxy = dtClamp(qmax[1], tbmin[1], tbmax[1]) - tbmin[1];
-		float maxz = dtClamp(qmax[2], tbmin[2], tbmax[2]) - tbmin[2];
-		// Quantize
-		bmin[0] = (unsigned short)(qfac * minx) & 0xfffe;
-		bmin[1] = (unsigned short)(qfac * miny) & 0xfffe;
-		bmin[2] = (unsigned short)(qfac * minz) & 0xfffe;
-		bmax[0] = (unsigned short)(qfac * maxx + 1) | 1;
-		bmax[1] = (unsigned short)(qfac * maxy + 1) | 1;
-		bmax[2] = (unsigned short)(qfac * maxz + 1) | 1;
+		constexpr float maxQuantized = static_cast<float>(USHRT_MAX);
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			const float min = dtClamp(qmin[axis], tbmin[axis], tbmax[axis]) - tbmin[axis];
+			const float max = dtClamp(qmax[axis], tbmin[axis], tbmax[axis]) - tbmin[axis];
+			// The upper-bound padding can exceed the 16-bit range even for a valid tile.
+			bmin[axis] = static_cast<unsigned short>(dtClamp(qfac * min, 0.0f, maxQuantized)) & 0xfffe;
+			bmax[axis] = static_cast<unsigned short>(dtClamp(qfac * max + 1.0f, 0.0f, maxQuantized)) | 1;
+		}
 
 		// Traverse tree
 		const dtPolyRef base = m_nav->getPolyRefBase(tile);

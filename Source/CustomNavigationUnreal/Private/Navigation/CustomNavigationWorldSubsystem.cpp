@@ -111,9 +111,11 @@ FCustomNavGeometryProviderHandle UCustomNavigationWorldSubsystem::RegisterGeomet
 	Entry.RegistrationOrder = Entry.Handle.Id;
 	++RegistryGeneration;
 
+	// Invalidation listeners can modify the provider array.
+	const FCustomNavGeometryProviderHandle Handle = Entry.Handle;
 	UE_LOG(LogCustomNavigation, Verbose, TEXT("Registered provider %s (priority %d)"), *Provider->GetDebugName(), Priority);
 	InvalidateAllInternal(EDirtyReason::Inputs);
-	return Entry.Handle;
+	return Handle;
 }
 
 void UCustomNavigationWorldSubsystem::UnregisterGeometryProvider(FCustomNavGeometryProviderHandle Handle)
