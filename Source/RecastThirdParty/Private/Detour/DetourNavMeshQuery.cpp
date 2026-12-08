@@ -18,13 +18,16 @@
 
 #include "DetourNavMeshQuery.h"
 #include <float.h>
+#include <limits.h>
 #include <string.h>
 #include "DetourNavMesh.h"
 #include "DetourNode.h"
+#include "DetourPolySurface.h"
 #include "DetourCommon.h"
 #include "DetourMath.h"
 #include "DetourAlloc.h"
 #include "DetourAssert.h"
+#include <cmath>
 #include <new>
 #include "RecastThirdPartyNamespace.h"
 
@@ -548,6 +551,14 @@ dtStatus dtNavMeshQuery::closestPointOnPolyBoundary(dtPolyRef ref, const float* 
 	if (!pos || !dtVisfinite(pos) || !closest)
 		return DT_FAILURE | DT_INVALID_PARAM;
 	
+	// The strict projection can land exactly on an edge. Preserve an in-bounds point
+	// before the float edge calculation can move it to the other side of a tight box.
+	if (poly->getType() == DT_POLYTYPE_GROUND && dtPolySurface::containsPointXZ(*tile, *poly, pos))
+	{
+		dtVcopy(closest, pos);
+		return DT_SUCCESS;
+	}
+
 	// Collect vertices.
 	float verts[DT_VERTS_PER_POLYGON*3];	
 	float edged[DT_VERTS_PER_POLYGON];
@@ -627,14 +638,28 @@ class dtFindNearestPolyQuery : public dtPolyQuery
 {
 	const dtNavMeshQuery* m_query;
 	const float* m_center;
-	float m_nearestDistanceSqr;
+	const double* m_exactCenter;
+	const double* m_halfExtents;
+	double m_nearestDistanceSqr;
 	dtPolyRef m_nearestRef;
 	float m_nearestPoint[3];
+	double m_precisePoint[3];
 	bool m_overPoly;
+	bool m_allowExactProjection;
 
 public:
-	dtFindNearestPolyQuery(const dtNavMeshQuery* query, const float* center)
-		: m_query(query), m_center(center), m_nearestDistanceSqr(FLT_MAX), m_nearestRef(0), m_nearestPoint(), m_overPoly(false)
+	dtFindNearestPolyQuery(const dtNavMeshQuery* query, const float* center, const double* exactCenter = nullptr,
+		const double* halfExtents = nullptr, const bool allowExactProjection = false)
+		: m_query(query)
+		, m_center(center)
+		, m_exactCenter(exactCenter)
+		, m_halfExtents(halfExtents)
+		, m_nearestDistanceSqr(allowExactProjection ? DBL_MAX : FLT_MAX)
+		, m_nearestRef(0)
+		, m_nearestPoint()
+		, m_precisePoint()
+		, m_overPoly(false)
+		, m_allowExactProjection(allowExactProjection)
 	{
 	}
 
@@ -642,39 +667,119 @@ public:
 
 	dtPolyRef nearestRef() const { return m_nearestRef; }
 	const float* nearestPoint() const { return m_nearestPoint; }
+	const double* precisePoint() const { return m_precisePoint; }
 	bool isOverPoly() const { return m_overPoly; }
+
+	bool projectExact(
+		const dtMeshTile& tile, const dtPoly& poly, const dtPolyRef ref, double* exact, float* route) const
+	{
+		if (!m_allowExactProjection
+			|| !dtPolySurface::closestPointInBoxExact(tile, poly, m_exactCenter, m_halfExtents, exact)
+			|| !dtPolySurface::containsPointXZ(tile, poly, exact))
+		{
+			return false;
+		}
+
+		// The rounded point may fall outside the polygon at an edge. Use it only to
+		// find a nearby float anchor on this same polygon for the corridor and funnel.
+		const float rounded[]{static_cast<float>(exact[0]), static_cast<float>(exact[1]), static_cast<float>(exact[2])};
+		if (dtStatusSucceed(m_query->closestPointOnPoly(ref, rounded, route, nullptr))
+			&& dtPolySurface::containsPointXZ(tile, poly, route))
+		{
+			return true;
+		}
+		double bestDistance = DBL_MAX;
+		for (int i = 0; i < poly.vertCount; ++i)
+		{
+			const float* vertex = &tile.verts[poly.verts[i] * 3];
+			const double distance = dtPolySurface::distanceSquared(vertex, rounded);
+			if (distance < bestDistance)
+			{
+				bestDistance = distance;
+				dtVcopy(route, vertex);
+			}
+		}
+		return bestDistance < DBL_MAX;
+	}
+
+	bool isWithinExtents(const float* point) const
+	{
+		if (!m_halfExtents)
+		{
+			return true;
+		}
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			const double lower = m_exactCenter[axis] - m_halfExtents[axis];
+			const double upper = m_exactCenter[axis] + m_halfExtents[axis];
+			if (!(point[axis] >= lower && point[axis] <= upper))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
 
 	void process(const dtMeshTile* tile, dtPoly** polys, dtPolyRef* refs, int count)
 	{
-		dtIgnoreUnused(polys);
-
 		for (int i = 0; i < count; ++i)
 		{
 			dtPolyRef ref = refs[i];
 			float closestPtPoly[3];
-			float diff[3];
+			double exactPtPoly[3];
 			bool posOverPoly = false;
-			float d;
-			m_query->closestPointOnPoly(ref, m_center, closestPtPoly, &posOverPoly);
-
-			// If a point is directly over a polygon and closer than
-			// climb height, favor that instead of straight line nearest point.
-			dtVsub(diff, m_center, closestPtPoly);
-			if (posOverPoly)
+			bool usedExactProjection = false;
+			if (dtStatusFailed(m_query->closestPointOnPoly(ref, m_center, closestPtPoly, &posOverPoly)))
 			{
-				d = dtAbs(diff[1]) - tile->header->walkableClimb;
-				d = d > 0 ? d*d : 0;			
+				continue;
+			}
+			const dtPoly& poly = *polys[i];
+			const bool isOnGround = poly.getType() == DT_POLYTYPE_GROUND;
+			const bool needsPreciseProjection = m_halfExtents && isOnGround
+				&& !dtPolySurface::containsPointXZ(*tile, poly, closestPtPoly);
+			if (!isWithinExtents(closestPtPoly) || needsPreciseProjection)
+			{
+				if (!dtPolySurface::closestPointInBox(*tile, poly, m_exactCenter, m_halfExtents, closestPtPoly)
+					|| !isWithinExtents(closestPtPoly) || !dtPolySurface::containsPointXZ(*tile, poly, closestPtPoly))
+				{
+					if (!projectExact(*tile, poly, ref, exactPtPoly, closestPtPoly))
+					{
+						continue;
+					}
+					usedExactProjection = true;
+				}
+				posOverPoly = false;
+			}
+
+			double distance = 0.0;
+			if (usedExactProjection)
+			{
+				for (int axis = 0; axis < 3; ++axis)
+				{
+					const double delta = exactPtPoly[axis] - m_exactCenter[axis];
+					distance += delta * delta;
+				}
 			}
 			else
 			{
-				d = dtVlenSqr(diff);
+				// Preserve the usual preference for nearby surfaces under the endpoint.
+				float diff[3];
+				dtVsub(diff, m_center, closestPtPoly);
+				const float climbDistance = dtMax(0.0f, dtAbs(diff[1]) - tile->header->walkableClimb);
+				distance = posOverPoly ? climbDistance * climbDistance : dtVlenSqr(diff);
 			}
-			
-			if (d < m_nearestDistanceSqr)
+
+			if (distance < m_nearestDistanceSqr)
 			{
 				dtVcopy(m_nearestPoint, closestPtPoly);
-
-				m_nearestDistanceSqr = d;
+				if (m_allowExactProjection)
+				{
+					for (int axis = 0; axis < 3; ++axis)
+					{
+						m_precisePoint[axis] = usedExactProjection ? exactPtPoly[axis] : closestPtPoly[axis];
+					}
+				}
+				m_nearestDistanceSqr = distance;
 				m_nearestRef = ref;
 				m_overPoly = posOverPoly;
 			}
@@ -732,6 +837,87 @@ dtStatus dtNavMeshQuery::findNearestPoly(const float* center, const float* halfE
 	return DT_SUCCESS;
 }
 
+dtStatus dtNavMeshQuery::findNearestPolyInTile(const dtMeshTile* tile, const double* center,
+											 const double* halfExtents, const dtQueryFilter* filter,
+											 dtPolyRef* nearestRef, float* nearestPt) const
+{
+	return findNearestPolyInTileImpl(tile, center, halfExtents, filter, nearestRef, nearestPt, nullptr);
+}
+
+dtStatus dtNavMeshQuery::findNearestPolyInTilePrecise(const dtMeshTile* tile, const double* center,
+	const double* halfExtents, const dtQueryFilter* filter, dtPolyRef* nearestRef, double* nearestPt,
+	float* routePt) const
+{
+	if (!nearestPt || !routePt)
+	{
+		return DT_FAILURE | DT_INVALID_PARAM;
+	}
+	return findNearestPolyInTileImpl(tile, center, halfExtents, filter, nearestRef, routePt, nearestPt);
+}
+
+dtStatus dtNavMeshQuery::findNearestPolyInTileImpl(const dtMeshTile* tile, const double* center,
+	const double* halfExtents, const dtQueryFilter* filter, dtPolyRef* nearestRef, float* routePt,
+	double* precisePt) const
+{
+	if (!m_nav || !tile || !tile->header || !center || !halfExtents || !filter || !nearestRef)
+	{
+		return DT_FAILURE | DT_INVALID_PARAM;
+	}
+
+	float queryCenter[3], bmin[3], bmax[3];
+	const dtMeshHeader& header = *tile->header;
+	*nearestRef = 0;
+	for (int axis = 0; axis < 3; ++axis)
+	{
+		if (!(center[axis] >= -FLT_MAX && center[axis] <= FLT_MAX)
+			|| !(halfExtents[axis] >= 0.0 && halfExtents[axis] <= FLT_MAX))
+		{
+			return DT_FAILURE | DT_INVALID_PARAM;
+		}
+
+		const double min = center[axis] - halfExtents[axis];
+		const double max = center[axis] + halfExtents[axis];
+		// Detail heights can differ from the base mesh bounds. The projected point checks the exact height.
+		if (axis != 1 && (min > header.bmax[axis] || max < header.bmin[axis]))
+		{
+			return DT_SUCCESS;
+		}
+		queryCenter[axis] = static_cast<float>(center[axis]);
+		const double minFloatRange = dtMax(min, static_cast<double>(-FLT_MAX));
+		const double maxFloatRange = dtMin(max, static_cast<double>(FLT_MAX));
+		bmin[axis] = static_cast<float>(minFloatRange);
+		bmax[axis] = static_cast<float>(maxFloatRange);
+		if (precisePt)
+		{
+			// Float BV bounds must enclose the original double box.
+			if (bmin[axis] > minFloatRange)
+			{
+				bmin[axis] = std::nextafter(bmin[axis], -FLT_MAX);
+			}
+			if (bmax[axis] < maxFloatRange)
+			{
+				bmax[axis] = std::nextafter(bmax[axis], FLT_MAX);
+			}
+		}
+	}
+
+	dtFindNearestPolyQuery query(this, queryCenter, center, halfExtents, precisePt != nullptr);
+	queryPolygonsInTile(tile, bmin, bmax, filter, &query);
+	*nearestRef = query.nearestRef();
+	if (routePt && *nearestRef)
+	{
+		dtVcopy(routePt, query.nearestPoint());
+	}
+	if (precisePt && *nearestRef)
+	{
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			precisePt[axis] = query.precisePoint()[axis];
+		}
+	}
+	return DT_SUCCESS;
+}
+
 void dtNavMeshQuery::queryPolygonsInTile(const dtMeshTile* tile, const float* qmin, const float* qmax,
 										 const dtQueryFilter* filter, dtPolyQuery* query) const
 {
@@ -749,22 +935,16 @@ void dtNavMeshQuery::queryPolygonsInTile(const dtMeshTile* tile, const float* qm
 		const float* tbmax = tile->header->bmax;
 		const float qfac = tile->header->bvQuantFactor;
 
-		// Calculate quantized box
 		unsigned short bmin[3], bmax[3];
-		// dtClamp query box to world box.
-		float minx = dtClamp(qmin[0], tbmin[0], tbmax[0]) - tbmin[0];
-		float miny = dtClamp(qmin[1], tbmin[1], tbmax[1]) - tbmin[1];
-		float minz = dtClamp(qmin[2], tbmin[2], tbmax[2]) - tbmin[2];
-		float maxx = dtClamp(qmax[0], tbmin[0], tbmax[0]) - tbmin[0];
-		float maxy = dtClamp(qmax[1], tbmin[1], tbmax[1]) - tbmin[1];
-		float maxz = dtClamp(qmax[2], tbmin[2], tbmax[2]) - tbmin[2];
-		// Quantize
-		bmin[0] = (unsigned short)(qfac * minx) & 0xfffe;
-		bmin[1] = (unsigned short)(qfac * miny) & 0xfffe;
-		bmin[2] = (unsigned short)(qfac * minz) & 0xfffe;
-		bmax[0] = (unsigned short)(qfac * maxx + 1) | 1;
-		bmax[1] = (unsigned short)(qfac * maxy + 1) | 1;
-		bmax[2] = (unsigned short)(qfac * maxz + 1) | 1;
+		constexpr float maxQuantized = static_cast<float>(USHRT_MAX);
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			const float min = dtClamp(qmin[axis], tbmin[axis], tbmax[axis]) - tbmin[axis];
+			const float max = dtClamp(qmax[axis], tbmin[axis], tbmax[axis]) - tbmin[axis];
+			// The upper-bound padding can exceed the 16-bit range even for a valid tile.
+			bmin[axis] = static_cast<unsigned short>(dtClamp(qfac * min, 0.0f, maxQuantized)) & 0xfffe;
+			bmax[axis] = static_cast<unsigned short>(dtClamp(qfac * max + 1.0f, 0.0f, maxQuantized)) | 1;
+		}
 
 		// Traverse tree
 		const dtPolyRef base = m_nav->getPolyRefBase(tile);
@@ -978,6 +1158,25 @@ dtStatus dtNavMeshQuery::findPath(dtPolyRef startRef, dtPolyRef endRef,
 								  const dtQueryFilter* filter,
 								  dtPolyRef* path, int* pathCount, const int maxPath) const
 {
+	return findPathImpl(startRef, endRef, startPos, endPos, filter, path, pathCount, maxPath, nullptr);
+}
+
+dtStatus dtNavMeshQuery::findPathToClosestReachable(dtPolyRef startRef, dtPolyRef endRef,
+												   const float* startPos, const float* endPos,
+												   const dtQueryFilter* filter, dtPolyRef* path, int* pathCount,
+												   const int maxPath, float* partialEnd) const
+{
+	if (!partialEnd)
+	{
+		return DT_FAILURE | DT_INVALID_PARAM;
+	}
+	return findPathImpl(startRef, endRef, startPos, endPos, filter, path, pathCount, maxPath, partialEnd);
+}
+
+dtStatus dtNavMeshQuery::findPathImpl(dtPolyRef startRef, dtPolyRef endRef, const float* startPos, const float* endPos,
+									 const dtQueryFilter* filter, dtPolyRef* path, int* pathCount,
+									 const int maxPath, float* partialEnd) const
+{
 	dtAssert(m_nav);
 	dtAssert(m_nodePool);
 	dtAssert(m_openList);
@@ -1156,6 +1355,14 @@ dtStatus dtNavMeshQuery::findPath(dtPolyRef startRef, dtPolyRef endRef,
 		}
 	}
 
+	if (partialEnd && !outOfNodes && lastBestNode->id != endRef)
+	{
+		lastBestNode = findClosestReachableNode(endPos, partialEnd);
+		if (!lastBestNode)
+		{
+			return DT_FAILURE | DT_INVALID_PARAM;
+		}
+	}
 	dtStatus status = getPathToNode(lastBestNode, path, pathCount, maxPath);
 
 	if (lastBestNode->id != endRef)
@@ -1165,6 +1372,37 @@ dtStatus dtNavMeshQuery::findPath(dtPolyRef startRef, dtPolyRef endRef,
 		status |= DT_OUT_OF_NODES;
 	
 	return status;
+}
+
+dtNode* dtNavMeshQuery::findClosestReachableNode(const float* goal, float* closest) const
+{
+	dtNode* best = nullptr;
+	double bestDistance = DBL_MAX;
+	const int count = m_nodePool->getNodeCount();
+	for (int i = 1; i <= count; ++i)
+	{
+		dtNode* node = m_nodePool->getNodeAtIdx(i);
+		if (!(node->flags & DT_NODE_CLOSED))
+		{
+			continue;
+		}
+		const dtMeshTile* tile = nullptr;
+		const dtPoly* poly = nullptr;
+		m_nav->getTileAndPolyByRefUnsafe(node->id, &tile, &poly);
+		float point[3];
+		if (!dtPolySurface::closestPoint(*tile, *poly, goal, point))
+		{
+			continue;
+		}
+		const double distance = dtPolySurface::distanceSquared(point, goal);
+		if (distance < bestDistance)
+		{
+			best = node;
+			bestDistance = distance;
+			dtVcopy(closest, point);
+		}
+	}
+	return best;
 }
 
 dtStatus dtNavMeshQuery::getPathToNode(dtNode* endNode, dtPolyRef* path, int* pathCount, int maxPath) const

@@ -1,12 +1,12 @@
 # CustomNavigationUnreal
 
-Builds a Recast navmesh for a world-space volume from geometry supplied by **providers**, asynchronously, without touching Unreal's own navigation system. The result is an immutable, Unreal-space mesh (polygons and a detail mesh) that you can draw or query.
+Builds a Recast navmesh for a world-space volume from geometry supplied by **providers**, asynchronously, without touching Unreal's own navigation system. The result is an immutable, Unreal-space mesh (polygons, a detail mesh and a read-only Detour navmesh) that you can draw and search for paths.
 
-Current scope: one region is built in one piece (no tiles), there is no Detour navmesh or path queries yet, and geometry comes only from registered providers. The level is not scanned. Ready-made providers turn registered `UBoxComponent`s (see [Box provider](#box-provider)) and the collision of registered `UStaticMeshComponent`s (see [Static mesh provider](#static-mesh-provider)) into navigation geometry.
+Each region is built as one Detour tile, and each path query searches one region (see [Path queries](#path-queries)). Geometry comes from registered providers. Ready-made providers turn registered `UBoxComponent`s (see [Box provider](#box-provider)) and the collision of registered `UStaticMeshComponent`s (see [Static mesh provider](#static-mesh-provider)) into navigation geometry.
 
 | Module | Type | Contents |
 |---|---|---|
-| `CustomNavigationUnreal` | Runtime | Provider API, snapshot, Recast builder, `UCustomNavigationWorldSubsystem`, debug actor and component |
+| `CustomNavigationUnreal` | Runtime | Provider API, snapshot, Recast and Detour builder, path queries, `UCustomNavigationWorldSubsystem`, debug actor and component |
 | `RecastThirdParty` | Runtime | Vendored Recast + Detour (see [its README](Source/RecastThirdParty/README.md) and the [API reference](Source/RecastThirdParty/RECAST_API.md)) |
 | `NavigationTests` | Editor | Automation tests (`CustomNavigation.*`) |
 
@@ -18,6 +18,16 @@ Current scope: one region is built in one piece (no tiles), there is no Detour n
 4. `LastBuildSummary` (Details panel) shows the outcome, polygon count, warnings and the first error.
 
 Drawing uses `UCustomNavigationDebugComponent` (a `UDebugDrawComponent`). Like the engine navmesh, it follows the **Navigation** show flag: press `P` in an editor viewport (in PIE or game, use the `show Navigation` console command). Set `bAlwaysDraw` on the component to ignore the flag.
+
+### Preview a path
+
+1. Select the debug actor and, in the Details panel under **Custom Navigation | Path Preview**, click **Preview Path** (`PreviewPath()` from code or Blueprint).
+2. The default `PathStart` and `PathGoal` (relative to the actor) lie on both sides of the test scene's first block, so the route goes around it. Drag their diamond widgets in the viewport to move them; the route is searched again after every move, every property change and every rebuild.
+3. A complete route is drawn green and a partial one orange, with a sphere at every waypoint. Stars mark the requested endpoints, and dashed lines join them to the ends of the route: they show how far each endpoint was projected and where a partial route stops short of the goal. Without a route only the two stars are drawn, in red.
+4. `LastPathStatus` and `LastPathSummary` (`status | revision N | W waypoints | L cm`) show the result of the last query. `PathProjectionExtent` sets how far around each endpoint the navmesh is searched.
+5. Click **Clear Path Preview** to stop it. `ClearNavigation()` stops it too.
+
+The route uses the same drawing as the navmesh, so it follows the Navigation show flag as well.
 
 ## Demo level
 
@@ -130,8 +140,59 @@ Rules:
 | `NoWalkableSurface` | The geometry was valid, but nothing walkable is left. |
 | `InvalidInput` | Snapshot validation failed, or the voxelized input exceeds a Recast capacity limit (`OutputTooLarge`). |
 | `CollectionFailed` | A provider failed, or providers conflicted. |
-| `BuildFailed` | A Recast stage or an allocation failed. |
+| `BuildFailed` | A Recast stage, the Detour navmesh (`DetourBuildFailed`) or an allocation failed. |
 | `Cancelled` | The build was cancelled. |
+
+## Path queries
+
+Every published mesh also carries a read-only Detour navmesh (`FCustomNavRegionMesh::DetourMesh`), built on the worker as one tile from the Recast polygon mesh. Area ids are kept, polygons with a walkable area get the walkable flag, and the detail mesh is included when `bBuildDetailMesh` is on (heights then follow the detail mesh). With it off, Detour uses the polygon heights. Both are searchable. A Detour failure fails the build with `BuildFailed`, and its allocations are released.
+
+```cpp
+#include "Navigation/CustomNavigationPathRequest.h"
+#include "Navigation/CustomNavigationPathResult.h"
+#include "Navigation/CustomNavigationWorldSubsystem.h"
+
+FCustomNavPathRequest Request;
+Request.Key = FCustomNavRegionKey(TEXT("Arena"), TEXT("Default"));   // region and agent profile
+Request.Start = StartLocation;                                       // world space [cm]
+Request.Goal = GoalLocation;
+Request.ProjectionExtent = FVector(50.0, 50.0, 250.0);               // half size of the box searched around each endpoint (the default)
+Request.Limits.MaxSearchNodes = 2048;                                // FCustomNavPathLimits, defaults shown
+Request.Limits.MaxCorridorPolygons = 256;
+Request.Limits.MaxWaypoints = 256;
+
+const FCustomNavPathResult Result = Nav->FindPath(Request);
+if (Result.HasRoute())   // Complete or Partial
+{
+	for (const FVector& Waypoint : Result.Waypoints)   // world space, start and end included
+	{
+		// ...
+	}
+}
+UE_LOG(LogTemp, Log, TEXT("%s on revision %llu"), *UEnum::GetValueAsString(Result.Status), Result.Revision);
+```
+
+`ECustomNavPathStatus`:
+
+| Status | Meaning |
+|---|---|
+| `Complete` | The route reaches the goal's projection onto the navmesh. |
+| `Partial` | The goal cannot be reached. The route ends at the reachable navmesh point closest to the projected goal. |
+| `InvalidInput` | No region id, a non-finite start, goal or extent, an endpoint outside the selected mesh's local float range, an extent component ≤ 0 or above `FCustomNavPathRequest::MaxProjectionExtent` (100000 cm), or limits out of range (`MaxSearchNodes` 4..65535, buffers 1..65535). |
+| `MeshUnavailable` | The region has no current navmesh for this agent profile (see the rules below). |
+| `StartOffMesh` | No walkable polygon within `ProjectionExtent` of the start. Checked first, so both endpoints off the mesh report this. |
+| `GoalOffMesh` | No walkable polygon within `ProjectionExtent` of the goal. |
+| `QueryLimitExceeded` | The search ran out of nodes, or the route needs more corridor polygons or waypoints than the limits allow. |
+| `QueryFailed` | Detour reported an unexpected failure. |
+
+Rules:
+- **Game thread only**, synchronous. The subsystem reuses one Detour query object and its node pool while the node limit stays the same or grows. A smaller limit than the last query's replaces the pool, so the limit always holds.
+- **Only the current mesh is searched**: the one `GetPublishedRegion(Key)` returns, built for the region's desired revision. Before the first publication, while a replacement is pending or building, after a failed rebuild, after `RemoveRegion` and after a world origin shift the result is `MeshUnavailable`. A stale mesh (`bAllowStale`) is never searched, because a route on it could cross geometry that has appeared since. Obsolete results are discarded before publication, so they are never searchable either. Once the replacement is published, queries use it.
+- `Result.Revision` is the revision of the searched mesh. It is 0 only for `InvalidInput` and `MeshUnavailable`, where no mesh was used.
+- Only `Complete` and `Partial` come with waypoints. Every other status has an empty `Waypoints` array, never a cut route.
+- All walkable areas cost the same (Detour's default filter). There are no area costs or off-mesh links yet.
+- A region can contain up to 32,767 Detour polygons. Larger builds report `OutputTooLarge` without publishing a queryable tile.
+- A held `FCustomNavRegionMeshPtr` keeps its Detour navmesh alive, but `FindPath` always looks the mesh up by key.
 
 ## Writing a provider
 
@@ -287,8 +348,9 @@ Its module registers `FCustomNavChaosStaticMeshProvider` (backend `Chaos`, prior
 | Step | Thread | Touches |
 |---|---|---|
 | Request, invalidate, register, query | Game | Subsystem state |
+| Path query (`FindPath`) | Game | The current published Detour navmesh (read only) and the subsystem's query object |
 | Provider collection, snapshot build and validation | Game (inside the scheduler tick or `FlushPendingBuilds`) | Providers, world, then plain arrays |
-| Recast build | Dedicated `CustomNavBuild` thread (`FRunnable`) | **Only** the snapshot, a cancellation flag and the world's completion queue. No UObjects, no subsystem, no providers. |
+| Recast and Detour build | Dedicated `CustomNavBuild` thread (`FRunnable`) | **Only** the snapshot, a cancellation flag and the world's completion queue. No UObjects, no subsystem, no providers. |
 | Result handed over | Build thread | Pushes the result into the world's completion queue (lock-free `TQueue`). Nothing is posted to the game thread. |
 | Completion: discard or publish, then broadcast `OnRegionBuildFinished` | Game (scheduler tick) | Subsystem state |
 
@@ -398,11 +460,17 @@ Not every problem fails validation:
 | `MeshFilter` | `FCustomNavStaticMeshProviderFilter` for those components. |
 | `bAutoDetectBoxChanges`, `BoxPollInterval` | Poll the boxes and meshes and rebuild only the changed area; when off, changes are picked up by `BuildNavigation()` only. |
 | `LastBuildSummary` | Result of the last finished build. |
+| `PathStart`, `PathGoal` | Path preview endpoints relative to the actor, with viewport widgets. |
+| `PathProjectionExtent` | `ProjectionExtent` of the preview request, 1..100000 cm per component. |
+| `LastPathStatus`, `LastPathSummary` | Result of the last preview query (status, revision, waypoint count, length). `GetLastPathResult()` returns the whole result. |
+
+`PreviewPath()` and `ClearPathPreview()` turn the path preview on and off (buttons in the Details panel). See [Preview a path](#preview-a-path).
 
 Each actor registers its test provider under its own domain (`DebugActor_<path>`, boxes under `DebugBoxes_<path>`, meshes under `DebugMeshes_<path>`), so several actors never conflict. `EndPlay` and `Destroyed` unregister the provider and remove the region.
 
 `UCustomNavigationDebugComponent` can be used on its own: call `SetMesh(Mesh)`.
-- Properties: `bDrawFill`, `bDrawPolygonEdges`, `bPreferDetailMesh`, `DrawOffsetZ`, `FillAlpha`, `EdgeColor`, `bAlwaysDraw`.
+- Properties: `bDrawFill`, `bDrawPolygonEdges`, `bPreferDetailMesh`, `DrawOffsetZ`, `FillAlpha`, `EdgeColor`, `PathThickness`, `bAlwaysDraw`.
+- `SetPath(FCustomNavDebugPath)` draws a route over the mesh (also without a mesh) until `ClearPath()`.
 - Call `RefreshDrawing()` after changing them at runtime.
 
 ## Tests
@@ -455,14 +523,23 @@ Close the editor, build the editor target, then run:
 | `CustomNavigation.Chaos.CrossProviderDedup` | (CustomNavigationChaos) A component registered with the core and the Chaos provider: `ComplexOnly` in both, the core's `Default` with the Chaos `ComplexOnly`, and `Default` in both on a mesh without simple shapes (the Chaos complex fallback), give one chunk under `StaticMeshComplex` (`DuplicateSourceSkipped`, no conflict); the Chaos simple box next to the core complex triangles, and the same triangles with a different area, give two chunks without a conflict |
 | `CustomNavigation.Chaos.CollisionSource` | (CustomNavigationChaos) A box next to a tapered capsule (`UnsupportedCollision`, box kept); a tapered capsule alone with no complex triangles adds nothing and reports both `UnsupportedCollision` and `CollisionUnavailable`; complex as simple reads the complex triangles; `SimpleOnly` without shapes reports `CollisionUnavailable` |
 | `CustomNavigation.Chaos.CollisionModeDiagnostics` | (CustomNavigationChaos) Switching from `Default` fallback to `ComplexOnly` clears the fallback message and switching back restores it. Both modes use the same chunk key and revision |
+| `CustomNavigation.Path.Route` | Default scene built through the providers: the published mesh has a Detour navmesh, the straight line crosses a block, the complete route goes around it and reports the mesh revision |
+| `CustomNavigation.Path.Projection` | A region far from the world origin: endpoints lifted above the floor are `StartOffMesh`, `GoalOffMesh` (start first when both are), and project onto the floor with a taller extent |
+| `CustomNavigation.Path.InvalidInput` | Missing region id, NaN start, goal and extent, zero, negative and too large extents, search nodes and buffers out of range: all `InvalidInput` with revision 0; the largest allowed extent still gives a complete route |
+| `CustomNavigation.Path.Partial` | Two floors with a gap: `Partial`, the route stays on the start floor and ends at its edge facing the goal |
+| `CustomNavigation.Path.Limits` | Too few search nodes (after a query with more), a corridor or waypoint buffer too small: `QueryLimitExceeded` without waypoints; a waypoint buffer that holds exactly the route is enough |
+| `CustomNavigation.Path.DetailModes` | `bBuildDetailMesh` on and off: both meshes give a complete route around the block with their own revision |
+| `CustomNavigation.Path.Selection` | Regions and agent profiles are searched separately (a wide agent cannot start where a small one can), missing region or profile is `MeshUnavailable`, the reported revision follows rebuilds of one profile only |
+| `CustomNavigation.Path.Publication` | A pending replacement, a running build and a discarded obsolete result are `MeshUnavailable`; the replacement is searched once published and avoids the new wall; after a world origin shift (also one during a build) nothing is searchable until the region is rebuilt in the new frame |
+| `CustomNavigation.Path.DebugPreview` | Debug actor preview with the default endpoints: `MeshUnavailable` before the first build with only the endpoints drawn, a complete route around the block once published, `GoalOffMesh` for a lifted goal, refreshed with the new revision after a rebuild, nothing drawn after `ClearPathPreview` even across rebuilds |
 | `CustomNavigation.API.*`, `CustomNavigation.Workflow.*` | Raw Recast and Detour smoke tests |
 
-Coordinator tests swap in a manual executor (`SetBuildExecutorForTesting`, `SetAutoScheduleForTesting(false)`), so the test decides exactly when jobs run (`FManualQueue::RunWorkers`) and when results are applied (`ProcessCompletedBuilds`). They also set a fake clock (`SetClockForTesting`) and zero debounce, so scheduling is deterministic.
+Coordinator tests swap in a manual executor (`SetBuildExecutorForTesting`, `SetAutoScheduleForTesting(false)`), so the test decides exactly when jobs run (`FManualQueue::RunWorkers`) and when results are applied (`ProcessCompletedBuilds`). They also set a fake clock (`SetClockForTesting`) and zero debounce, so scheduling is deterministic. Path tests do the same through `FCustomNavPathTestEnv`.
 
 ## Limitations and known issues
 
 - **Single region, single tile.** Large worlds need tiling (planned). `MaxGridCells` guards against huge single builds.
-- **No Detour or queries yet.** The output is a polygon mesh for drawing and inspection. Path finding comes with the Detour step.
+- **Path queries search one region.** A route cannot cross from one region into another (that comes with tiling). Queries run synchronously on the game thread, all walkable areas cost the same, and there are no off-mesh links.
 - **Geometry only from providers.** The level is not scanned: only registered boxes and static mesh components (and custom providers) contribute; there is no automatic collection of landscape or other collision yet.
 - **Static mesh collision.** Instanced and spline mesh components, tapered capsules and level sets are not supported. The core provider reads only complex collision, which has no inside: register obstacles that stand on a floor through an obstacle-only provider (`Area` = `Null`), whose walls and top block the agent, or enable CustomNavigationChaos for solid simple shapes; a floor enclosed by a closed complex mesh stays as an unreachable island. Static mesh LODs and per-section collision flags are honoured through `GetPhysicsTriMeshData`, but not covered by automation tests (that needs a built test mesh). The providers have been verified in the editor (automation tests, cooked path simulated); a packaged build has not been tested yet.
 - **One build thread for the whole process.** Builds of all worlds (editor, PIE clients) run one after another on `CustomNavBuild`; there is no parallelism across cores yet.

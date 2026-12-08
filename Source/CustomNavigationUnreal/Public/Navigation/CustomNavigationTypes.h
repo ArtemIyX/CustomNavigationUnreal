@@ -229,6 +229,8 @@ enum class ECustomNavDiagnosticCode : uint8
 	CollisionUnavailable,
 	/** A source has collision elements of a kind the provider cannot convert (tapered capsules, level sets). */
 	UnsupportedCollision,
+	/** Detour rejected the polygon mesh or could not create the navmesh tile from it. */
+	DetourBuildFailed,
 };
 
 /** One diagnostic entry. Plain data, safe to copy between threads. */
@@ -318,10 +320,16 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRegionRequest
 	FCustomNavBuildSettings Settings;
 };
 
+class FCustomNavDetourMesh;
+
+/** Read-only Detour navmesh of one build; see Navigation/Internal/CustomNavigationDetourMesh.h. */
+using FCustomNavDetourMeshPtr = TSharedPtr<const FCustomNavDetourMesh, ESPMode::ThreadSafe>;
+
 /**
  * Immutable navmesh result in Unreal world space (centimeters, Z up).
  * Published as TSharedPtr<const FCustomNavRegionMesh, ESPMode::ThreadSafe>; a holder keeps it alive
- * even after the region is rebuilt or the world is destroyed. It holds no UObject or Recast pointers.
+ * even after the region is rebuilt or the world is destroyed. It holds no UObject pointers, and the Detour navmesh
+ * is kept behind an opaque shared pointer, so including this header never pulls in Recast or Detour.
  */
 struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRegionMesh
 {
@@ -353,6 +361,9 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRegionMesh
 
 	/** Recast stage timings in milliseconds, keyed by stage name. */
 	TMap<FName, double> StageTimingsMs;
+
+	/** Detour navmesh built from the same polygons, used by path queries. Set on every successful build. */
+	FCustomNavDetourMeshPtr DetourMesh;
 
 	int32 NumPolygons() const { return FMath::Max(0, PolyOffsets.Num() - 1); }
 	int32 NumPolygonVerts(int32 PolyIndex) const { return PolyOffsets[PolyIndex + 1] - PolyOffsets[PolyIndex]; }

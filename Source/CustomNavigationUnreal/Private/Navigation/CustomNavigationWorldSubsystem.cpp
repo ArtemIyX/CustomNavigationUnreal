@@ -5,6 +5,7 @@
 #include "Navigation/Internal/CustomNavigationRecastBuilder.h"
 #include "Navigation/CustomNavigationBuildThread.h"
 #include "Navigation/CustomNavigationSnapshotClipper.h"
+#include "Navigation/CustomNavigationPathQuery.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
@@ -49,6 +50,7 @@ void UCustomNavigationWorldSubsystem::Initialize(FSubsystemCollectionBase& Colle
 	WorldLifetimeId = CustomNavigationPrivate::GNextWorldLifetimeId.fetch_add(1);
 	Executor = FCustomNavBuildExecutor::MakeDefault();
 	Completions = MakeShared<FCustomNavBuildCompletionQueue, ESPMode::ThreadSafe>();
+	PathQuery = MakeShared<FCustomNavPathQuery>();
 	bClosing = false;
 	OriginShiftHandle = FCoreDelegates::PostWorldOriginOffset.AddUObject(this, &UCustomNavigationWorldSubsystem::OnWorldOriginShifted);
 }
@@ -74,6 +76,7 @@ void UCustomNavigationWorldSubsystem::Deinitialize()
 		TickerHandle.Reset();
 	}
 	Completions.Reset();
+	PathQuery.Reset();
 	Regions.Empty();
 	PendingQueue.Empty();
 	DeferredQueue.Empty();
@@ -81,6 +84,7 @@ void UCustomNavigationWorldSubsystem::Deinitialize()
 	ActiveRequestId = 0;
 	ActiveKey = FCustomNavRegionKey();
 	OnRegionBuildFinished.Clear();
+	OnRegionMeshInvalidated.Clear();
 
 	Super::Deinitialize();
 }
@@ -107,9 +111,11 @@ FCustomNavGeometryProviderHandle UCustomNavigationWorldSubsystem::RegisterGeomet
 	Entry.RegistrationOrder = Entry.Handle.Id;
 	++RegistryGeneration;
 
+	// Invalidation listeners can modify the provider array.
+	const FCustomNavGeometryProviderHandle Handle = Entry.Handle;
 	UE_LOG(LogCustomNavigation, Verbose, TEXT("Registered provider %s (priority %d)"), *Provider->GetDebugName(), Priority);
 	InvalidateAllInternal(EDirtyReason::Inputs);
-	return Entry.Handle;
+	return Handle;
 }
 
 void UCustomNavigationWorldSubsystem::UnregisterGeometryProvider(FCustomNavGeometryProviderHandle Handle)
@@ -136,12 +142,23 @@ void UCustomNavigationWorldSubsystem::InvalidateGeometry(const FBox& Bounds)
 	{
 		return;
 	}
+	TArray<FCustomNavRegionKey> Invalidated;
 	for (TPair<FCustomNavRegionKey, FRegionRecord>& Pair : Regions)
 	{
-		if (Pair.Value.WorldBounds.IsValid && Pair.Value.WorldBounds.Intersect(Bounds))
+		FRegionRecord& Record = Pair.Value;
+		if (!Record.WorldBounds.IsValid || !Record.WorldBounds.Intersect(Bounds))
 		{
-			MarkDirty(Pair.Value);
+			continue;
 		}
+		if (HasCurrentPathMesh(Record))
+		{
+			Invalidated.Add(Pair.Key);
+		}
+		MarkDirty(Record);
+	}
+	for (const FCustomNavRegionKey& Key : Invalidated)
+	{
+		NotifyMeshInvalidated(Key);
 	}
 }
 
@@ -157,9 +174,33 @@ void UCustomNavigationWorldSubsystem::InvalidateAllInternal(EDirtyReason Reason)
 	{
 		return;
 	}
+	TArray<FCustomNavRegionKey> Invalidated;
 	for (TPair<FCustomNavRegionKey, FRegionRecord>& Pair : Regions)
 	{
+		if (HasCurrentPathMesh(Pair.Value))
+		{
+			Invalidated.Add(Pair.Key);
+		}
 		MarkDirty(Pair.Value, Reason);
+	}
+	for (const FCustomNavRegionKey& Key : Invalidated)
+	{
+		NotifyMeshInvalidated(Key);
+	}
+}
+
+bool UCustomNavigationWorldSubsystem::HasCurrentPathMesh(const FRegionRecord& Record)
+{
+	return Record.Published.IsValid() && Record.PublishedRevision == Record.DesiredRevision
+		&& Record.Published->DetourMesh.IsValid();
+}
+
+void UCustomNavigationWorldSubsystem::NotifyMeshInvalidated(const FCustomNavRegionKey Key)
+{
+	// An earlier callback in this batch may already have published a replacement.
+	if (!bClosing && !FindQueryableMesh(Key).IsValid())
+	{
+		OnRegionMeshInvalidated.Broadcast(Key);
 	}
 }
 
@@ -366,15 +407,23 @@ uint64 UCustomNavigationWorldSubsystem::RequestRegionBuild(const FCustomNavRegio
 	Record.Key = Request.Key;
 	Record.WorldBounds = Request.WorldBounds;
 	Record.Settings = Request.Settings;
+	const bool bHadCurrentMesh = HasCurrentPathMesh(Record);
 	MarkDirty(Record, EDirtyReason::Inputs);
-	return Record.DesiredRevision;
+	const uint64 Revision = Record.DesiredRevision;
+	if (bHadCurrentMesh)
+	{
+		NotifyMeshInvalidated(Request.Key);
+	}
+	return Revision;
 }
 
 void UCustomNavigationWorldSubsystem::RemoveRegion(const FCustomNavRegionKey& Key)
 {
 	check(IsInGameThread());
+	bool bHadCurrentMesh = false;
 	if (FRegionRecord* Record = Regions.Find(Key))
 	{
+		bHadCurrentMesh = HasCurrentPathMesh(*Record);
 		if (Record->RunningCancellation.IsValid())
 		{
 			Record->RunningCancellation->Cancel();
@@ -385,6 +434,10 @@ void UCustomNavigationWorldSubsystem::RemoveRegion(const FCustomNavRegionKey& Ke
 	PendingQueue.Remove(Key);
 	DeferredQueue.Remove(Key);
 	PromoteDeferred();
+	if (bHadCurrentMesh)
+	{
+		NotifyMeshInvalidated(Key);
+	}
 }
 
 FCustomNavRegionStatus UCustomNavigationWorldSubsystem::GetRegionStatus(const FCustomNavRegionKey& Key) const
@@ -747,9 +800,14 @@ void UCustomNavigationWorldSubsystem::ApplyWorldOriginShift(const FVector& Offse
 	++OriginGeneration;
 	// Regions move first. A provider callback may then request a region with bounds that are already in the new
 	// frame; those are stored as they are and never shifted a second time.
+	TArray<FCustomNavRegionKey> Invalidated;
 	for (TPair<FCustomNavRegionKey, FRegionRecord>& Pair : Regions)
 	{
 		FRegionRecord& Record = Pair.Value;
+		if (HasCurrentPathMesh(Record))
+		{
+			Invalidated.Add(Pair.Key);
+		}
 		if (Record.WorldBounds.IsValid)
 		{
 			Record.WorldBounds = Record.WorldBounds.ShiftBy(Offset);
@@ -774,6 +832,10 @@ void UCustomNavigationWorldSubsystem::ApplyWorldOriginShift(const FVector& Offse
 		{
 			Entry.Provider->ApplyWorldOriginShift(Offset);
 		}
+	}
+	for (const FCustomNavRegionKey& Key : Invalidated)
+	{
+		NotifyMeshInvalidated(Key);
 	}
 	UE_LOG(LogCustomNavigation, Log, TEXT("World origin shifted by %s: %d regions moved and rebuilding"), *Offset.ToString(), Regions.Num());
 }

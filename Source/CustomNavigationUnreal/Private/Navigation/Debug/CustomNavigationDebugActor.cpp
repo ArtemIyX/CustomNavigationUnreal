@@ -29,6 +29,8 @@ ACustomNavigationDebugActor::ACustomNavigationDebugActor()
 	DebugDraw->SetUsingAbsoluteLocation(true);
 	DebugDraw->SetUsingAbsoluteRotation(true);
 	DebugDraw->SetUsingAbsoluteScale(true);
+
+	bIsPathPreviewShown = false;
 }
 
 FCustomNavRegionKey ACustomNavigationDebugActor::GetRegionKey() const
@@ -48,6 +50,8 @@ UCustomNavigationWorldSubsystem* ACustomNavigationDebugActor::BindToSubsystem()
 		UnbindFromSubsystem();
 		BoundSubsystem = Subsystem;
 		BuildFinishedHandle = Subsystem->OnRegionBuildFinished.AddUObject(this, &ACustomNavigationDebugActor::HandleRegionBuildFinished);
+		MeshInvalidatedHandle = Subsystem->OnRegionMeshInvalidated.AddUObject(
+			this, &ACustomNavigationDebugActor::HandleRegionMeshInvalidated);
 	}
 	return Subsystem;
 }
@@ -59,6 +63,7 @@ void ACustomNavigationDebugActor::UnbindFromSubsystem()
 		if (!Subsystem->IsClosing())
 		{
 			Subsystem->OnRegionBuildFinished.Remove(BuildFinishedHandle);
+			Subsystem->OnRegionMeshInvalidated.Remove(MeshInvalidatedHandle);
 			if (TestSceneHandle.IsValid())
 			{
 				Subsystem->UnregisterGeometryProvider(TestSceneHandle);
@@ -73,6 +78,7 @@ void ACustomNavigationDebugActor::UnbindFromSubsystem()
 	}
 	BoundSubsystem.Reset();
 	BuildFinishedHandle.Reset();
+	MeshInvalidatedHandle.Reset();
 	TestSceneHandle.Reset();
 	TestSceneProvider.Reset();
 	TestSceneBounds = FBox(ForceInit);
@@ -142,7 +148,8 @@ void ACustomNavigationDebugActor::BuildNavigation()
 	}
 
 	const FCustomNavRegionKey Key = GetRegionKey();
-	if (RequestedKey.RegionId != NAME_None && RequestedKey != Key)
+	const bool bHasNewKey = RequestedKey != Key;
+	if (RequestedKey.RegionId != NAME_None && bHasNewKey)
 	{
 		Subsystem->RemoveRegion(RequestedKey);
 		DebugDraw->SetMesh(nullptr);
@@ -170,6 +177,10 @@ void ACustomNavigationDebugActor::BuildNavigation()
 			DebugDraw->SetMesh(Existing);
 		}
 	}
+	if (bHasNewKey)
+	{
+		RefreshPathPreview();
+	}
 }
 
 void ACustomNavigationDebugActor::ClearNavigation()
@@ -177,12 +188,17 @@ void ACustomNavigationDebugActor::ClearNavigation()
 	UnbindFromSubsystem();
 	DebugDraw->SetMesh(nullptr);
 	LastBuildSummary.Reset();
+	ClearPathPreview();
 }
 
 void ACustomNavigationDebugActor::HandleRegionBuildFinished(const FCustomNavRegionKey& Key, const FCustomNavRegionStatus& Status)
 {
 	if (Key != RequestedKey)
 	{
+		if (Key == GetRegionKey())
+		{
+			RefreshPathPreview();
+		}
 		return;
 	}
 	UCustomNavigationWorldSubsystem* Subsystem = BoundSubsystem.Get();
@@ -198,6 +214,10 @@ void ACustomNavigationDebugActor::HandleRegionBuildFinished(const FCustomNavRegi
 	                                   Status.LastDiagnostics.ErrorCount,
 	                                   FirstError ? TEXT(" | ") : TEXT(""),
 	                                   FirstError ? *FirstError->ToString() : TEXT(""));
+	if (Key == GetRegionKey())
+	{
+		RefreshPathPreview();
+	}
 }
 
 void ACustomNavigationDebugActor::BeginPlay()
@@ -223,6 +243,8 @@ void ACustomNavigationDebugActor::OnConstruction(const FTransform& Transform)
 	{
 		BuildNavigation();
 	}
+	// Dragging a path widget only changes the preview; a pending rebuild refreshes it again once published.
+	RefreshPathPreview();
 }
 
 void ACustomNavigationDebugActor::PostRegisterAllComponents()
@@ -250,13 +272,17 @@ bool ACustomNavigationDebugActor::ShouldAutoBuildInEditor() const
 void ACustomNavigationDebugActor::ApplyWorldOffset(const FVector& InOffset, bool bWorldShift)
 {
 	Super::ApplyWorldOffset(InOffset, bWorldShift);
-	// The subsystem moves the test scene provider on a world shift; only the values cached here to detect changes have to follow,
-	// otherwise the next BuildNavigation sees a moved centre and rebuilds an identical scene.
-	if (bWorldShift && TestSceneBounds.IsValid)
+	if (!bWorldShift || InOffset.IsZero())
+	{
+		return;
+	}
+	// The subsystem moves the provider. Keep the cached values in sync so BuildNavigation can detect an unchanged scene.
+	if (TestSceneBounds.IsValid)
 	{
 		TestSceneBounds = TestSceneBounds.ShiftBy(InOffset);
 		TestSceneCenter += InOffset;
 	}
+	InvalidatePathPreviewForWorldShift(InOffset);
 }
 
 void ACustomNavigationDebugActor::Destroyed()

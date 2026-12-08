@@ -21,6 +21,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <float.h>
+#include <cmath>
+#include <limits.h>
 #include "DetourNavMesh.h"
 #include "DetourCommon.h"
 #include "DetourMath.h"
@@ -171,72 +173,53 @@ static void subdivide(BVItem* items, int nitems, int imin, int imax, int& curNod
 	}
 }
 
-static int createBVTree(dtNavMeshCreateParams* params, dtBVNode* nodes, int /*nnodes*/)
+static unsigned short clampBVBound(const double quantized)
 {
-	// Build tree
-	float quantFactor = 1 / params->cs;
-	BVItem* items = (BVItem*)dtAlloc(sizeof(BVItem)*params->polyCount, DT_ALLOC_TEMP);
-	for (int i = 0; i < params->polyCount; i++)
+	return static_cast<unsigned short>(dtClamp(quantized, 0.0, static_cast<double>(USHRT_MAX)));
+}
+
+static int createBVTree(const dtMeshTile& tile)
+{
+	const int polyCount = tile.header->detailMeshCount;
+	const double quantFactor = tile.header->bvQuantFactor;
+	BVItem* items = static_cast<BVItem*>(dtAlloc(sizeof(BVItem) * polyCount, DT_ALLOC_TEMP));
+	for (int i = 0; i < polyCount; ++i)
 	{
 		BVItem& it = items[i];
 		it.i = i;
-		// Calc polygon bounds. Use detail meshes if available.
-		if (params->detailMeshes)
+		const dtPoly& poly = tile.polys[i];
+		const dtPolyDetail& detail = tile.detailMeshes[i];
+		float bmin[3], bmax[3];
+		const float* first = &tile.verts[poly.verts[0] * 3];
+		dtVcopy(bmin, first);
+		dtVcopy(bmax, first);
+
+		// Detail triangles reference the stored polygon vertices followed by the retained detail vertices.
+		for (int j = 1; j < poly.vertCount; ++j)
 		{
-			int vb = (int)params->detailMeshes[i*4+0];
-			int ndv = (int)params->detailMeshes[i*4+1];
-			float bmin[3];
-			float bmax[3];
-
-			const float* dv = &params->detailVerts[vb*3];
-			dtVcopy(bmin, dv);
-			dtVcopy(bmax, dv);
-
-			for (int j = 1; j < ndv; j++)
-			{
-				dtVmin(bmin, &dv[j * 3]);
-				dtVmax(bmax, &dv[j * 3]);
-			}
-
-			// BV-tree uses cs for all dimensions
-			it.bmin[0] = (unsigned short)dtClamp((int)((bmin[0] - params->bmin[0])*quantFactor), 0, 0xffff);
-			it.bmin[1] = (unsigned short)dtClamp((int)((bmin[1] - params->bmin[1])*quantFactor), 0, 0xffff);
-			it.bmin[2] = (unsigned short)dtClamp((int)((bmin[2] - params->bmin[2])*quantFactor), 0, 0xffff);
-
-			it.bmax[0] = (unsigned short)dtClamp((int)((bmax[0] - params->bmin[0])*quantFactor), 0, 0xffff);
-			it.bmax[1] = (unsigned short)dtClamp((int)((bmax[1] - params->bmin[1])*quantFactor), 0, 0xffff);
-			it.bmax[2] = (unsigned short)dtClamp((int)((bmax[2] - params->bmin[2])*quantFactor), 0, 0xffff);
+			const float* vert = &tile.verts[poly.verts[j] * 3];
+			dtVmin(bmin, vert);
+			dtVmax(bmax, vert);
 		}
-		else
+		for (unsigned int j = 0; j < detail.vertCount; ++j)
 		{
-			const unsigned short* p = &params->polys[i*params->nvp * 2];
-			it.bmin[0] = it.bmax[0] = params->verts[p[0] * 3 + 0];
-			it.bmin[1] = it.bmax[1] = params->verts[p[0] * 3 + 1];
-			it.bmin[2] = it.bmax[2] = params->verts[p[0] * 3 + 2];
+			const float* vert = &tile.detailVerts[(detail.vertBase + j) * 3];
+			dtVmin(bmin, vert);
+			dtVmax(bmax, vert);
+		}
 
-			for (int j = 1; j < params->nvp; ++j)
-			{
-				if (p[j] == MESH_NULL_IDX) break;
-				unsigned short x = params->verts[p[j] * 3 + 0];
-				unsigned short y = params->verts[p[j] * 3 + 1];
-				unsigned short z = params->verts[p[j] * 3 + 2];
-
-				if (x < it.bmin[0]) it.bmin[0] = x;
-				if (y < it.bmin[1]) it.bmin[1] = y;
-				if (z < it.bmin[2]) it.bmin[2] = z;
-
-				if (x > it.bmax[0]) it.bmax[0] = x;
-				if (y > it.bmax[1]) it.bmax[1] = y;
-				if (z > it.bmax[2]) it.bmax[2] = z;
-			}
-			// Remap y
-			it.bmin[1] = (unsigned short)dtMathFloorf((float)it.bmin[1] * params->ch / params->cs);
-			it.bmax[1] = (unsigned short)dtMathCeilf((float)it.bmax[1] * params->ch / params->cs);
+		// A BV tree measures every axis in horizontal cell units.
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			const double min = (static_cast<double>(bmin[axis]) - tile.header->bmin[axis]) * quantFactor;
+			const double max = (static_cast<double>(bmax[axis]) - tile.header->bmin[axis]) * quantFactor;
+			it.bmin[axis] = clampBVBound(std::floor(min));
+			it.bmax[axis] = clampBVBound(std::ceil(max));
 		}
 	}
 	
 	int curNode = 0;
-	subdivide(items, params->polyCount, 0, params->polyCount, curNode, nodes);
+	subdivide(items, polyCount, 0, polyCount, curNode, tile.bvTree);
 	
 	dtFree(items);
 	
@@ -288,8 +271,10 @@ bool dtCreateNavMeshData(dtNavMeshCreateParams* params, unsigned char** outData,
 		return false;
 	if (!params->vertCount || !params->verts)
 		return false;
-	if (!params->polyCount || !params->polys)
+	if (params->polyCount <= 0 || params->polyCount > DT_MAX_TILE_POLYS || !params->polys)
+	{
 		return false;
+	}
 
 	const int nvp = params->nvp;
 	
@@ -575,14 +560,14 @@ bool dtCreateNavMeshData(dtNavMeshCreateParams* params, unsigned char** outData,
 	// We compress the mesh data by skipping them and using the navmesh coordinates.
 	if (params->detailMeshes)
 	{
-		unsigned short vbase = 0;
+		unsigned int vbase = 0;
 		for (int i = 0; i < params->polyCount; ++i)
 		{
 			dtPolyDetail& dtl = navDMeshes[i];
 			const int vb = (int)params->detailMeshes[i*4+0];
 			const int ndv = (int)params->detailMeshes[i*4+1];
 			const int nv = navPolys[i].vertCount;
-			dtl.vertBase = (unsigned int)vbase;
+			dtl.vertBase = vbase;
 			dtl.vertCount = (unsigned char)(ndv-nv);
 			dtl.triBase = (unsigned int)params->detailMeshes[i*4+2];
 			dtl.triCount = (unsigned char)params->detailMeshes[i*4+3];
@@ -590,7 +575,7 @@ bool dtCreateNavMeshData(dtNavMeshCreateParams* params, unsigned char** outData,
 			if (ndv-nv)
 			{
 				memcpy(&navDVerts[vbase*3], &params->detailVerts[(vb+nv)*3], sizeof(float)*3*(ndv-nv));
-				vbase += (unsigned short)(ndv-nv);
+				vbase += static_cast<unsigned int>(ndv-nv);
 			}
 		}
 		// Store triangles.
@@ -627,7 +612,14 @@ bool dtCreateNavMeshData(dtNavMeshCreateParams* params, unsigned char** outData,
 	// Store and create BVtree.
 	if (params->buildBvTree)
 	{
-		createBVTree(params, navBvtree, 2*params->polyCount);
+		dtMeshTile tile{};
+		tile.header = header;
+		tile.verts = navVerts;
+		tile.polys = navPolys;
+		tile.detailMeshes = navDMeshes;
+		tile.detailVerts = navDVerts;
+		tile.bvTree = navBvtree;
+		createBVTree(tile);
 	}
 	
 	// Store Off-Mesh connections.
