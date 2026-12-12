@@ -12,6 +12,8 @@ void FCustomNavTiledRegion::Reset(
 	Staged.Empty();
 	Cache.Empty();
 	Dirty.Empty();
+	Interrupted.Empty();
+	Frozen.Reset();
 	MarkDirty(Grid.GetAllTiles(), Revision);
 }
 
@@ -21,25 +23,85 @@ void FCustomNavTiledRegion::MarkDirty(const TArray<FIntPoint>& Coords, const FRe
 	for (const FIntPoint& Coord : Coords)
 	{
 		Dirty.FindOrAdd(Coord) = Revision;
-		Staged.Remove(Coord);
+		// A frozen batch publishes its own revision: this change belongs to the next batch.
+		if (Frozen.IsSet())
+		{
+			continue;
+		}
+		if (Staged.Remove(Coord) > 0 || IsRunning(Coord))
+		{
+			Interrupted.Add(Coord);
+		}
 	}
 }
 
 bool FCustomNavTiledRegion::FindNextTile(FIntPoint& OutCoord) const
 {
-	for (const FIntPoint& Coord : GetDirtyTiles())
+	bool bIsFound = false;
+	for (const FIntPoint& Coord : GetUnbuiltTiles())
 	{
-		if (!Staged.Contains(Coord) && !IsRunning(Coord))
+		if (IsRunning(Coord) || (bIsFound && !IsBetterNextTile(Coord, OutCoord)))
 		{
-			OutCoord = Coord;
+			continue;
+		}
+		OutCoord = Coord;
+		bIsFound = true;
+	}
+	return bIsFound;
+}
+
+bool FCustomNavTiledRegion::IsBetterNextTile(const FIntPoint& Coord, const FIntPoint& Best) const
+{
+	const bool bIsInterrupted = Interrupted.Contains(Coord);
+	if (bIsInterrupted != Interrupted.Contains(Best))
+	{
+		return !bIsInterrupted;
+	}
+	return Dirty.FindChecked(Coord) < Dirty.FindChecked(Best);
+}
+
+bool FCustomNavTiledRegion::HasTilesToBake() const
+{
+	if (Frozen.IsSet())
+	{
+		return Frozen->Inputs.Num() > 0;
+	}
+	FIntPoint Coord;
+	return FindNextTile(Coord);
+}
+
+bool FCustomNavTiledRegion::HasUntriedTile() const
+{
+	for (const FIntPoint& Coord : GetUnbuiltTiles())
+	{
+		if (!Interrupted.Contains(Coord))
+		{
 			return true;
 		}
 	}
 	return false;
 }
 
+TArray<FIntPoint> FCustomNavTiledRegion::GetUnbuiltTiles() const
+{
+	TArray<FIntPoint> Coords;
+	Coords.Reserve(Dirty.Num());
+	for (const FIntPoint& Coord : GetDirtyTiles())
+	{
+		if (!Staged.Contains(Coord))
+		{
+			Coords.Add(Coord);
+		}
+	}
+	return Coords;
+}
+
 bool FCustomNavTiledRegion::IsCurrent(const FIntPoint& Coord, const FRevision Revision) const
 {
+	if (Frozen.IsSet())
+	{
+		return Revision == Frozen->Revision;
+	}
 	const FRevision* const ChangedAt = Dirty.Find(Coord);
 	return ChangedAt != nullptr && *ChangedAt <= Revision;
 }
@@ -58,6 +120,47 @@ TArray<FIntPoint> FCustomNavTiledRegion::GetDirtyTiles() const
 	return Coords;
 }
 
+void FCustomNavTiledRegion::Freeze(FCustomNavFrozenTileBatch&& Batch)
+{
+	check(!Frozen.IsSet());
+	FCustomNavFrozenTileBatch& FrozenBatch = Frozen.Emplace();
+	FrozenBatch.Revision = Batch.Revision;
+	FrozenBatch.CollectTime = Batch.CollectTime;
+	FrozenBatch.Inputs.Reserve(Batch.Inputs.Num());
+	for (FCustomNavTileInput& Input : Batch.Inputs)
+	{
+		check(Input.Output.IsValid());
+		if (Input.Output->Status == ECustomNavBuildStatus::NoGeometry)
+		{
+			Stage(Input.Output);
+			continue;
+		}
+		FrozenBatch.Inputs.Add(MoveTemp(Input));
+	}
+}
+
+bool FCustomNavTiledRegion::TakeFrozenInput(FCustomNavTileInput& OutInput)
+{
+	check(Frozen.IsSet());
+	if (Frozen->Inputs.IsEmpty())
+	{
+		return false;
+	}
+	OutInput = Frozen->Inputs.Pop(EAllowShrinking::No);
+	return true;
+}
+
+FCustomNavTiledRegion::FRevision FCustomNavTiledRegion::GetBatchRevision(const FRevision DesiredRevision) const
+{
+	return Frozen.IsSet() ? Frozen->Revision : DesiredRevision;
+}
+
+double FCustomNavTiledRegion::GetFreezeTime() const
+{
+	check(Frozen.IsSet());
+	return Frozen->CollectTime;
+}
+
 void FCustomNavTiledRegion::Stage(const FCustomNavTileOutputPtr& Output)
 {
 	check(Output.IsValid());
@@ -69,9 +172,11 @@ void FCustomNavTiledRegion::Stage(const FCustomNavTileOutputPtr& Output)
 	}
 }
 
-void FCustomNavTiledRegion::DiscardStaged()
+void FCustomNavTiledRegion::DiscardBatch()
 {
 	Staged.Empty();
+	Interrupted.Empty();
+	Frozen.Reset();
 }
 
 TArray<FCustomNavTileCandidate> FCustomNavTiledRegion::ComposeCandidates() const
@@ -95,14 +200,20 @@ TArray<FCustomNavTileCandidate> FCustomNavTiledRegion::ComposeCandidates() const
 	return Candidates;
 }
 
-void FCustomNavTiledRegion::Commit()
+void FCustomNavTiledRegion::Commit(const FRevision Revision)
 {
 	for (const TPair<FIntPoint, FCustomNavTileOutputPtr>& Pair : Staged)
 	{
 		Cache.Add(Pair.Key, Pair.Value);
 	}
-	Staged.Empty();
-	Dirty.Empty();
+	for (TMap<FIntPoint, FRevision>::TIterator It(Dirty); It; ++It)
+	{
+		if (It.Value() <= Revision)
+		{
+			It.RemoveCurrent();
+		}
+	}
+	DiscardBatch();
 }
 
 void FCustomNavTiledRegion::SetRunning(const TSharedPtr<FCustomNavTileOutput, ESPMode::ThreadSafe>& Output)

@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Navigation/CustomNavigationTypes.h"
+#include "Navigation/CustomNavigationFrozenTileBatch.h"
 #include "Navigation/CustomNavigationTileCandidate.h"
 #include "Navigation/CustomNavigationTileOutput.h"
 #include "Navigation/Internal/CustomNavigationTileGrid.h"
@@ -16,6 +17,10 @@
  * change drops it, so the tile is baked again. Once every dirty tile has a current staged result the batch publishes:
  * the staged results replace the cached ones, and the cache keeps every tile of the last publication for reuse.
  * A failed batch drops its staged results but keeps its dirty tiles, so a retry rebakes exactly those.
+ *
+ * Changes that arrive faster than a batch is baked would keep it from ever completing. The region remembers which tiles
+ * lost work to a change, and the subsystem can freeze the batch: the missing tiles are collected at one revision, and
+ * later changes wait for the next batch instead of dropping results. The frozen batch publishes that revision.
  */
 class FCustomNavTiledRegion
 {
@@ -27,27 +32,48 @@ public:
 
 	/** Starts over with new bounds or settings: derives the grid, drops every result and marks every tile dirty. */
 	void Reset(const FBox& RegionBounds, const FCustomNavBuildSettings& Settings, FRevision Revision);
-	/** Marks the tiles dirty at Revision and drops their staged results. */
+	/** Marks the tiles dirty at Revision. Drops their staged results unless the batch is frozen. */
 	void MarkDirty(const TArray<FIntPoint>& Coords, FRevision Revision);
 
 	const FCustomNavTileGrid& GetGrid() const { return Grid; }
 	/** Why the grid is invalid, if it is. */
 	const FCustomNavDiagnostics& GetGridDiagnostics() const { return GridDiagnostics; }
 
-	/** First dirty tile, in grid order, that has no staged result and is not being baked. */
+	/**
+	 * The dirty tile to bake next, among those without a staged result that are not being baked. Tiles that already lost
+	 * work to a change go last, otherwise the longest unchanged tile goes first (grid order breaks ties), so a tile that
+	 * keeps changing does not hold up the others.
+	 */
 	[[nodiscard]] bool FindNextTile(FIntPoint& OutCoord) const;
-	/** A result collected at Revision still reflects every change of the tile. */
+	/** Some tile still has to be baked before the batch can publish. */
+	[[nodiscard]] bool HasTilesToBake() const;
+	/** Some tile without a result has not lost work to a change yet: baking it normally may still succeed. */
+	[[nodiscard]] bool HasUntriedTile() const;
+	/** Dirty tiles without a staged result, in grid order. */
+	[[nodiscard]] TArray<FIntPoint> GetUnbuiltTiles() const;
+	/** A result collected at Revision belongs to the batch: no later change touched the tile, or the batch is frozen. */
 	[[nodiscard]] bool IsCurrent(const FIntPoint& Coord, FRevision Revision) const;
 	[[nodiscard]] bool HasDirtyTiles() const { return Dirty.Num() > 0; }
 	/** Dirty tiles in grid order. */
 	[[nodiscard]] TArray<FIntPoint> GetDirtyTiles() const;
 
+	/** Protects the batch from later changes. Batch holds every unbuilt tile; those without geometry are staged here. */
+	void Freeze(FCustomNavFrozenTileBatch&& Batch);
+	[[nodiscard]] bool IsFrozen() const { return Frozen.IsSet(); }
+	/** Takes a tile of the frozen batch that still has to be baked; false when none is left. */
+	[[nodiscard]] bool TakeFrozenInput(FCustomNavTileInput& OutInput);
+	/** Revision the batch publishes: the one it was frozen at, otherwise the region's desired revision. */
+	[[nodiscard]] FRevision GetBatchRevision(FRevision DesiredRevision) const;
+	/** Scheduler clock when the batch was frozen [s]. The batch must be frozen. */
+	[[nodiscard]] double GetFreezeTime() const;
+
 	void Stage(const FCustomNavTileOutputPtr& Output);
-	void DiscardStaged();
+	/** Drops the staged results and unfreezes; the tiles stay dirty. */
+	void DiscardBatch();
 	/** Every tile of the grid in grid order: its staged result if any, otherwise its cached one. */
 	[[nodiscard]] TArray<FCustomNavTileCandidate> ComposeCandidates() const;
-	/** The staged results become the cache, and the batch is done. */
-	void Commit();
+	/** The staged results become the cache, and the batch is done. Tiles changed after Revision stay dirty. */
+	void Commit(FRevision Revision);
 
 	/** The partly filled result of the tile being baked; the worker's output completes it. */
 	void SetRunning(const TSharedPtr<FCustomNavTileOutput, ESPMode::ThreadSafe>& Output);
@@ -68,6 +94,8 @@ public:
 	[[nodiscard]] static FCustomNavDiagnostics GatherDiagnostics(const TArray<FCustomNavTileCandidate>& Candidates);
 
 private:
+	/** True if Coord is a better next tile than Best; on a tie Best stays. */
+	[[nodiscard]] bool IsBetterNextTile(const FIntPoint& Coord, const FIntPoint& Best) const;
 	[[nodiscard]] static int64 GetOutputBytes(const FCustomNavTileOutputPtr& Output);
 
 	FCustomNavTileGrid Grid;
@@ -75,6 +103,9 @@ private:
 	TMap<FIntPoint, FRevision> Dirty;
 	TMap<FIntPoint, FCustomNavTileOutputPtr> Staged;
 	TMap<FIntPoint, FCustomNavTileOutputPtr> Cache;
+	/** Tiles whose staged or running result a change invalidated since the last batch ended. */
+	TSet<FIntPoint> Interrupted;
+	TOptional<FCustomNavFrozenTileBatch> Frozen;
 	TSharedPtr<FCustomNavTileOutput, ESPMode::ThreadSafe> Running;
 	int32 TilesBaked = 0;
 };

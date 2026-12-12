@@ -1,0 +1,218 @@
+// Created by Stalker7274
+
+#include "Tests/CustomNavigationTileBuildListener.h"
+#include "Tests/CustomNavigationTileChurnEdit.h"
+#include "Tests/CustomNavigationTileChurnReport.h"
+#include "Tests/CustomNavigationTileChurnSimulation.h"
+#include "Tests/CustomNavigationTileMovingObstacle.h"
+#include "Tests/CustomNavigationTileTestEnv.h"
+#include "Navigation/CustomNavigationHardcodedProvider.h"
+#include "Navigation/CustomNavigationWorldSubsystem.h"
+#include "Misc/AutomationTest.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A stale mesh is the complete mesh of one earlier moment, never a mixture of tiles from different moments
+// ---------------------------------------------------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavTileFrozenRevisionTest, "CustomNavigation.Tiles.FrozenRevision", FCustomNavTileTestEnv::Flags)
+
+bool FCustomNavTileFrozenRevisionTest::RunTest(const FString& Parameters)
+{
+	constexpr int32 NumFrames = 300;
+	constexpr int32 MinStaleMeshes = 3;
+	FCustomNavTileTestEnv Env(*this);
+	if (!Env.Init())
+	{
+		return false;
+	}
+	UCustomNavigationWorldSubsystem& Subsystem = Env.GetSubsystem();
+	const FVector Center(700.0, 100.0, 0.0);
+	const FCustomNavRegionKey Key(TEXT("FrozenRevision"), TEXT("Default"));
+	FCustomNavTileMovingObstacle Obstacle(Env, Center);
+	Obstacle.MoveTo(0);
+	FCustomNavRegionMeshPtr Latest = Env.BuildRegion(Key, Center);
+	if (!Latest.IsValid())
+	{
+		return false;
+	}
+
+	FCustomNavTileChurnSimulation Simulation(Env, Key);
+	TMap<uint64, int32> FrameByRevision;
+	FrameByRevision.Reserve(NumFrames);
+	TArray<FCustomNavRegionMeshPtr> StaleMeshes;
+	for (int32 Frame = 0; Frame < NumFrames; ++Frame)
+	{
+		Simulation.BeginFrame();
+		Obstacle.MoveTo(Frame);
+		FrameByRevision.Add(Subsystem.GetRegionStatus(Key).DesiredRevision, Frame);
+		Simulation.EndFrame();
+		const FCustomNavRegionMeshPtr Mesh = Subsystem.GetPublishedRegion(Key, true);
+		if (Mesh != Latest)
+		{
+			StaleMeshes.Add(Mesh);
+			Latest = Mesh;
+		}
+	}
+	TestTrue(
+		*FString::Printf(TEXT("%d stale meshes published"), StaleMeshes.Num()), StaleMeshes.Num() >= MinStaleMeshes);
+
+	// Compare each with a clean build of the obstacle's place at that revision.
+	FCustomNavSchedulingPolicy Immediate;
+	Immediate.DebounceSeconds = 0.0;
+	Subsystem.SetSchedulingPolicy(Immediate);
+	for (const FCustomNavRegionMeshPtr& Stale : StaleMeshes)
+	{
+		const int32* const Frame = FrameByRevision.Find(Stale->Revision);
+		if (!TestNotNull(TEXT("The stale mesh has the revision of a simulated frame"), Frame))
+		{
+			return false;
+		}
+		Obstacle.MoveTo(*Frame);
+		const FString Name = FString::Printf(TEXT("Frame%d"), *Frame);
+		const FCustomNavRegionKey CleanKey(*Name, TEXT("Default"));
+		const FCustomNavRegionMeshPtr Clean = Env.BuildRegion(CleanKey, Center);
+		if (!Clean.IsValid())
+		{
+			return false;
+		}
+		TestTrue(
+			*FString::Printf(TEXT("%s: same polygon vertices"), *Name), Stale->PolyVertices == Clean->PolyVertices);
+		TestTrue(*FString::Printf(TEXT("%s: same polygons"), *Name),
+			Stale->PolyIndices == Clean->PolyIndices && Stale->PolyOffsets == Clean->PolyOffsets);
+		TestTrue(*FString::Printf(TEXT("%s: same detail mesh"), *Name), Stale->DetailVertices == Clean->DetailVertices);
+		Subsystem.RemoveRegion(CleanKey);
+	}
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Geometry changes leave a frozen batch alone; a change of the region's inputs drops it
+// ---------------------------------------------------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavTileFrozenBatchTest, "CustomNavigation.Tiles.FrozenBatch", FCustomNavTileTestEnv::Flags)
+
+bool FCustomNavTileFrozenBatchTest::RunTest(const FString& Parameters)
+{
+	constexpr double QuietSeconds = 2.0;
+	constexpr double EditHalfSize = 50.0;
+	/** Every tile bakes for one frame. */
+	constexpr double BatchSeconds = FCustomNavTileTestEnv::NumTiles / FCustomNavTileChurnSimulation::FramesPerSecond;
+	FCustomNavTileTestEnv Env(*this);
+	if (!Env.Init())
+	{
+		return false;
+	}
+	UCustomNavigationWorldSubsystem& Subsystem = Env.GetSubsystem();
+	const FVector Center(-300.0, 600.0, 0.0);
+	const FVector MovedCenter = Center + FVector(FCustomNavTileTestEnv::TileSize, 0.0, 0.0);
+	const FCustomNavRegionKey Key(TEXT("FrozenBatch"), TEXT("Default"));
+	Env.AddFloor(Center, 2.0 * FCustomNavTileTestEnv::TileSize);
+	const FCustomNavRegionMeshPtr First = Env.BuildRegion(Key, Center);
+	if (!First.IsValid())
+	{
+		return false;
+	}
+
+	// Once a change has interrupted each of the four tiles, the batch is frozen and its first tile is baking.
+	FCustomNavTileChurnSimulation Simulation(Env, Key);
+	FCustomNavTileChurnEdit Edit;
+	Edit.Bounds = FBox(Center - FVector(EditHalfSize), Center + FVector(EditHalfSize));
+	Edit.FramePeriod = 1;
+	if (!TestTrue(TEXT("Every tile interrupted"), Simulation.RunUntilDiscarded(Edit, FCustomNavTileTestEnv::NumTiles)))
+	{
+		return false;
+	}
+	const FCustomNavRegionStatus Frozen = Subsystem.GetRegionStatus(Key);
+	const FCustomNavTileBuildListener Listener(Subsystem, Key);
+	TestEqual(TEXT("Frozen: nothing published yet"), Frozen.PublishedRevision, First->Revision);
+
+	Simulation.Run(BatchSeconds, Edit);
+	const FCustomNavRegionStatus Published = Subsystem.GetRegionStatus(Key);
+	TestEqual(TEXT("Changes drop no frozen tile"), Published.DiscardedCompletions, Frozen.DiscardedCompletions);
+	TestEqual(TEXT("Published once"), Listener.GetPublishedRevisions().Num(), 1);
+	TestEqual(TEXT("Published the frozen revision"), Published.PublishedRevision, Frozen.DesiredRevision);
+	TestTrue(TEXT("Published as stale"), Published.bPublishedIsStale);
+	TestEqual(TEXT("The later changes are queued"), Published.State, ECustomNavRegionState::Pending);
+	Env.TestDirtyTiles(TEXT("Published"), Key, {FIntPoint(0, 0), FIntPoint(1, 0), FIntPoint(0, 1), FIntPoint(1, 1)});
+
+	// New bounds while the next frozen batch is baking: none of its tiles may reach a mesh.
+	if (!TestTrue(TEXT("Interrupted again"), Simulation.RunUntilDiscarded(Edit, FCustomNavTileTestEnv::NumTiles)))
+	{
+		return false;
+	}
+	TestTrue(TEXT("New bounds accepted"), Env.RequestRegion(Key, MovedCenter) > 0);
+	const FCustomNavTileChurnReport Moved = Simulation.RunQuiet(QuietSeconds);
+	TestEqual(TEXT("New bounds: one mesh"), Moved.NumPublished, 1);
+	const FCustomNavRegionMeshPtr Mesh = Subsystem.GetPublishedRegion(Key);
+	if (!TestTrue(TEXT("New bounds: a current mesh"), Mesh.IsValid()))
+	{
+		return false;
+	}
+	Env.TestTileLayout(TEXT("New bounds"), *Mesh, MovedCenter);
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Under constant changes a failed or empty batch keeps the last mesh, and the region recovers by itself
+// ---------------------------------------------------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavTileFrozenFailureTest, "CustomNavigation.Tiles.FrozenFailure", FCustomNavTileTestEnv::Flags)
+
+bool FCustomNavTileFrozenFailureTest::RunTest(const FString& Parameters)
+{
+	/** Longer than MaxLatencySeconds and a batch of four tiles [s]. */
+	constexpr double ChurnSeconds = 1.5;
+	constexpr double QuietSeconds = 2.0;
+	constexpr double EditHalfSize = 50.0;
+	FCustomNavTileTestEnv Env(*this);
+	if (!Env.Init())
+	{
+		return false;
+	}
+	UCustomNavigationWorldSubsystem& Subsystem = Env.GetSubsystem();
+	const FVector Center(150.0, -450.0, 0.0);
+	const FCustomNavRegionKey Key(TEXT("FrozenFailure"), TEXT("Default"));
+	Env.AddFloor(Center, FCustomNavTileTestEnv::TileSize);
+	const FCustomNavRegionMeshPtr First = Env.BuildRegion(Key, Center);
+	if (!First.IsValid())
+	{
+		return false;
+	}
+	FCustomNavTileChurnSimulation Simulation(Env, Key);
+	FCustomNavTileChurnEdit Edit;
+	Edit.Bounds = FBox(Center - FVector(EditHalfSize), Center + FVector(EditHalfSize));
+	Edit.FramePeriod = 1;
+
+	// The provider fails in the pass that interrupts the last tile and so freezes the batch.
+	constexpr int32 AllButLastTile = FCustomNavTileTestEnv::NumTiles - 1;
+	if (!TestTrue(TEXT("Three tiles interrupted"), Simulation.RunUntilDiscarded(Edit, AllButLastTile)))
+	{
+		return false;
+	}
+	Env.GetProvider().SetFailCollection(true);
+	TestTrue(TEXT("The last tile interrupted"), Simulation.RunUntilDiscarded(Edit, 1));
+	const FCustomNavRegionStatus Failed = Subsystem.GetRegionStatus(Key);
+	TestEqual(TEXT("Failed: outcome"), Failed.LastOutcome, ECustomNavBuildStatus::CollectionFailed);
+	TestTrue(TEXT("Failed: the last mesh stays visible"), Subsystem.GetPublishedRegion(Key, true) == First);
+	Env.GetProvider().SetFailCollection(false);
+	TestTrue(TEXT("Published again under the same changes"), Simulation.Run(ChurnSeconds, Edit).NumPublished > 0);
+
+	// All geometry is gone: the batch is complete without a single job.
+	Env.GetProvider().Clear();
+	Simulation.Run(ChurnSeconds, Edit);
+	const FCustomNavRegionMeshPtr Last = Subsystem.GetPublishedRegion(Key, true);
+	const FCustomNavTileChurnReport Empty = Simulation.Run(ChurnSeconds, Edit);
+	TestEqual(TEXT("Empty: outcome"), Subsystem.GetRegionStatus(Key).LastOutcome, ECustomNavBuildStatus::NoGeometry);
+	TestEqual(TEXT("Empty: no jobs"), Empty.NumJobs, 0);
+	TestTrue(TEXT("Empty: the last mesh stays visible"), Subsystem.GetPublishedRegion(Key, true) == Last);
+
+	Env.AddFloor(Center, FCustomNavTileTestEnv::TileSize);
+	Subsystem.InvalidateAll();
+	Simulation.RunQuiet(QuietSeconds);
+	TestTrue(TEXT("Current mesh once the geometry is back"), Subsystem.GetPublishedRegion(Key).IsValid());
+	return true;
+}
+
+#endif

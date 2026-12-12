@@ -308,7 +308,8 @@ double UCustomNavigationWorldSubsystem::Now() const
 
 bool UCustomNavigationWorldSubsystem::IsDue(const FRegionRecord& Record, double Time) const
 {
-	return Time - Record.LastDirtyTime >= Policy.DebounceSeconds || Time - Record.FirstDirtyTime >= Policy.MaxLatencySeconds;
+	return Time - Record.LastDirtyTime >= Policy.DebounceSeconds
+		|| Time - Record.FirstDirtyTime >= Policy.MaxLatencySeconds || IsTileBatchDue(Record, Time);
 }
 
 bool UCustomNavigationWorldSubsystem::IsStarving(const FRegionRecord& Record, double Time) const
@@ -501,7 +502,7 @@ void UCustomNavigationWorldSubsystem::FlushPendingBuilds()
 		return;
 	}
 	TGuardValue<bool> FlushGuard(bFlushing, true);
-	// Each region is collected at most once per pass. A region invalidated during its own collection is queued again
+	// Each region is tried at most once per pass. A region invalidated during its own collection is queued again
 	// and waits for the next pass, so a provider that always invalidates cannot keep the game thread in this loop.
 	TSet<FCustomNavRegionKey, DefaultKeyFuncs<FCustomNavRegionKey>, TInlineSetAllocator<8>> Attempted;
 	while (!bClosing && ActiveRequestId == 0)
@@ -689,7 +690,8 @@ void UCustomNavigationWorldSubsystem::DispatchBuild(FRegionRecord& Record,
 	Record.RunningDispatchTime = DispatchTime;
 	Record.RunningInputGeneration = Token.InputGeneration;
 	// A region that already waited past the latency limit (long queue, deferral, churn) must not be cancelled again.
-	// A tile is never protected: a change cancels it only when it touches that tile, and the tile is rebaked next.
+	// A tile is never protected on its own: a change cancels it only when it touches that tile, and a batch that keeps
+	// losing tiles to changes is frozen as a whole instead (FreezeTiles).
 	Record.bRunningProtected = !Token.IsTile() && IsStarving(Record, DispatchTime);
 	Record.bRunningDynamicUnsupported = bDynamicUnsupported;
 	Record.RunningCollectDiagnostics = MoveTemp(CollectDiagnostics);

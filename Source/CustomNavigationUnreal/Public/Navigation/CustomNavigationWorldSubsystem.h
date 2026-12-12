@@ -18,6 +18,7 @@ struct FCustomNavCancellation;
 struct FCustomNavBuildCompletionQueue;
 struct FCustomNavBuildSnapshot;
 struct FCustomNavCollectionStamp;
+struct FCustomNavTileInput;
 struct FCustomNavTileOutput;
 class FCustomNavTiledRegion;
 
@@ -52,7 +53,7 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FOnCustomNavRegionMeshInvalidated, const FCu
  * region dirty. A dirty region starts once it has been quiet for DebounceSeconds, or MaxLatencySeconds after its
  * first unbuilt change, whichever comes first; among due regions the oldest queued goes first. At most
  * MaxPendingRegions wait in the pending queue, the rest are Deferred in FIFO order and promoted when room frees.
- * Each region is collected at most once per scheduler pass; one invalidated during its own collection waits for the next.
+ * Each region is tried at most once per scheduler pass; one invalidated during its own collection waits for the next.
  * Scheduling calls made from inside a provider's CollectGeometry are ignored (the outer pass continues).
  *
  * World origin rebasing: on FCoreDelegates::PostWorldOriginOffset for this world, region bounds are shifted, published
@@ -61,9 +62,12 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FOnCustomNavRegionMeshInvalidated, const FCu
  *
  * Tiled regions (FCustomNavBuildSettings::bBuildTiles): the region is a grid of tiles in one Detour navmesh. A geometry
  * change marks dirty only the tiles whose padded input bounds it touches and cancels only a running job of such a tile.
- * The dirty tiles are collected and baked one job at a time, at most one collection per region per scheduler pass, and
- * their results are staged. Once every dirty tile has a current result, the navmesh is assembled on the game thread
- * from the staged tiles and the cached tiles of the last publication, and published with its revision in one step.
+ * The dirty tiles are collected and baked one job at a time, normally one tile per scheduler pass, and their results
+ * are staged. Once every dirty tile has a current result, the navmesh is assembled on the game thread from the staged
+ * tiles and the cached tiles of the last publication, and published with its revision in one step.
+ * Tiles that keep changing are baked last. If changes keep dropping results until the region has gone MaxLatencySeconds
+ * without an update, the tiles that are still missing are collected together, in one pass, and the batch is frozen:
+ * further changes wait for the next batch, and the frozen one is published as stale (see bPublishStaleUnderChurn).
  * A failed tile or assembly discards the staged batch and keeps the last published mesh. Changes of any other input
  * (bounds, settings, providers, world origin) rebuild every tile.
  */
@@ -245,6 +249,8 @@ private:
 	double Now() const;
 	bool IsDue(const FRegionRecord& Record, double Time) const;
 	bool IsStarving(const FRegionRecord& Record, double Time) const;
+	/** A tiled region's batch that must go on although its geometry keeps changing. */
+	[[nodiscard]] bool IsTileBatchDue(const FRegionRecord& Record, double Time) const;
 	/**
 	 * Collects, validates and dispatches one region. Returns true if a job was launched.
 	 * Takes the key, not a record reference: providers run inside and may re-enter the subsystem.
@@ -273,10 +279,20 @@ private:
 	uint64 RetryTiles(FRegionRecord& Record);
 	/** Collects and dispatches the next dirty tile, or publishes when every dirty tile has a result. */
 	bool TryStartTileBuild(const FCustomNavRegionKey& Key);
-	bool CollectTile(const FCustomNavRegionKey& Key, const FIntPoint& Coord);
-	/** Stages an empty tile, fails the batch, or hands the tile's snapshot to the worker. Returns true if a job was launched. */
-	bool DispatchTile(FRegionRecord& Record, const TSharedRef<FCustomNavBuildSnapshot, ESPMode::ThreadSafe>& Snapshot,
-		const TSharedRef<FCustomNavTileOutput, ESPMode::ThreadSafe>& Output);
+	/**
+	 * Collects and validates one tile. False if the batch cannot use the result: the batch has failed, or the region
+	 * changed meanwhile and is queued again. Providers run inside, so every record reference is invalid afterwards.
+	 */
+	[[nodiscard]] bool CollectTile(
+		const FCustomNavRegionKey& Key, const FIntPoint& Coord, FCustomNavTileInput& OutInput);
+	/** Stages an empty tile or hands the tile's snapshot to the worker. Returns true if a job was launched. */
+	bool DispatchTile(FRegionRecord& Record, const FCustomNavTileInput& Input);
+	/** The region has waited too long, and changes have interrupted every tile its batch still misses. */
+	[[nodiscard]] bool ShouldFreezeTiles(const FRegionRecord& Record) const;
+	/** Collects every missing tile now, freezes the batch at this revision and dispatches its first tile. */
+	bool FreezeTiles(const FCustomNavRegionKey& Key);
+	/** Dispatches the next tile of the frozen batch, or publishes when none is left. Returns true if a job was launched. */
+	bool StartFrozenTile(FRegionRecord& Record);
 	void OnTileBuildCompleted(FRegionRecord& Record, FCustomNavBuildResult&& Result);
 	/** Clears the running job of the region and returns the partly filled result of its tile; null if no longer tiled. */
 	TSharedPtr<FCustomNavTileOutput, ESPMode::ThreadSafe> TakeRunningTile(FRegionRecord& Record);
@@ -286,6 +302,8 @@ private:
 	void PublishTiles(FRegionRecord& Record);
 	void PublishTileMesh(
 		FRegionRecord& Record, const FCustomNavRegionMeshPtr& Mesh, FCustomNavDiagnostics&& Diagnostics);
+	/** Queues the changes a frozen batch does not contain. Call before the batch ends. */
+	void RequeueLaterChanges(FRegionRecord& Record);
 	/** Discards the staged batch and reports the failed tile. May broadcast: Record must not be used afterwards. */
 	void FailTileBatch(FRegionRecord& Record, const FIntPoint& Coord, ECustomNavBuildStatus Status,
 		FCustomNavDiagnostics&& Diagnostics);

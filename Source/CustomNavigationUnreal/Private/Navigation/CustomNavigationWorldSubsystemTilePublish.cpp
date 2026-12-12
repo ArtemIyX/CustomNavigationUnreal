@@ -15,8 +15,9 @@ void UCustomNavigationWorldSubsystem::OnTileBuildCompleted(FRegionRecord& Record
 	const TSharedPtr<FCustomNavTileOutput, ESPMode::ThreadSafe> Output =
 		bIsRunningJob ? TakeRunningTile(Record) : nullptr;
 
-	// Built for this region record, with its current inputs, in the current world frame, and no change has touched the
-	// tile since its collection. Edits of other tiles do not matter: they are rebaked on their own.
+	// Built for this region record, with its current inputs, in the current world frame, and still part of the batch: it
+	// is frozen, or no change has touched the tile since its collection. Edits of other tiles do not matter: they are
+	// rebaked on their own.
 	const bool bIsCurrent = Output.IsValid() && Token.RegionInstanceId == Record.InstanceId
 						 && Token.OriginGeneration == OriginGeneration
 						 && Token.InputGeneration == Record.InputGeneration
@@ -67,8 +68,7 @@ TSharedPtr<FCustomNavTileOutput, ESPMode::ThreadSafe> UCustomNavigationWorldSubs
 
 void UCustomNavigationWorldSubsystem::AdvanceTiles(FRegionRecord& Record)
 {
-	FIntPoint Coord;
-	if (Record.Tiles->FindNextTile(Coord))
+	if (Record.Tiles->HasTilesToBake())
 	{
 		// Collected on a later scheduler pass: one tile collection per region and pass keeps the game-thread cost of a
 		// batch spread over frames instead of collecting the whole region at once.
@@ -84,17 +84,18 @@ void UCustomNavigationWorldSubsystem::PublishTiles(FRegionRecord& Record)
 	FCustomNavTiledRegion& Tiles = *Record.Tiles;
 	FCustomNavTileAssemblyInput Input;
 	Input.Key = Record.Key;
-	Input.Revision = Record.DesiredRevision;
+	Input.Revision = Tiles.GetBatchRevision(Record.DesiredRevision);
 	Input.Grid = &Tiles.GetGrid();
 	Input.Tiles = Tiles.ComposeCandidates();
 	FCustomNavDiagnostics Diagnostics = FCustomNavTiledRegion::GatherDiagnostics(Input.Tiles);
-	// Every dirty tile has a current result, so this outcome covers the desired revision: a queued pass would only
-	// assemble the same mesh again.
+	// Every tile has a result for the batch's revision. Unless the batch was frozen that is the desired one, and a queued
+	// pass would only assemble the same mesh again.
 	Record.bPending = false;
+	RequeueLaterChanges(Record);
 
 	if (!FCustomNavTiledRegion::HasWalkableTile(Input.Tiles))
 	{
-		Tiles.Commit();
+		Tiles.Commit(Input.Revision);
 		FinishWithoutWorker(Record, FCustomNavTiledRegion::GetEmptyBatchStatus(Input.Tiles), MoveTemp(Diagnostics));
 		return;
 	}
@@ -102,12 +103,11 @@ void UCustomNavigationWorldSubsystem::PublishTiles(FRegionRecord& Record)
 	if (!Mesh.IsValid())
 	{
 		// The cache still holds the last published tiles, and the dirty tiles stay dirty for a retry.
-		Tiles.DiscardStaged();
+		Tiles.DiscardBatch();
 		FinishWithoutWorker(Record, ECustomNavBuildStatus::BuildFailed, MoveTemp(Diagnostics));
 		return;
 	}
 	Record.bPublishedDynamicUnsupported = FCustomNavTiledRegion::IsDynamicUnsupported(Input.Tiles);
-	Tiles.Commit();
 	PublishTileMesh(Record, Mesh, MoveTemp(Diagnostics));
 }
 
@@ -115,12 +115,23 @@ void UCustomNavigationWorldSubsystem::PublishTileMesh(
 	FRegionRecord& Record, const FCustomNavRegionMeshPtr& Mesh, FCustomNavDiagnostics&& Diagnostics)
 {
 	check(Mesh.IsValid());
+	Record.OldestUnpublishedChangeTime.Reset();
+	if (Mesh->Revision != Record.DesiredRevision)
+	{
+		Diagnostics.Warning(ECustomNavDiagnosticCode::PublishedUnderChurn, FCustomNavTiledRegion::StageName,
+			FString::Printf(
+				TEXT(
+					"Tiles kept changing for over %.2f s; published revision %llu as stale while revision %llu is pending"),
+				Policy.MaxLatencySeconds, Mesh->Revision, Record.DesiredRevision));
+		// Everything changed after the batch was frozen is still missing from the mesh.
+		Record.OldestUnpublishedChangeTime = Record.Tiles->GetFreezeTime();
+	}
+	Record.Tiles->Commit(Mesh->Revision);
 	Record.Published = Mesh;
 	Record.PublishedRevision = Mesh->Revision;
 	Record.LastOutcome = ECustomNavBuildStatus::Success;
 	Record.LastOutcomeRevision = Mesh->Revision;
 	Record.LastDiagnostics = MoveTemp(Diagnostics);
-	Record.OldestUnpublishedChangeTime.Reset();
 
 	const double* const AssemblyMs = Mesh->StageTimingsMs.Find(FCustomNavTileAssembler::StageName);
 	UE_LOG(LogCustomNavigation, Log,
@@ -137,6 +148,17 @@ void UCustomNavigationWorldSubsystem::PublishTileMesh(
 	}
 }
 
+void UCustomNavigationWorldSubsystem::RequeueLaterChanges(FRegionRecord& Record)
+{
+	if (Record.Tiles->GetBatchRevision(Record.DesiredRevision) == Record.DesiredRevision)
+	{
+		return;
+	}
+	// Launching a tile of the frozen batch cleared the flag these changes had set.
+	Record.bPending = true;
+	EnqueuePending(Record.Key);
+}
+
 void UCustomNavigationWorldSubsystem::FailTileBatch(FRegionRecord& Record, const FIntPoint& Coord,
 	const ECustomNavBuildStatus Status, FCustomNavDiagnostics&& Diagnostics)
 {
@@ -147,7 +169,8 @@ void UCustomNavigationWorldSubsystem::FailTileBatch(FRegionRecord& Record, const
 			*UEnum::GetValueAsString(Status), *FailedStage));
 	if (Record.Tiles.IsValid())
 	{
-		Record.Tiles->DiscardStaged();
+		RequeueLaterChanges(Record);
+		Record.Tiles->DiscardBatch();
 	}
 	FinishWithoutWorker(Record, Status, MoveTemp(Diagnostics));
 }

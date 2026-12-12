@@ -437,6 +437,8 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRegionStatus
  * Without starvation: a region that keeps changing still gets a build at least every MaxLatencySeconds,
  * and once it has gone that long without any published update a running build is no longer cancelled by new
  * geometry changes; its result is published as stale (bPublishedIsStale) and the newest revision builds next.
+ * A tiled region is not one build but a batch of them: there the whole batch is protected. Its missing tiles are
+ * collected together, and it publishes the geometry of that moment as stale.
  * See bPublishStaleUnderChurn for what disqualifies a build.
  */
 struct CUSTOMNAVIGATIONUNREAL_API FCustomNavSchedulingPolicy

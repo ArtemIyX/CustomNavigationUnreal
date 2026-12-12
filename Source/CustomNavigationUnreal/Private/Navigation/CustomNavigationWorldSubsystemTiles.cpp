@@ -2,7 +2,9 @@
 
 #include "Navigation/CustomNavigationWorldSubsystem.h"
 #include "Navigation/CustomNavigationCollectionStamp.h"
+#include "Navigation/CustomNavigationFrozenTileBatch.h"
 #include "Navigation/CustomNavigationTiledRegion.h"
+#include "Navigation/CustomNavigationTileInput.h"
 #include "Navigation/CustomNavigationTileOutput.h"
 #include "Navigation/Internal/CustomNavigationRecastBuilder.h"
 #include "Navigation/Internal/CustomNavigationSnapshot.h"
@@ -31,8 +33,8 @@ void UCustomNavigationWorldSubsystem::MarkTilesDirty(FRegionRecord& Record, cons
 	FCustomNavTiledRegion& Tiles = *Record.Tiles;
 	for (const FIntPoint& Coord : Coords)
 	{
-		// Its result would be discarded anyway: the tile now needs the newer geometry.
-		if (Tiles.IsRunning(Coord) && Record.RunningCancellation.IsValid())
+		// Its result would be discarded anyway: the tile now needs the newer geometry. A frozen batch still uses it.
+		if (!Tiles.IsFrozen() && Tiles.IsRunning(Coord) && Record.RunningCancellation.IsValid())
 		{
 			Record.RunningCancellation->Cancel();
 		}
@@ -76,16 +78,90 @@ bool UCustomNavigationWorldSubsystem::TryStartTileBuild(const FCustomNavRegionKe
 		FinishWithoutWorker(*Record, ECustomNavBuildStatus::InvalidInput, MoveTemp(Diagnostics));
 		return false;
 	}
+	if (Tiles.IsFrozen())
+	{
+		return StartFrozenTile(*Record);
+	}
+	if (ShouldFreezeTiles(*Record))
+	{
+		return FreezeTiles(Key);
+	}
 	FIntPoint Coord;
 	if (!Tiles.FindNextTile(Coord))
 	{
 		PublishTiles(*Record);
 		return false;
 	}
-	return CollectTile(Key, Coord);
+	FCustomNavTileInput Input;
+	if (!CollectTile(Key, Coord, Input))
+	{
+		return false;
+	}
+	// Looked up again: providers may have added regions, which moves the records.
+	return DispatchTile(Regions.FindChecked(Key), Input);
 }
 
-bool UCustomNavigationWorldSubsystem::CollectTile(const FCustomNavRegionKey& Key, const FIntPoint& Coord)
+bool UCustomNavigationWorldSubsystem::IsTileBatchDue(const FRegionRecord& Record, const double Time) const
+{
+	if (!Record.Tiles.IsValid())
+	{
+		return false;
+	}
+	if (Record.Tiles->IsFrozen())
+	{
+		return true;
+	}
+	// Changes of some tiles must not delay the others past the latency limit. Once every missing tile was interrupted,
+	// only freezing the batch helps; without stale publication another attempt keeps to the normal pace.
+	return IsStarving(Record, Time) && (Policy.bPublishStaleUnderChurn || Record.Tiles->HasUntriedTile());
+}
+
+bool UCustomNavigationWorldSubsystem::ShouldFreezeTiles(const FRegionRecord& Record) const
+{
+	const FCustomNavTiledRegion& Tiles = *Record.Tiles;
+	// Tiles that were never interrupted are baked one by one first, so the collection of a frozen batch is limited to
+	// the tiles that really keep changing.
+	return Policy.bPublishStaleUnderChurn && IsStarving(Record, Now()) && Tiles.HasTilesToBake()
+		&& !Tiles.HasUntriedTile();
+}
+
+bool UCustomNavigationWorldSubsystem::FreezeTiles(const FCustomNavRegionKey& Key)
+{
+	const FRegionRecord& Record = Regions.FindChecked(Key);
+	const TArray<FIntPoint> Coords = Record.Tiles->GetUnbuiltTiles();
+	FCustomNavFrozenTileBatch Batch;
+	Batch.Revision = Record.DesiredRevision;
+	Batch.CollectTime = Now();
+	Batch.Inputs.Reserve(Coords.Num());
+	for (const FIntPoint& Coord : Coords)
+	{
+		FCustomNavTileInput Input;
+		if (!CollectTile(Key, Coord, Input))
+		{
+			return false;
+		}
+		Batch.Inputs.Add(MoveTemp(Input));
+	}
+	FRegionRecord& FrozenRecord = Regions.FindChecked(Key);
+	UE_LOG(LogCustomNavigation, Verbose, TEXT("Region %s under churn: %d tiles frozen at rev %llu"), *Key.ToString(),
+		Batch.Inputs.Num(), Batch.Revision);
+	FrozenRecord.Tiles->Freeze(MoveTemp(Batch));
+	return StartFrozenTile(FrozenRecord);
+}
+
+bool UCustomNavigationWorldSubsystem::StartFrozenTile(FRegionRecord& Record)
+{
+	FCustomNavTileInput Input;
+	if (!Record.Tiles->TakeFrozenInput(Input))
+	{
+		PublishTiles(Record);
+		return false;
+	}
+	return DispatchTile(Record, Input);
+}
+
+bool UCustomNavigationWorldSubsystem::CollectTile(
+	const FCustomNavRegionKey& Key, const FIntPoint& Coord, FCustomNavTileInput& OutInput)
 {
 	FRegionRecord* Record = Regions.Find(Key);
 	check(Record != nullptr && Record->Tiles.IsValid());
@@ -126,28 +202,30 @@ bool UCustomNavigationWorldSubsystem::CollectTile(const FCustomNavRegionKey& Key
 		MakeShared<FCustomNavTileOutput, ESPMode::ThreadSafe>();
 	Output->Status = CustomNavigation::BuildSnapshot(
 		MakeToken(Stamp), Grid.MakeSnapshotFrame(Coord), Settings, Collector.GetChunks(), *Snapshot, Diagnostics);
+	if (Output->Status != ECustomNavBuildStatus::Success && Output->Status != ECustomNavBuildStatus::NoGeometry)
+	{
+		FailTileBatch(*Record, Coord, Output->Status, MoveTemp(Diagnostics));
+		return false;
+	}
 	Output->Coord = Coord;
 	Output->SourceRevision = Stamp.DesiredRevision;
 	Output->CollectMs = FPlatformTime::ToMilliseconds64(FPlatformTime::Cycles64() - StartCycles);
 	Output->bIsDynamicUnsupported = bDynamicUnsupported;
 	Output->Diagnostics = MoveTemp(Diagnostics);
-	return DispatchTile(*Record, Snapshot, Output);
+	OutInput.Snapshot = Snapshot;
+	OutInput.Output = Output;
+	return true;
 }
 
-bool UCustomNavigationWorldSubsystem::DispatchTile(FRegionRecord& Record,
-	const TSharedRef<FCustomNavBuildSnapshot, ESPMode::ThreadSafe>& Snapshot,
-	const TSharedRef<FCustomNavTileOutput, ESPMode::ThreadSafe>& Output)
+bool UCustomNavigationWorldSubsystem::DispatchTile(FRegionRecord& Record, const FCustomNavTileInput& Input)
 {
+	const TSharedRef<FCustomNavBuildSnapshot, ESPMode::ThreadSafe> Snapshot = Input.Snapshot.ToSharedRef();
+	const TSharedRef<FCustomNavTileOutput, ESPMode::ThreadSafe> Output = Input.Output.ToSharedRef();
 	if (Output->Status == ECustomNavBuildStatus::NoGeometry)
 	{
 		// Nothing to bake: the tile is empty in this batch, and an earlier tile of its slot is removed on publication.
 		Record.Tiles->Stage(Output);
 		AdvanceTiles(Record);
-		return false;
-	}
-	if (Output->Status != ECustomNavBuildStatus::Success)
-	{
-		FailTileBatch(Record, Output->Coord, Output->Status, MoveTemp(Output->Diagnostics));
 		return false;
 	}
 	Snapshot->Tile = Record.Tiles->GetGrid().MakeSnapshotTile(Output->Coord);
