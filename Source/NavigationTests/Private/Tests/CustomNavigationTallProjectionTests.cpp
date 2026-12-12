@@ -1,8 +1,8 @@
 #include "Tests/CustomNavigationPathTestChecks.h"
 #include "Tests/CustomNavigationPathTestEnv.h"
-#include "Navigation/CustomNavigationHardcodedProvider.h"
-#include "Navigation/CustomNavigationPathResult.h"
-#include "Navigation/CustomNavigationWorldSubsystem.h"
+#include "Geometry/CustomNavigationHardcodedProvider.h"
+#include "Data/Struct/CustomNavigationPathResult.h"
+#include "Subsystem/CustomNavigationWorldSubsystem.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS

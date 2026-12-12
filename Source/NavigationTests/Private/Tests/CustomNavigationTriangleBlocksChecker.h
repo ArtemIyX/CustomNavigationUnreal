@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Navigation/Internal/CustomNavigationTriangleBlocks.h"
+#include "Geometry/CustomNavigationTriangleBlocks.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 

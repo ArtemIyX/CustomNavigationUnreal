@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Navigation/CustomNavigationTypes.h"
+#include "Data/CustomNavigationTypes.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 

@@ -4,7 +4,7 @@
 #include "Tests/CustomNavigationTileChurnReport.h"
 #include "Tests/CustomNavigationTileChurnSimulation.h"
 #include "Tests/CustomNavigationTileTestEnv.h"
-#include "Navigation/CustomNavigationWorldSubsystem.h"
+#include "Subsystem/CustomNavigationWorldSubsystem.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS

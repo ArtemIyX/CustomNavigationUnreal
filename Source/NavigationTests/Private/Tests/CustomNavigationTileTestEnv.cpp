@@ -3,11 +3,11 @@
 #include "Tests/CustomNavigationTileTestEnv.h"
 #include "Tests/CustomNavigationPathTestChecks.h"
 #include "Tests/CustomNavigationTileBuildTimes.h"
-#include "Navigation/CustomNavigationHardcodedProvider.h"
-#include "Navigation/CustomNavigationPathResult.h"
-#include "Navigation/CustomNavigationTileInfo.h"
-#include "Navigation/CustomNavigationWorldSubsystem.h"
-#include "Navigation/Internal/CustomNavigationTileGrid.h"
+#include "Geometry/CustomNavigationHardcodedProvider.h"
+#include "Data/Struct/CustomNavigationPathResult.h"
+#include "Data/Struct/CustomNavigationTileInfo.h"
+#include "Subsystem/CustomNavigationWorldSubsystem.h"
+#include "Build/CustomNavigationTileGrid.h"
 #include "HAL/PlatformTime.h"
 
 #if WITH_DEV_AUTOMATION_TESTS

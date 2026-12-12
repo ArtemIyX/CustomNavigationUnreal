@@ -1,7 +1,7 @@
 // Created by Stalker7274
 
 #include "Tests/CustomNavigationTileBuildListener.h"
-#include "Navigation/CustomNavigationWorldSubsystem.h"
+#include "Subsystem/CustomNavigationWorldSubsystem.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 

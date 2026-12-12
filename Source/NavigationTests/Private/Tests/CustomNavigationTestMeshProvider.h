@@ -3,8 +3,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Navigation/CustomNavigationStaticMeshGeometry.h"
-#include "Navigation/CustomNavigationStaticMeshProviderBase.h"
+#include "Data/Struct/CustomNavigationStaticMeshGeometry.h"
+#include "Geometry/CustomNavigationStaticMeshProviderBase.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 

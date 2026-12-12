@@ -2,7 +2,7 @@
 
 #include "Tests/CustomNavigationMeshCropTestEnv.h"
 #include "Tests/CustomNavigationTestMeshes.h"
-#include "Navigation/CustomNavigationStaticMeshGeometry.h"
+#include "Data/Struct/CustomNavigationStaticMeshGeometry.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 

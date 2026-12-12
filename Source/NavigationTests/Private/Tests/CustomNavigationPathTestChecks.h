@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Navigation/CustomNavigationPathStatus.h"
+#include "Data/Enums/CustomNavigationPathStatus.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 

@@ -4,7 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Misc/AutomationTest.h"
-#include "Navigation/CustomNavigationTypes.h"
+#include "Data/CustomNavigationTypes.h"
 #include "Tests/CustomNavigationPathTestEnv.h"
 
 #if WITH_DEV_AUTOMATION_TESTS

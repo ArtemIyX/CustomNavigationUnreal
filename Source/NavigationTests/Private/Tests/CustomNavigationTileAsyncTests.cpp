@@ -3,8 +3,8 @@
 #include "Tests/CustomNavigationTileAsyncState.h"
 #include "Tests/CustomNavigationTileAsyncWaitCommand.h"
 #include "Tests/CustomNavigationTileTestEnv.h"
-#include "Navigation/CustomNavigationHardcodedProvider.h"
-#include "Navigation/CustomNavigationWorldSubsystem.h"
+#include "Geometry/CustomNavigationHardcodedProvider.h"
+#include "Subsystem/CustomNavigationWorldSubsystem.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/AutomationTest.h"
 

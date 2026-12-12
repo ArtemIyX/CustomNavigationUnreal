@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Navigation/CustomNavigationStaticMeshProviderFactory.h"
+#include "Geometry/CustomNavigationStaticMeshProviderFactory.h"
 
 /** Creates FCustomNavChaosStaticMeshProvider for FCustomNavStaticMeshProviderFactories::CreateProvider. */
 class FCustomNavChaosProviderFactory final : public ICustomNavStaticMeshProviderFactory

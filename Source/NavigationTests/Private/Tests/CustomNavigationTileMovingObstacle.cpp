@@ -2,8 +2,8 @@
 
 #include "Tests/CustomNavigationTileMovingObstacle.h"
 #include "Tests/CustomNavigationTileTestEnv.h"
-#include "Navigation/CustomNavigationHardcodedProvider.h"
-#include "Navigation/CustomNavigationWorldSubsystem.h"
+#include "Geometry/CustomNavigationHardcodedProvider.h"
+#include "Subsystem/CustomNavigationWorldSubsystem.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 

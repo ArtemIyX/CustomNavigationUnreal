@@ -4,9 +4,9 @@
 #include "Tests/CustomNavigationTileBuildListener.h"
 #include "Tests/CustomNavigationTileBuildTimes.h"
 #include "Tests/CustomNavigationTileTestEnv.h"
-#include "Navigation/CustomNavigationPathResult.h"
-#include "Navigation/CustomNavigationTileInfo.h"
-#include "Navigation/CustomNavigationWorldSubsystem.h"
+#include "Data/Struct/CustomNavigationPathResult.h"
+#include "Data/Struct/CustomNavigationTileInfo.h"
+#include "Subsystem/CustomNavigationWorldSubsystem.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CoreDelegates.h"
 

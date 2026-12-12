@@ -1,8 +1,8 @@
 // Created by Stalker7274
 
 #include "Tests/CustomNavigationTestMeshes.h"
-#include "Navigation/CustomNavigationGeometryProvider.h"
-#include "Navigation/CustomNavigationStaticMeshGeometry.h"
+#include "Geometry/CustomNavigationGeometryProvider.h"
+#include "Data/Struct/CustomNavigationStaticMeshGeometry.h"
 #include "Math/RandomStream.h"
 
 #include <limits>

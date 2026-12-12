@@ -2,7 +2,7 @@
 
 #include "Tests/CustomNavigationMeshCropTestEnv.h"
 #include "Tests/CustomNavigationTestMeshes.h"
-#include "Navigation/CustomNavigationGeometryProvider.h"
+#include "Geometry/CustomNavigationGeometryProvider.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"

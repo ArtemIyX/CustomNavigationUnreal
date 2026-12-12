@@ -2,7 +2,7 @@
 
 #include "Tests/CustomNavigationTriangleBlocksChecker.h"
 #include "Tests/CustomNavigationTestMeshes.h"
-#include "Navigation/CustomNavigationStaticMeshGeometry.h"
+#include "Data/Struct/CustomNavigationStaticMeshGeometry.h"
 #include "Math/RandomStream.h"
 #include "Misc/AutomationTest.h"
 

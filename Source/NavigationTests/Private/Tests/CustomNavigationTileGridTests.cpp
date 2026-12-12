@@ -2,9 +2,9 @@
 
 #include "Tests/CustomNavigationTileTestEnv.h"
 #include "Tests/CustomNavigationTileBuildTimes.h"
-#include "Navigation/CustomNavigationWorldSubsystem.h"
-#include "Navigation/Internal/CustomNavigationSnapshotFrame.h"
-#include "Navigation/Internal/CustomNavigationTileGrid.h"
+#include "Subsystem/CustomNavigationWorldSubsystem.h"
+#include "Data/Struct/CustomNavigationSnapshotFrame.h"
+#include "Build/CustomNavigationTileGrid.h"
 #include "Misc/AutomationTest.h"
 #include <limits>
 

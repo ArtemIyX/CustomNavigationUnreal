@@ -49,7 +49,7 @@ Move, rotate, scale or resize a box (in the editor, in PIE or from code) and the
 ## Using the subsystem (game thread only)
 
 ```cpp
-#include "Navigation/CustomNavigationWorldSubsystem.h"
+#include "Subsystem/CustomNavigationWorldSubsystem.h"
 
 UCustomNavigationWorldSubsystem* Nav = UCustomNavigationWorldSubsystem::Get(GetWorld()); // Game, PIE and Editor worlds
 
@@ -148,9 +148,9 @@ Rules:
 Every published mesh also carries a read-only Detour navmesh (`FCustomNavRegionMesh::DetourMesh`), built on the worker as one tile from the Recast polygon mesh. Area ids are kept, polygons with a walkable area get the walkable flag, and the detail mesh is included when `bBuildDetailMesh` is on (heights then follow the detail mesh). With it off, Detour uses the polygon heights. Both are searchable. A Detour failure fails the build with `BuildFailed`, and its allocations are released.
 
 ```cpp
-#include "Navigation/CustomNavigationPathRequest.h"
-#include "Navigation/CustomNavigationPathResult.h"
-#include "Navigation/CustomNavigationWorldSubsystem.h"
+#include "Data/Struct/CustomNavigationPathRequest.h"
+#include "Data/Struct/CustomNavigationPathResult.h"
+#include "Subsystem/CustomNavigationWorldSubsystem.h"
 
 FCustomNavPathRequest Request;
 Request.Key = FCustomNavRegionKey(TEXT("Arena"), TEXT("Default"));   // region and agent profile
@@ -251,7 +251,7 @@ The scene is small, so the times are noisy and only their ratio matters: the edi
 ## Writing a provider
 
 ```cpp
-#include "Navigation/CustomNavigationGeometryProvider.h"
+#include "Geometry/CustomNavigationGeometryProvider.h"
 
 class FMyProvider final : public ICustomNavGeometryProvider
 {
@@ -304,7 +304,7 @@ Contract:
 `FCustomNavBoxGeometryProvider` turns explicitly registered `UBoxComponent`s into closed boxes: 8 corners from the real unscaled extent and the full component transform (location, rotation, non-uniform and mirroring scale), 12 triangles wound outward.
 
 ```cpp
-#include "Navigation/CustomNavigationBoxGeometryProvider.h"
+#include "Geometry/CustomNavigationBoxGeometryProvider.h"
 
 TSharedRef<FCustomNavBoxGeometryProvider> Boxes = MakeShared<FCustomNavBoxGeometryProvider>(TEXT("MyBoxes"));
 Boxes->RegisterActor(SomeActor);          // every UBoxComponent of the actor
@@ -341,7 +341,7 @@ if (Boxes->GatherChanges(Dirty) > 0)
 `FCustomNavStaticMeshGeometryProvider` turns the **collision** (never the render geometry) of explicitly registered `UStaticMeshComponent`s into navigation geometry, with the full component transform (location, rotation, non-uniform and mirroring scale). The core plugin reads only the **complex** (per-polygon) collision and does not depend on the physics engine. Simple shapes (boxes, spheres, capsules, convex hulls) come from the opt-in [CustomNavigationChaos](#customnavigationchaos-simple-collision) plugin.
 
 ```cpp
-#include "Navigation/CustomNavigationStaticMeshProviderFactories.h"
+#include "Geometry/CustomNavigationStaticMeshProviderFactories.h"
 
 // The best registered backend: Chaos when that plugin is enabled, otherwise the core complex-collision provider.
 TSharedRef<FCustomNavStaticMeshProviderBase> Meshes = FCustomNavStaticMeshProviderFactories::CreateProvider();

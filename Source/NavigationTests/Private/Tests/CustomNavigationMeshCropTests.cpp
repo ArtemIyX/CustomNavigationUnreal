@@ -2,9 +2,9 @@
 
 #include "Tests/CustomNavigationMeshCropTestEnv.h"
 #include "Tests/CustomNavigationTestMeshes.h"
-#include "Navigation/CustomNavigationGeometryProvider.h"
-#include "Navigation/CustomNavigationStaticMeshGeometry.h"
-#include "Navigation/CustomNavigationTypes.h"
+#include "Geometry/CustomNavigationGeometryProvider.h"
+#include "Data/Struct/CustomNavigationStaticMeshGeometry.h"
+#include "Data/CustomNavigationTypes.h"
 #include "Components/StaticMeshComponent.h"
 #include "Math/RandomStream.h"
 

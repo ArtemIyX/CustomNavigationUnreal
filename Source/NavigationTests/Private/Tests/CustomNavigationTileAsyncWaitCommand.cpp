@@ -4,9 +4,9 @@
 #include "Tests/CustomNavigationPathTestChecks.h"
 #include "Tests/CustomNavigationTileAsyncState.h"
 #include "Tests/CustomNavigationTileTestEnv.h"
-#include "Navigation/CustomNavigationPathRequest.h"
-#include "Navigation/CustomNavigationPathResult.h"
-#include "Navigation/CustomNavigationWorldSubsystem.h"
+#include "Data/Struct/CustomNavigationPathRequest.h"
+#include "Data/Struct/CustomNavigationPathResult.h"
+#include "Subsystem/CustomNavigationWorldSubsystem.h"
 #include "HAL/PlatformTime.h"
 
 #if WITH_DEV_AUTOMATION_TESTS

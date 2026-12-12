@@ -5,11 +5,11 @@
 #include "Components/BoxComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
-#include "Navigation/CustomNavigationTypes.h"
-#include "Navigation/CustomNavigationGeometryProvider.h"
-#include "Navigation/CustomNavigationBoxGeometryProvider.h"
-#include "Navigation/CustomNavigationWorldSubsystem.h"
-#include "Navigation/Debug/CustomNavigationDebugActor.h"
+#include "Data/CustomNavigationTypes.h"
+#include "Geometry/CustomNavigationGeometryProvider.h"
+#include "Geometry/CustomNavigationBoxGeometryProvider.h"
+#include "Subsystem/CustomNavigationWorldSubsystem.h"
+#include "Debug/CustomNavigationDebugActor.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 

@@ -5,9 +5,9 @@
 #include "CoreMinimal.h"
 #include "Misc/AutomationTest.h"
 #include "Tests/AutomationCommon.h"
-#include "Navigation/CustomNavigationTypes.h"
-#include "Navigation/CustomNavigationGeometryProvider.h"
-#include "Navigation/CustomNavigationPathRequest.h"
+#include "Data/CustomNavigationTypes.h"
+#include "Geometry/CustomNavigationGeometryProvider.h"
+#include "Data/Struct/CustomNavigationPathRequest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 

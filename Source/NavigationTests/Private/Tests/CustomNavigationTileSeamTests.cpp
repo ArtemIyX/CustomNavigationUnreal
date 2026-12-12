@@ -3,10 +3,10 @@
 #include "Tests/CustomNavigationPathTestChecks.h"
 #include "Tests/CustomNavigationTileBuildTimes.h"
 #include "Tests/CustomNavigationTileTestEnv.h"
-#include "Navigation/CustomNavigationHardcodedProvider.h"
-#include "Navigation/CustomNavigationPathResult.h"
-#include "Navigation/CustomNavigationTileInfo.h"
-#include "Navigation/CustomNavigationWorldSubsystem.h"
+#include "Geometry/CustomNavigationHardcodedProvider.h"
+#include "Data/Struct/CustomNavigationPathResult.h"
+#include "Data/Struct/CustomNavigationTileInfo.h"
+#include "Subsystem/CustomNavigationWorldSubsystem.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS

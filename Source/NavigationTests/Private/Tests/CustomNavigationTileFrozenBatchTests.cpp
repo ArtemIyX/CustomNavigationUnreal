@@ -6,8 +6,8 @@
 #include "Tests/CustomNavigationTileChurnSimulation.h"
 #include "Tests/CustomNavigationTileMovingObstacle.h"
 #include "Tests/CustomNavigationTileTestEnv.h"
-#include "Navigation/CustomNavigationHardcodedProvider.h"
-#include "Navigation/CustomNavigationWorldSubsystem.h"
+#include "Geometry/CustomNavigationHardcodedProvider.h"
+#include "Subsystem/CustomNavigationWorldSubsystem.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
