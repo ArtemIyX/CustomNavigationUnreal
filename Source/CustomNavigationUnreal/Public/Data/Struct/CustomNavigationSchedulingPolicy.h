@@ -28,4 +28,7 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavSchedulingPolicy
 	 * re-created, or the world origin moved after it was dispatched. False = obsolete builds are always discarded.
 	 */
 	bool bPublishStaleUnderChurn = true;
+
+	/** Snapshot memory budget for forming a frozen batch. Larger batches collect incrementally. 0 disables freezing. */
+	uint64 MaxFrozenSnapshotBytes = 256ull * 1024 * 1024;
 };

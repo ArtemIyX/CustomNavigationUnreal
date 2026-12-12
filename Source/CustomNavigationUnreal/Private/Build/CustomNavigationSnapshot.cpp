@@ -63,6 +63,18 @@ FString FCustomNavBuildToken::ToString() const
 	return FString::Printf(TEXT("%s tile=(%d,%d)"), *Text, TileCoord.X, TileCoord.Y);
 }
 
+SIZE_T FCustomNavBuildSnapshot::GetRetainedSize() const
+{
+	SIZE_T Size = sizeof(FCustomNavBuildSnapshot) + Vertices.GetAllocatedSize() + Indices.GetAllocatedSize();
+	Size += TriangleAreas.GetAllocatedSize() + Sources.GetAllocatedSize() + SolidVolumes.GetAllocatedSize();
+	for (const FCustomNavSnapshotVolume& Volume : SolidVolumes)
+	{
+		Size += Volume.Footprint.GetAllocatedSize() + Volume.UpperSurfaces.GetAllocatedSize();
+		Size += Volume.LowerSurfaces.GetAllocatedSize();
+	}
+	return Size;
+}
+
 namespace CustomNavigation
 {
 	FVector3f WorldToRecast(const FVector& World, const FVector& Origin)

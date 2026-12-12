@@ -49,6 +49,8 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavBuildSnapshot
 
 	int32 NumVertices() const { return Vertices.Num() / 3; }
 	int32 NumTriangles() const { return Indices.Num() / 3; }
+	/** Bytes retained by this snapshot, including allocated capacity in its nested arrays. */
+	[[nodiscard]] SIZE_T GetRetainedSize() const;
 };
 
 using FCustomNavBuildSnapshotRef = TSharedRef<const FCustomNavBuildSnapshot, ESPMode::ThreadSafe>;

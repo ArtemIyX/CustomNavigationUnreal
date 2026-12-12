@@ -113,7 +113,9 @@ bool UCustomNavigationWorldSubsystem::IsTileBatchDue(const FRegionRecord& Record
 	}
 	// Changes of some tiles must not delay the others past the latency limit. Once every missing tile was interrupted,
 	// only freezing the batch helps; without stale publication another attempt keeps to the normal pace.
-	return IsStarving(Record, Time) && (Policy.bPublishStaleUnderChurn || Record.Tiles->HasUntriedTile());
+	const bool bCanFreeze =
+		Policy.bPublishStaleUnderChurn && Record.Tiles->CanFreezeWithinBudget(Policy.MaxFrozenSnapshotBytes);
+	return IsStarving(Record, Time) && (bCanFreeze || Record.Tiles->HasUntriedTile());
 }
 
 bool UCustomNavigationWorldSubsystem::ShouldFreezeTiles(const FRegionRecord& Record) const
@@ -121,8 +123,8 @@ bool UCustomNavigationWorldSubsystem::ShouldFreezeTiles(const FRegionRecord& Rec
 	const FCustomNavTiledRegion& Tiles = *Record.Tiles;
 	// Tiles that were never interrupted are baked one by one first, so the collection of a frozen batch is limited to
 	// the tiles that really keep changing.
-	return Policy.bPublishStaleUnderChurn && IsStarving(Record, Now()) && Tiles.HasTilesToBake()
-		&& !Tiles.HasUntriedTile();
+	return Policy.bPublishStaleUnderChurn && Tiles.CanFreezeWithinBudget(Policy.MaxFrozenSnapshotBytes)
+		&& IsStarving(Record, Now()) && Tiles.HasTilesToBake() && !Tiles.HasUntriedTile();
 }
 
 bool UCustomNavigationWorldSubsystem::FreezeTiles(const FCustomNavRegionKey& Key)
@@ -138,6 +140,8 @@ bool UCustomNavigationWorldSubsystem::FreezeTiles(const FCustomNavRegionKey& Key
 		Batch.Revision = Record.DesiredRevision;
 		Batch.CollectTime = Now();
 		Batch.Inputs.Reserve(Coords.Num());
+		const uint64 BudgetBytes = Policy.MaxFrozenSnapshotBytes;
+		uint64 RetainedBytes = 0;
 		ETileCollectionResult Result = ETileCollectionResult::Collected;
 		for (const FIntPoint& Coord : Coords)
 		{
@@ -147,6 +151,23 @@ bool UCustomNavigationWorldSubsystem::FreezeTiles(const FCustomNavRegionKey& Key
 			{
 				break;
 			}
+			if (Input.Output->Status == ECustomNavBuildStatus::NoGeometry)
+			{
+				Input.Snapshot.Reset();
+			}
+			const uint64 SnapshotBytes = Input.Snapshot.IsValid() ? Input.Snapshot->GetRetainedSize() : 0;
+			if (SnapshotBytes > BudgetBytes - RetainedBytes)
+			{
+				FRegionRecord& PendingRecord = Regions.FindChecked(Key);
+				PendingRecord.Tiles->RejectFreezeBudget(BudgetBytes);
+				PendingRecord.bPending = true;
+				EnqueuePending(Key);
+				UE_LOG(LogCustomNavigation, Verbose,
+					TEXT("Region %s exceeded its %llu byte frozen snapshot budget; collecting tiles incrementally"),
+					*Key.ToString(), BudgetBytes);
+				return false;
+			}
+			RetainedBytes += SnapshotBytes;
 			Batch.Inputs.Add(MoveTemp(Input));
 		}
 

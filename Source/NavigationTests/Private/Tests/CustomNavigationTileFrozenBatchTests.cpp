@@ -6,6 +6,10 @@
 #include "Tests/CustomNavigationTileChurnSimulation.h"
 #include "Tests/CustomNavigationTileMovingObstacle.h"
 #include "Tests/CustomNavigationTileTestEnv.h"
+#include "Build/CustomNavigationSnapshot.h"
+#include "Build/CustomNavigationTileGrid.h"
+#include "Data/Struct/CustomNavigationGeometryRequest.h"
+#include "Geometry/CustomNavigationGeometryCollector.h"
 #include "Geometry/CustomNavigationHardcodedProvider.h"
 #include "Subsystem/CustomNavigationWorldSubsystem.h"
 #include "Misc/AutomationTest.h"
@@ -289,6 +293,94 @@ bool FCustomNavTileCurrentOnlyTransitionTest::RunTest(const FString& Parameters)
 		JobsBeforeNextTile);
 	TestTrue(TEXT("The last good publication is retained after opting out between tiles"),
 		Subsystem.GetPublishedRegion(Key, true) == Current);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavTileFrozenSnapshotBudgetTest, "CustomNavigation.Tiles.FrozenSnapshotBudget", FCustomNavTileTestEnv::Flags)
+
+bool FCustomNavTileFrozenSnapshotBudgetTest::RunTest(const FString& Parameters)
+{
+	constexpr double EditHalfSize = 50.0;
+	constexpr double ChurnSeconds = 1.5;
+	constexpr double QuietSeconds = 2.0;
+	FCustomNavTileTestEnv Env(*this);
+	if (!Env.Init())
+	{
+		return false;
+	}
+	UCustomNavigationWorldSubsystem& Subsystem = Env.GetSubsystem();
+	const FVector Center = FVector::ZeroVector;
+	const FCustomNavRegionKey Key(TEXT("FrozenSnapshotBudget"), TEXT("Default"));
+	const FCustomNavBuildSettings Settings = FCustomNavTileTestEnv::MakeSettings(true);
+	Env.AddFloor(Center, FCustomNavTileTestEnv::TileSize);
+	const FCustomNavRegionMeshPtr First = Env.BuildRegion(Key, Center);
+	if (!First.IsValid())
+	{
+		return false;
+	}
+
+	FCustomNavDiagnostics GridDiagnostics;
+	const FCustomNavTileGrid Grid =
+		FCustomNavTileGrid::Make(FCustomNavTileTestEnv::MakeRegionBounds(Center), Settings, GridDiagnostics);
+	if (!TestTrue(TEXT("Grid is valid"), Grid.IsValid()))
+	{
+		return false;
+	}
+	SIZE_T MinSnapshotBytes = TNumericLimits<SIZE_T>::Max();
+	SIZE_T MaxSnapshotBytes = 0;
+	for (const FIntPoint& Coord : Grid.GetAllTiles())
+	{
+		FCustomNavDiagnostics Diagnostics;
+		FCustomNavGeometryCollector Collector(Diagnostics);
+		FCustomNavGeometryRequest Request;
+		Request.WorldBounds = Grid.GetInputBounds(Coord);
+		Request.KeepBounds = Grid.GetClipBounds(Coord);
+		const ECustomNavCollectStatus Collected = Env.GetProvider().CollectGeometry(Request, Collector, Diagnostics);
+		if (!TestEqual(TEXT("Collected a tile floor"), Collected, ECustomNavCollectStatus::Success))
+		{
+			return false;
+		}
+		FCustomNavBuildSnapshot Snapshot;
+		const ECustomNavBuildStatus BuildStatus = CustomNavigation::BuildSnapshot(FCustomNavBuildToken(),
+			Grid.MakeSnapshotFrame(Coord), Settings, Collector.GetChunks(), Snapshot, Diagnostics);
+		if (!TestEqual(TEXT("Built a tile input snapshot"), BuildStatus, ECustomNavBuildStatus::Success))
+		{
+			return false;
+		}
+		const SIZE_T SnapshotBytes = Snapshot.GetRetainedSize();
+		MinSnapshotBytes = FMath::Min(MinSnapshotBytes, SnapshotBytes);
+		MaxSnapshotBytes = FMath::Max(MaxSnapshotBytes, SnapshotBytes);
+	}
+	const bool bOnlyOneSnapshotFits = MaxSnapshotBytes / 2 < MinSnapshotBytes;
+	if (!TestTrue(TEXT("The test budget can hold any one tile snapshot but not two"), bOnlyOneSnapshotFits))
+	{
+		return false;
+	}
+	FCustomNavTileChurnSimulation Simulation(Env, Key);
+	FCustomNavSchedulingPolicy Policy;
+	Policy.MaxFrozenSnapshotBytes = MaxSnapshotBytes;
+	Subsystem.SetSchedulingPolicy(Policy);
+	FCustomNavTileChurnEdit Edit;
+	Edit.Bounds = FBox::BuildAABB(Center, FVector(EditHalfSize));
+	Edit.FramePeriod = 1;
+	const bool bAllTilesInterrupted = Simulation.RunUntilDiscarded(Edit, FCustomNavTileTestEnv::NumTiles);
+	if (!TestTrue(TEXT("Every tile was interrupted"), bAllTilesInterrupted))
+	{
+		return false;
+	}
+	TestFalse(TEXT("The over-budget freeze dispatches no job"), Subsystem.IsBuildRunning());
+	const FCustomNavRegionStatus Pending = Subsystem.GetRegionStatus(Key);
+	TestEqual(TEXT("All dirty tiles remain queued"), Pending.DirtyTiles.Num(), FCustomNavTileTestEnv::NumTiles);
+	TestTrue(TEXT("The last good publication remains accessible"), Subsystem.GetPublishedRegion(Key, true) == First);
+
+	const FCustomNavTileChurnReport Churning = Simulation.Run(ChurnSeconds, Edit);
+	TestEqual(TEXT("An over-budget stale batch does not publish under churn"), Churning.NumPublished, 0);
+	TestTrue(TEXT("Incremental tile jobs still run under churn"), Churning.NumJobs > 0);
+	Simulation.RunQuiet(QuietSeconds);
+	const FCustomNavRegionMeshPtr Current = Subsystem.GetPublishedRegion(Key);
+	TestTrue(TEXT("A current mesh publishes once incremental work can finish"),
+		Current.IsValid() && Current->Revision > First->Revision);
 	return true;
 }
 

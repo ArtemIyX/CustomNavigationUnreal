@@ -62,6 +62,9 @@ public:
 	/** Protects the batch from later changes. Batch holds every unbuilt tile; those without geometry are staged here. */
 	void Freeze(FCustomNavFrozenTileBatch&& Batch);
 	[[nodiscard]] bool IsFrozen() const { return Frozen.IsSet(); }
+	/** Skip further freeze attempts for this batch unless the budget increases. */
+	void RejectFreezeBudget(uint64 BudgetBytes) { RejectedFreezeBudget = BudgetBytes; }
+	[[nodiscard]] bool CanFreezeWithinBudget(uint64 BudgetBytes) const { return BudgetBytes > RejectedFreezeBudget; }
 	/** Takes a tile of the frozen batch that still has to be baked; false when none is left. */
 	[[nodiscard]] bool TakeFrozenInput(FCustomNavTileInput& OutInput);
 	/** Revision the batch publishes: the one it was frozen at, otherwise the region's desired revision. */
@@ -108,6 +111,7 @@ private:
 	/** Tiles whose staged or running result a change invalidated since the last batch ended. */
 	TSet<FIntPoint> Interrupted;
 	TOptional<FCustomNavFrozenTileBatch> Frozen;
+	uint64 RejectedFreezeBudget = 0;
 	TSharedPtr<FCustomNavTileOutput, ESPMode::ThreadSafe> Running;
 	int32 TilesBaked = 0;
 };

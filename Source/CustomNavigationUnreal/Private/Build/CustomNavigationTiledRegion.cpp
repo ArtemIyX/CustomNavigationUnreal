@@ -14,6 +14,7 @@ void FCustomNavTiledRegion::Reset(
 	Dirty.Empty();
 	Interrupted.Empty();
 	Frozen.Reset();
+	RejectedFreezeBudget = 0;
 	MarkDirty(Grid.GetAllTiles(), Revision);
 }
 
@@ -183,6 +184,7 @@ void FCustomNavTiledRegion::DiscardBatch()
 	Staged.Empty();
 	Interrupted.Empty();
 	Frozen.Reset();
+	RejectedFreezeBudget = 0;
 }
 
 TArray<FCustomNavTileCandidate> FCustomNavTiledRegion::ComposeCandidates() const
