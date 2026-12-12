@@ -2,6 +2,7 @@
 
 #include "Navigation/CustomNavigationDetourMeshBuilder.h"
 #include "Navigation/CustomNavigationDetourMeshInput.h"
+#include "Navigation/Internal/CustomNavigationSnapshotTile.h"
 
 THIRD_PARTY_INCLUDES_START
 #include "Recast/Recast.h"
@@ -18,32 +19,81 @@ FCustomNavDetourMeshPtr FCustomNavDetourMeshBuilder::Build(
 {
 	check(Input.PolyMesh != nullptr);
 	check(Input.Settings != nullptr);
-	const rcPolyMesh& PolyMesh = *Input.PolyMesh;
-	if (PolyMesh.npolys > DT_MAX_TILE_POLYS)
+	if (!CheckPolyCount(*Input.PolyMesh, DT_MAX_TILE_POLYS, Diagnostics))
 	{
-		Diagnostics.Error(ECustomNavDiagnosticCode::OutputTooLarge, StageName,
-			FString::Printf(
-				TEXT("%d polygons exceed Detour's %d-polygon tile limit; increase MaxVertsPerPoly or split the region"),
-				PolyMesh.npolys, DT_MAX_TILE_POLYS));
 		return nullptr;
 	}
-	const TArray<FPolyFlags> PolyFlags = MakePolyFlags(PolyMesh);
+	const TArray<FPolyFlags> PolyFlags = MakePolyFlags(*Input.PolyMesh);
 	dtNavMeshCreateParams Params{};
 	FillCreateParams(Input, PolyFlags, Params);
 
-	uint8* RawTileData = nullptr;
+	FTileDataPtr TileData;
 	int32 TileDataSize = 0;
-	const bool bIsCreated = dtCreateNavMeshData(&Params, &RawTileData, &TileDataSize);
-	FTileDataPtr TileData(RawTileData);
-	if (!bIsCreated)
+	if (!CreateTileData(Params, TileData, TileDataSize, Diagnostics))
 	{
-		Diagnostics.Error(ECustomNavDiagnosticCode::DetourBuildFailed, StageName,
-			FString::Printf(TEXT("dtCreateNavMeshData failed for %d vertices, %d polygons and up to %d vertices per "
-								 "polygon (Detour accepts fewer than 65535 vertices and at most %d per polygon)"),
-				PolyMesh.nverts, PolyMesh.npolys, PolyMesh.nvp, DT_VERTS_PER_POLYGON));
 		return nullptr;
 	}
 	return CreateNavMesh(MoveTemp(TileData), TileDataSize, Input.Origin, Diagnostics);
+}
+
+bool FCustomNavDetourMeshBuilder::BuildTileData(
+	const FCustomNavDetourMeshInput& Input, TArray<uint8>& OutData, FCustomNavDiagnostics& Diagnostics)
+{
+	check(Input.PolyMesh != nullptr);
+	check(Input.Settings != nullptr);
+	check(Input.Tile != nullptr);
+	OutData.Reset();
+	if (!CheckPolyCount(*Input.PolyMesh, FMath::Min(Input.Tile->MaxPolys, DT_MAX_TILE_POLYS), Diagnostics))
+	{
+		return false;
+	}
+	const TArray<FPolyFlags> PolyFlags = MakePolyFlags(*Input.PolyMesh);
+	dtNavMeshCreateParams Params{};
+	FillCreateParams(Input, PolyFlags, Params);
+	FillTileParams(Input, Params);
+
+	FTileDataPtr TileData;
+	int32 TileDataSize = 0;
+	if (!CreateTileData(Params, TileData, TileDataSize, Diagnostics))
+	{
+		return false;
+	}
+	// The game thread keeps its own copy: Detour uses installed tile data as mutable storage for links.
+	OutData.SetNumUninitialized(TileDataSize);
+	FMemory::Memcpy(OutData.GetData(), TileData.Get(), TileDataSize);
+	return true;
+}
+
+bool FCustomNavDetourMeshBuilder::CheckPolyCount(
+	const rcPolyMesh& PolyMesh, const int32 MaxPolys, FCustomNavDiagnostics& Diagnostics)
+{
+	if (PolyMesh.npolys <= MaxPolys)
+	{
+		return true;
+	}
+	Diagnostics.Error(ECustomNavDiagnosticCode::OutputTooLarge, StageName,
+		FString::Printf(TEXT("%d polygons exceed the %d-polygon Detour tile limit; increase MaxVertsPerPoly or split "
+							 "the region (tiled regions: use smaller tiles or fewer tiles)"),
+			PolyMesh.npolys, MaxPolys));
+	return false;
+}
+
+bool FCustomNavDetourMeshBuilder::CreateTileData(dtNavMeshCreateParams& Params, FTileDataPtr& OutTileData,
+	int32& OutTileDataSize, FCustomNavDiagnostics& Diagnostics)
+{
+	uint8* RawTileData = nullptr;
+	OutTileDataSize = 0;
+	const bool bIsCreated = dtCreateNavMeshData(&Params, &RawTileData, &OutTileDataSize);
+	OutTileData.Reset(RawTileData);
+	if (bIsCreated)
+	{
+		return true;
+	}
+	Diagnostics.Error(ECustomNavDiagnosticCode::DetourBuildFailed, StageName,
+		FString::Printf(TEXT("dtCreateNavMeshData failed for %d vertices, %d polygons and up to %d vertices per "
+							 "polygon (Detour accepts fewer than 65535 vertices and at most %d per polygon)"),
+			Params.vertCount, Params.polyCount, Params.nvp, DT_VERTS_PER_POLYGON));
+	return false;
 }
 
 TArray<FCustomNavDetourMeshBuilder::FPolyFlags> FCustomNavDetourMeshBuilder::MakePolyFlags(const rcPolyMesh& PolyMesh)
@@ -95,6 +145,20 @@ void FCustomNavDetourMeshBuilder::FillDetailParams(
 	OutParams.detailVertsCount = DetailMesh.nverts;
 	OutParams.detailTris = DetailMesh.tris;
 	OutParams.detailTriCount = DetailMesh.ntris;
+}
+
+void FCustomNavDetourMeshBuilder::FillTileParams(
+	const FCustomNavDetourMeshInput& Input, dtNavMeshCreateParams& OutParams)
+{
+	const FCustomNavSnapshotTile& Tile = *Input.Tile;
+	OutParams.tileX = Input.TileCoord.X;
+	OutParams.tileY = Input.TileCoord.Y;
+	OutParams.tileLayer = 0;
+	// Horizontal bounds only; the vertical range stays the polygon mesh's, which every tile of the region shares.
+	OutParams.bmin[0] = Tile.CoreBoundsMin.X;
+	OutParams.bmin[2] = Tile.CoreBoundsMin.Z;
+	OutParams.bmax[0] = Tile.CoreBoundsMax.X;
+	OutParams.bmax[2] = Tile.CoreBoundsMax.Z;
 }
 
 FCustomNavDetourMeshPtr FCustomNavDetourMeshBuilder::CreateNavMesh(

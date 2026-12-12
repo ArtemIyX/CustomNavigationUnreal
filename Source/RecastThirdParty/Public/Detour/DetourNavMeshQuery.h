@@ -346,6 +346,11 @@ public:
 	dtStatus findNearestPolyInTilePrecise(const dtMeshTile* tile, const double* center, const double* halfExtents,
 		const dtQueryFilter* filter, dtPolyRef* nearestRef, double* nearestPt, float* routePt) const;
 
+	/// findNearestPolyInTilePrecise over every populated tile whose bounds overlap the box; the nearest hit of all
+	/// tiles wins. A point on a shared tile edge may resolve to either tile.
+	dtStatus findNearestPolyPrecise(const double* center, const double* halfExtents, const dtQueryFilter* filter,
+		dtPolyRef* nearestRef, double* nearestPt, float* routePt) const;
+
 	/// Finds the polygon nearest to the specified center point.
 	/// [opt] means the specified parameter can be a null pointer, in that case the output parameter will not be set.
 	/// 

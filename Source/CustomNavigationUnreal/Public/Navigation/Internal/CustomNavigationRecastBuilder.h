@@ -29,8 +29,10 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavBuildResult
 	FCustomNavBuildToken Token;
 	ECustomNavBuildStatus Status = ECustomNavBuildStatus::None;
 	FCustomNavDiagnostics Diagnostics;
-	/** Set only when Status == Success. */
+	/** Set only when Status == Success. For a tile of a tiled region it carries no DetourMesh (see DetourTileData). */
 	TSharedPtr<FCustomNavRegionMesh, ESPMode::ThreadSafe> Mesh;
+	/** Serialized Detour tile of a tiled region's tile build; set only when Status == Success. */
+	TArray<uint8> DetourTileData;
 	double TotalBuildMs = 0.0;
 };
 

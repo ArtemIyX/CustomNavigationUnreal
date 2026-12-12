@@ -241,14 +241,34 @@ namespace CustomNavigationPrivate
 		return true;
 	}
 
-	/** Regions are built without a border, so a region id with RC_BORDER_REG set can only come from running out of ids. */
-	[[nodiscard]] static bool HasOverflowedRegionIds(const rcCompactHeightfield& Chf)
+	[[nodiscard]] static bool HasOverflowedRegionIdsInCell(const rcCompactHeightfield& Chf, const int32 CellIndex)
 	{
-		for (int32 SpanIndex = 0; SpanIndex < Chf.spanCount; ++SpanIndex)
+		const rcCompactCell& Cell = Chf.cells[CellIndex];
+		const int32 SpanEnd = static_cast<int32>(Cell.index + Cell.count);
+		for (int32 SpanIndex = static_cast<int32>(Cell.index); SpanIndex < SpanEnd; ++SpanIndex)
 		{
 			if ((Chf.spans[SpanIndex].reg & RC_BORDER_REG) != 0)
 			{
 				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Only the border strips of a tile are painted with RC_BORDER_REG, so inside the core cells a region id with that bit
+	 * set can only come from running out of ids.
+	 */
+	[[nodiscard]] static bool HasOverflowedRegionIds(const rcCompactHeightfield& Chf, const int32 BorderCells)
+	{
+		for (int32 Z = BorderCells; Z < Chf.height - BorderCells; ++Z)
+		{
+			for (int32 X = BorderCells; X < Chf.width - BorderCells; ++X)
+			{
+				if (HasOverflowedRegionIdsInCell(Chf, X + Z * Chf.width))
+				{
+					return true;
+				}
 			}
 		}
 		return false;
@@ -274,6 +294,7 @@ FCustomNavBuildResult FCustomNavRecastBuilder::Build(const FCustomNavBuildSnapsh
 		if (Status != ECustomNavBuildStatus::Success)
 		{
 			Result.Mesh.Reset();
+			Result.DetourTileData.Empty();
 		}
 		return MoveTemp(Result);
 	};
@@ -488,11 +509,12 @@ FCustomNavBuildResult FCustomNavRecastBuilder::Build(const FCustomNavBuildSnapsh
 	}
 	{
 		FStageScope Scope(Timings, Ctx, StageRegions);
-		if (!rcBuildRegions(&Ctx, *Chf, 0, S.MinRegionAreaCells, S.MergeRegionAreaCells))
+		// Tiles keep a border of padding cells out of the output, so erosion and contours see their neighbours' geometry.
+		if (!rcBuildRegions(&Ctx, *Chf, Snapshot.Tile.BorderCells, S.MinRegionAreaCells, S.MergeRegionAreaCells))
 		{
 			return StageFailed(StageRegions, TEXT("rcBuildRegions failed"));
 		}
-		if (HasOverflowedRegionIds(*Chf))
+		if (HasOverflowedRegionIds(*Chf, Snapshot.Tile.BorderCells))
 		{
 			// rcBuildRegions only fails at id 0xFFFF; the regions past the limit would silently be missing from the mesh.
 			Diag.Error(ECustomNavDiagnosticCode::OutputTooLarge, StageRegions, FString::Printf(
@@ -574,8 +596,10 @@ FCustomNavBuildResult FCustomNavRecastBuilder::Build(const FCustomNavBuildSnapsh
 		return Finish(ECustomNavBuildStatus::Cancelled);
 	}
 
-	// 10b. Detour tile, built from the polygon mesh while its adjacency is still available
+	// 10b. Detour tile, built from the polygon mesh while its adjacency is still available. A tile of a tiled region
+	// returns serialized data; the game thread installs it into the region's navmesh with the other tiles.
 	FCustomNavDetourMeshPtr DetourMesh;
+	bool bIsDetourBuilt = false;
 	{
 		FStageScope Scope(Timings, Ctx, FCustomNavDetourMeshBuilder::StageName);
 		FCustomNavDetourMeshInput DetourInput;
@@ -583,9 +607,19 @@ FCustomNavBuildResult FCustomNavRecastBuilder::Build(const FCustomNavBuildSnapsh
 		DetourInput.DetailMesh = DMesh.Ptr;
 		DetourInput.Settings = &S;
 		DetourInput.Origin = Snapshot.WorldOrigin;
-		DetourMesh = FCustomNavDetourMeshBuilder::Build(DetourInput, Diag);
+		if (Snapshot.Token.IsTile())
+		{
+			DetourInput.Tile = &Snapshot.Tile;
+			DetourInput.TileCoord = Snapshot.Token.TileCoord;
+			bIsDetourBuilt = FCustomNavDetourMeshBuilder::BuildTileData(DetourInput, Result.DetourTileData, Diag);
+		}
+		else
+		{
+			DetourMesh = FCustomNavDetourMeshBuilder::Build(DetourInput, Diag);
+			bIsDetourBuilt = DetourMesh.IsValid();
+		}
 	}
-	if (!DetourMesh.IsValid())
+	if (!bIsDetourBuilt)
 	{
 		return Finish(ECustomNavBuildStatus::BuildFailed);
 	}

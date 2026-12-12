@@ -123,7 +123,7 @@ Each `rcAlloc*` has a matching `rcFree*`. They return `nullptr` on out-of-memory
 
 ## Detour (runtime navmesh and queries)
 
-`CustomNavigationUnreal` builds one single-tile navmesh per region on the worker (`FCustomNavDetourMeshBuilder`) and searches it on the game thread (`FCustomNavPathQuery`, behind `UCustomNavigationWorldSubsystem::FindPath`). Endpoint projection uses the vendored `findNearestPolyInTile` entry point to traverse the published tile's BV tree directly. It clips candidate surface triangles to the requested box when their ordinary projection is outside it. The plugin uses `findPathToClosestReachable` to choose the closest reachable surface point after a completed search with an unreachable goal. Tile creation accepts up to `DT_MAX_TILE_POLYS` ground polygons because one-based internal links reserve their high bit. Typical single-tile setup:
+`CustomNavigationUnreal` builds one single-tile navmesh per region on the worker (`FCustomNavDetourMeshBuilder`) and searches it on the game thread (`FCustomNavPathQuery`, behind `UCustomNavigationWorldSubsystem::FindPath`). Endpoint projection uses the vendored `findNearestPolyInTile` entry point to traverse the published tile's BV tree directly. It clips candidate surface triangles to the requested box when their ordinary projection is outside it. The plugin uses `findPathToClosestReachable` to choose the closest reachable surface point after a completed search with an unreachable goal. Tile creation accepts up to `DT_MAX_TILE_POLYS` ground polygons because one-based internal links reserve their high bit. Tiled regions are described in [Tiled navmesh](#tiled-navmesh) below. Typical single-tile setup:
 
 ```cpp
 // 1. Fill the create params from rcPolyMesh + rcPolyMeshDetail (vertices in Recast space).
@@ -161,6 +161,15 @@ Other query calls (in `DetourNavMeshQuery.h`): `raycast`, `moveAlongSurface`, `f
 - **Status**: every call returns `dtStatus`. Check it with `dtStatusSucceed(s)`, `dtStatusFailed(s)`, `dtStatusInProgress(s)` and `dtStatusDetail(s, DT_BUFFER_TOO_SMALL)`, among others.
 - **Threading**: a `dtNavMesh` may be read concurrently, but each thread needs its own `dtNavMeshQuery`. Mutating tiles (`addTile` / `removeTile`) needs exclusive access.
 - **Node pool reuse**: `dtNavMeshQuery::init` keeps the node pool of an earlier call when it is at least `maxNodes` large, so a reused query object can visit more nodes than the last `init` asked for. Allocate a new query to lower the limit.
+
+### Tiled navmesh
+
+With `FCustomNavBuildSettings::bBuildTiles` the plugin builds one Detour tile per grid cell of the region and installs them into one `dtNavMesh` on the game thread (`FCustomNavTileAssembler`). It follows the upstream tiled sample (`Sample_TileMesh`):
+
+- **Shared frame.** Every tile's snapshot uses the region centre as its Recast origin. `dtNavMeshParams::orig` is the region's minimum corner in that frame, `tileWidth` and `tileHeight` are `TileSizeCells * cs`, and `maxTiles` / `maxPolys` split the 22 bits a 32-bit `dtPolyRef` leaves after the 10 salt bits (`FCustomNavTileGrid`). Unreal X and Y map to Recast X and Z and to Detour `tileX` and `tileY`; there is one layer per tile.
+- **Border.** Each tile rasterizes its core plus `borderSize = ceil(AgentRadius / cs) + 3` cells on every horizontal side, and `rcBuildRegions` gets the same `borderSize` (contour tracing reads it back from the compact heightfield), so erosion and contours at a seam see the same cells on both sides. The polygon mesh then covers only the core, and `rcBuildPolyMesh` flags border edges with `DT_EXT_LINK` portals, which `dtCreateNavMeshData` keeps when `tileX` / `tileY` / `tileLayer` and `bmin` / `bmax` describe the core.
+- **Installation.** `dtNavMesh::init(const dtNavMeshParams*)` and one `addTile(Data, Size, DT_TILE_FREE_DATA, 0, nullptr)` per non-empty tile, in grid order. `addTile` connects portals to the neighbours already installed, in both directions. Detour writes links into the data it installs, so the plugin installs a fresh copy of each tile's cached bytes and keeps the cache unchanged; a rejected `addTile` frees nothing that is still cached.
+- **Projection across tiles.** `findNearestPolyPrecise` (a local addition next to `findNearestPolyInTilePrecise`) runs the precise per-tile projection over every populated tile whose bounds overlap the search box and keeps the nearest hit, so an endpoint on a seam projects like any other.
 
 ## Unit conversion used by this plugin
 

@@ -31,6 +31,10 @@ void ACustomNavigationDebugActor::HandleRegionMeshInvalidated(const FCustomNavRe
 	{
 		RefreshPathPreview();
 	}
+	if (Key == RequestedKey)
+	{
+		RefreshPendingTiles();
+	}
 }
 
 void ACustomNavigationDebugActor::RefreshPathPreview()

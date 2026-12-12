@@ -53,8 +53,14 @@ namespace CustomNavigationPrivate
 
 FString FCustomNavBuildToken::ToString() const
 {
-	return FString::Printf(TEXT("world=%llu key=%s rev=%llu request=%llu instance=%llu origin=%llu inputs=%llu"),
-	                       WorldLifetimeId, *Key.ToString(), DesiredRevision, RequestId, RegionInstanceId, OriginGeneration, InputGeneration);
+	const FString Text = FString::Printf(
+		TEXT("world=%llu key=%s rev=%llu request=%llu instance=%llu origin=%llu inputs=%llu"), WorldLifetimeId,
+		*Key.ToString(), DesiredRevision, RequestId, RegionInstanceId, OriginGeneration, InputGeneration);
+	if (!IsTile())
+	{
+		return Text;
+	}
+	return FString::Printf(TEXT("%s tile=(%d,%d)"), *Text, TileCoord.X, TileCoord.Y);
 }
 
 namespace CustomNavigation
@@ -194,9 +200,22 @@ namespace CustomNavigation
 	                                    FCustomNavBuildSnapshot& Out,
 	                                    FCustomNavDiagnostics& Diagnostics)
 	{
+		FCustomNavSnapshotFrame Frame;
+		Frame.Origin = WorldBounds.GetCenter();
+		Frame.WorldBounds = WorldBounds;
+		Frame.RasterBounds = WorldBounds;
+		Frame.ClipBounds = FCustomNavSnapshotClipper::ComputeClipBounds(WorldBounds, Settings);
+		return BuildSnapshot(Token, Frame, Settings, Chunks, Out, Diagnostics);
+	}
+
+	ECustomNavBuildStatus BuildSnapshot(const FCustomNavBuildToken& Token, const FCustomNavSnapshotFrame& Frame,
+		const FCustomNavBuildSettings& Settings, const TArray<FCustomNavGeometryChunk>& Chunks,
+		FCustomNavBuildSnapshot& Out, FCustomNavDiagnostics& Diagnostics)
+	{
 		using namespace CustomNavigationPrivate;
 		Out = FCustomNavBuildSnapshot();
 		const int32 ErrorsBefore = Diagnostics.ErrorCount;
+		const FBox& WorldBounds = Frame.RasterBounds;
 
 		// --- Bounds and settings ---
 		const bool bSettingsOk = ValidateSettings(Settings, Diagnostics);
@@ -323,8 +342,8 @@ namespace CustomNavigation
 		// --- Freeze ---
 		Out.Token = Token;
 		Out.Settings = Settings;
-		Out.WorldBounds = WorldBounds;
-		Out.WorldOrigin = WorldBounds.GetCenter();
+		Out.WorldBounds = Frame.WorldBounds;
+		Out.WorldOrigin = Frame.Origin;
 		Out.RecastBoundsMin = WorldToRecast(WorldBounds.Min, Out.WorldOrigin);
 		Out.RecastBoundsMax = WorldToRecast(WorldBounds.Max, Out.WorldOrigin);
 		// Axis swap keeps min/max order (no axis is negated), but be explicit.
@@ -337,7 +356,7 @@ namespace CustomNavigation
 		Out.TriangleAreas.Reserve(static_cast<int32>(TotalTriangles));
 		Out.Sources.Reserve(Chunks.Num());
 
-		FCustomNavSnapshotClipper Clipper(Out.WorldBounds, Out.WorldOrigin, Settings);
+		FCustomNavSnapshotClipper Clipper(Frame.ClipBounds, Out.WorldOrigin);
 		int32 DroppedDegenerate = 0;
 		for (const FCustomNavGeometryChunk& Chunk : Chunks)
 		{

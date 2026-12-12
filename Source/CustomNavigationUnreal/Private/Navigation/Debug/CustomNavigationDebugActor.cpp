@@ -181,6 +181,7 @@ void ACustomNavigationDebugActor::BuildNavigation()
 	{
 		RefreshPathPreview();
 	}
+	RefreshPendingTiles();
 }
 
 void ACustomNavigationDebugActor::ClearNavigation()
@@ -189,6 +190,7 @@ void ACustomNavigationDebugActor::ClearNavigation()
 	DebugDraw->SetMesh(nullptr);
 	LastBuildSummary.Reset();
 	ClearPathPreview();
+	RefreshPendingTiles();
 }
 
 void ACustomNavigationDebugActor::HandleRegionBuildFinished(const FCustomNavRegionKey& Key, const FCustomNavRegionStatus& Status)
@@ -206,14 +208,13 @@ void ACustomNavigationDebugActor::HandleRegionBuildFinished(const FCustomNavRegi
 	DebugDraw->SetMesh(Mesh);
 
 	const FCustomNavDiagnostic* FirstError = Status.LastDiagnostics.FirstError();
-	LastBuildSummary = FString::Printf(TEXT("%s rev %llu: %d polys, %d warnings, %d errors%s%s"),
-	                                   *UEnum::GetValueAsString(Status.LastOutcome),
-	                                   Status.PublishedRevision,
-	                                   Mesh.IsValid() ? Mesh->NumPolygons() : 0,
-	                                   Status.LastDiagnostics.WarningCount,
-	                                   Status.LastDiagnostics.ErrorCount,
-	                                   FirstError ? TEXT(" | ") : TEXT(""),
-	                                   FirstError ? *FirstError->ToString() : TEXT(""));
+	const FString TileSummary = Mesh.IsValid() && Mesh->Tiles.Num() > 0 ? MakeTileSummary(*Mesh) : FString();
+	LastBuildSummary = FString::Printf(TEXT("%s rev %llu: %d polys, %d warnings, %d errors%s%s%s"),
+		*UEnum::GetValueAsString(Status.LastOutcome), Status.PublishedRevision,
+		Mesh.IsValid() ? Mesh->NumPolygons() : 0, Status.LastDiagnostics.WarningCount,
+		Status.LastDiagnostics.ErrorCount, *TileSummary, FirstError ? TEXT(" | ") : TEXT(""),
+		FirstError ? *FirstError->ToString() : TEXT(""));
+	RefreshPendingTiles();
 	if (Key == GetRegionKey())
 	{
 		RefreshPathPreview();

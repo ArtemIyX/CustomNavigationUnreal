@@ -16,7 +16,10 @@ struct dtNavMeshCreateParams;
 struct rcPolyMesh;
 }
 
-/** Creates the single Detour tile of a region build from its Recast polygon mesh. Runs on the build thread. */
+/**
+ * Creates Detour data from a Recast polygon mesh on the build thread: the single-tile navmesh of a region build, or the
+ * serialized tile of a tiled region, which the game thread later installs into the region's navmesh.
+ */
 class FCustomNavDetourMeshBuilder
 {
 public:
@@ -31,6 +34,14 @@ public:
 	[[nodiscard]] static FCustomNavDetourMeshPtr Build(
 		const FCustomNavDetourMeshInput& Input, FCustomNavDiagnostics& Diagnostics);
 
+	/**
+	 * Serializes one tile of a tiled region (Input.Tile is required). The tile keeps the border portal flags of the
+	 * polygon mesh so Detour links it to its neighbours, and takes the exact core bounds as its bounds. Returns false
+	 * and adds an error diagnostic when the tile has too many polygons or Detour rejects it.
+	 */
+	[[nodiscard]] static bool BuildTileData(
+		const FCustomNavDetourMeshInput& Input, TArray<uint8>& OutData, FCustomNavDiagnostics& Diagnostics);
+
 private:
 	using FPolyFlags = FCustomNavDetourMesh::FPolyFlags;
 
@@ -44,6 +55,13 @@ private:
 		CustomNavRecast::dtNavMeshCreateParams& OutParams);
 	static void FillDetailParams(
 		const FCustomNavDetourMeshInput& Input, CustomNavRecast::dtNavMeshCreateParams& OutParams);
+	static void FillTileParams(
+		const FCustomNavDetourMeshInput& Input, CustomNavRecast::dtNavMeshCreateParams& OutParams);
+	/** Checks the polygon count against MaxPolys and adds an OutputTooLarge error when it is exceeded. */
+	[[nodiscard]] static bool CheckPolyCount(
+		const CustomNavRecast::rcPolyMesh& PolyMesh, int32 MaxPolys, FCustomNavDiagnostics& Diagnostics);
+	[[nodiscard]] static bool CreateTileData(CustomNavRecast::dtNavMeshCreateParams& Params, FTileDataPtr& OutTileData,
+		int32& OutTileDataSize, FCustomNavDiagnostics& Diagnostics);
 	[[nodiscard]] static FCustomNavDetourMeshPtr CreateNavMesh(
 		FTileDataPtr&& TileData, int32 TileDataSize, const FVector& Origin, FCustomNavDiagnostics& Diagnostics);
 };

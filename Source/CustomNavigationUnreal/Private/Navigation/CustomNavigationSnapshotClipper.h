@@ -18,7 +18,8 @@ struct FCustomNavSnapshotVolume;
 class FCustomNavSnapshotClipper
 {
 public:
-	FCustomNavSnapshotClipper(const FBox& RegionBounds, const FVector& InOrigin, const FCustomNavBuildSettings& Settings);
+	/** InClipBounds: geometry kept, see ComputeClipBounds. InOrigin: origin of Recast local space. */
+	FCustomNavSnapshotClipper(const FBox& InClipBounds, const FVector& InOrigin);
 
 	/** The region plus the slack the build keeps; geometry entirely outside it never reaches the navmesh. */
 	[[nodiscard]] static FBox ComputeClipBounds(const FBox& RegionBounds, const FCustomNavBuildSettings& Settings);

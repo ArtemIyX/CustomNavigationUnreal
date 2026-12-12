@@ -11,6 +11,8 @@
 #include "Navigation/CustomNavigationTypes.h"
 #include "Navigation/CustomNavigationGeometryProvider.h"
 #include "Navigation/Internal/CustomNavigationSnapshotVolume.h"
+#include "Navigation/Internal/CustomNavigationSnapshotTile.h"
+#include "Navigation/Internal/CustomNavigationSnapshotFrame.h"
 
 /** Everything that must match for a completion to be published. */
 struct CUSTOMNAVIGATIONUNREAL_API FCustomNavBuildToken
@@ -27,7 +29,10 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavBuildToken
 	uint64 OriginGeneration = 0;
 	/** Region input generation at dispatch: providers, bounds, settings. A result built from other inputs is never published. */
 	uint64 InputGeneration = 0;
+	/** Tile of a tiled region (FCustomNavTileGrid coordinates), or INDEX_NONE on both axes for a single-region build. */
+	FIntPoint TileCoord = FIntPoint(INDEX_NONE, INDEX_NONE);
 
+	bool IsTile() const { return TileCoord.X != INDEX_NONE; }
 	FString ToString() const;
 };
 
@@ -36,7 +41,7 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavBuildToken
  * Shared to the worker as TSharedRef<const FCustomNavBuildSnapshot, ESPMode::ThreadSafe>.
  *
  * Coordinates: "Recast local" space.
- *   1. Origin (double, UE world) = centre of WorldBounds is subtracted in double precision.
+ *   1. Origin (double, UE world) = centre of the region is subtracted in double precision (tiles share it).
  *   2. Axes are swapped: Recast (x, y, z) = UE local (X, Z, Y). Recast Y is up.
  *   3. Because the swap mirrors the space, every triangle (A, B, C) is stored as (A, C, B) so a UE
  *      upward face (+Z normal, right-hand rule) becomes a Recast upward face (+Y normal).
@@ -48,10 +53,13 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavBuildSnapshot
 	FCustomNavBuildSettings Settings;
 
 	FVector WorldOrigin = FVector::ZeroVector;
+	/** Footprint of the output: the region, or a tile's core bounds. */
 	FBox WorldBounds = FBox(ForceInit);
-	/** Build volume in Recast local space. */
+	/** Voxel grid in Recast local space; for a tile it includes the border. */
 	FVector3f RecastBoundsMin = FVector3f::ZeroVector;
 	FVector3f RecastBoundsMax = FVector3f::ZeroVector;
+	/** Set for a tiled build (Token.IsTile()). */
+	FCustomNavSnapshotTile Tile;
 
 	/** x,y,z triples in Recast local space. */
 	TArray<float> Vertices;
@@ -102,4 +110,14 @@ namespace CustomNavigation
 	                                                               const TArray<FCustomNavGeometryChunk>& Chunks,
 	                                                               FCustomNavBuildSnapshot& OutSnapshot,
 	                                                               FCustomNavDiagnostics& Diagnostics);
+
+	/**
+	 * Same as above with an explicit frame: the grid covers Frame.RasterBounds and is validated as WorldBounds is above,
+	 * geometry is clipped to Frame.ClipBounds, and coordinates are relative to Frame.Origin. Used for tiles.
+	 * OutSnapshot.Tile is left empty; the caller fills it.
+	 */
+	CUSTOMNAVIGATIONUNREAL_API ECustomNavBuildStatus BuildSnapshot(const FCustomNavBuildToken& Token,
+		const FCustomNavSnapshotFrame& Frame, const FCustomNavBuildSettings& Settings,
+		const TArray<FCustomNavGeometryChunk>& Chunks, FCustomNavBuildSnapshot& OutSnapshot,
+		FCustomNavDiagnostics& Diagnostics);
 }

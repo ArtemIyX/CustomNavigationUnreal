@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 
 struct FCustomNavBuildSettings;
+struct FCustomNavSnapshotTile;
 
 namespace CustomNavRecast
 {
@@ -23,4 +24,8 @@ struct FCustomNavDetourMeshInput
 	const FCustomNavBuildSettings* Settings = nullptr;
 	/** World position of the Recast frame origin (the snapshot's WorldOrigin). */
 	FVector Origin = FVector::ZeroVector;
+	/** Tile of a tiled region (snapshot's Tile), or nullptr for a single-region build. */
+	const FCustomNavSnapshotTile* Tile = nullptr;
+	/** Detour tile coordinates; used only with Tile. */
+	FIntPoint TileCoord = FIntPoint::ZeroValue;
 };

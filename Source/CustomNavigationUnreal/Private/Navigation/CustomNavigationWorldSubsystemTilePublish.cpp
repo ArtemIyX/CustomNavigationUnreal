@@ -1,0 +1,153 @@
+// Created by Stalker7274
+
+#include "Navigation/CustomNavigationWorldSubsystem.h"
+#include "Navigation/CustomNavigationTileAssembler.h"
+#include "Navigation/CustomNavigationTileAssemblyInput.h"
+#include "Navigation/CustomNavigationTiledRegion.h"
+#include "Navigation/CustomNavigationTileOutput.h"
+#include "Navigation/Internal/CustomNavigationRecastBuilder.h"
+#include "Navigation/Internal/CustomNavigationTileGrid.h"
+
+void UCustomNavigationWorldSubsystem::OnTileBuildCompleted(FRegionRecord& Record, FCustomNavBuildResult&& Result)
+{
+	const FCustomNavBuildToken Token = Result.Token;
+	const bool bIsRunningJob = Record.RunningRequestId == Token.RequestId;
+	const TSharedPtr<FCustomNavTileOutput, ESPMode::ThreadSafe> Output =
+		bIsRunningJob ? TakeRunningTile(Record) : nullptr;
+
+	// Built for this region record, with its current inputs, in the current world frame, and no change has touched the
+	// tile since its collection. Edits of other tiles do not matter: they are rebaked on their own.
+	const bool bIsCurrent = Output.IsValid() && Token.RegionInstanceId == Record.InstanceId
+						 && Token.OriginGeneration == OriginGeneration
+						 && Token.InputGeneration == Record.InputGeneration
+						 && Record.Tiles->IsCurrent(Token.TileCoord, Token.DesiredRevision);
+	if (!bIsCurrent || Result.Status == ECustomNavBuildStatus::Cancelled)
+	{
+		++Record.DiscardedCompletions;
+		UE_LOG(LogCustomNavigation, Verbose, TEXT("Discard %s: tile changed or region rebuilt"), *Token.ToString());
+		if (Record.bPending)
+		{
+			EnqueuePending(Record.Key);
+		}
+		return;
+	}
+
+	Output->Status = Result.Status;
+	Output->BakeMs = Result.TotalBuildMs;
+	Output->bIsBaked = true;
+	Output->Diagnostics.Append(Result.Diagnostics);
+	if (Result.Status != ECustomNavBuildStatus::Success && !FCustomNavTiledRegion::IsEmptyStatus(Result.Status))
+	{
+		FailTileBatch(Record, Token.TileCoord, Result.Status, MoveTemp(Output->Diagnostics));
+		return;
+	}
+	if (Result.Status == ECustomNavBuildStatus::Success)
+	{
+		Output->DetourData = MoveTemp(Result.DetourTileData);
+		Output->DebugMesh = Result.Mesh;
+	}
+	Record.Tiles->Stage(Output);
+	AdvanceTiles(Record);
+}
+
+TSharedPtr<FCustomNavTileOutput, ESPMode::ThreadSafe> UCustomNavigationWorldSubsystem::TakeRunningTile(
+	FRegionRecord& Record)
+{
+	Record.RunningRequestId = 0;
+	Record.RunningCancellation.Reset();
+	Record.RunningCollectDiagnostics = FCustomNavDiagnostics();
+	Record.bRunningProtected = false;
+	Record.bRunningDynamicUnsupported = false;
+	if (!Record.Tiles.IsValid())
+	{
+		return nullptr;
+	}
+	return Record.Tiles->TakeRunning();
+}
+
+void UCustomNavigationWorldSubsystem::AdvanceTiles(FRegionRecord& Record)
+{
+	FIntPoint Coord;
+	if (Record.Tiles->FindNextTile(Coord))
+	{
+		// Collected on a later scheduler pass: one tile collection per region and pass keeps the game-thread cost of a
+		// batch spread over frames instead of collecting the whole region at once.
+		Record.bPending = true;
+		EnqueuePending(Record.Key);
+		return;
+	}
+	PublishTiles(Record);
+}
+
+void UCustomNavigationWorldSubsystem::PublishTiles(FRegionRecord& Record)
+{
+	FCustomNavTiledRegion& Tiles = *Record.Tiles;
+	FCustomNavTileAssemblyInput Input;
+	Input.Key = Record.Key;
+	Input.Revision = Record.DesiredRevision;
+	Input.Grid = &Tiles.GetGrid();
+	Input.Tiles = Tiles.ComposeCandidates();
+	FCustomNavDiagnostics Diagnostics = FCustomNavTiledRegion::GatherDiagnostics(Input.Tiles);
+	// Every dirty tile has a current result, so this outcome covers the desired revision: a queued pass would only
+	// assemble the same mesh again.
+	Record.bPending = false;
+
+	if (!FCustomNavTiledRegion::HasWalkableTile(Input.Tiles))
+	{
+		Tiles.Commit();
+		FinishWithoutWorker(Record, FCustomNavTiledRegion::GetEmptyBatchStatus(Input.Tiles), MoveTemp(Diagnostics));
+		return;
+	}
+	const FCustomNavRegionMeshPtr Mesh = FCustomNavTileAssembler::Assemble(Input, Diagnostics);
+	if (!Mesh.IsValid())
+	{
+		// The cache still holds the last published tiles, and the dirty tiles stay dirty for a retry.
+		Tiles.DiscardStaged();
+		FinishWithoutWorker(Record, ECustomNavBuildStatus::BuildFailed, MoveTemp(Diagnostics));
+		return;
+	}
+	Record.bPublishedDynamicUnsupported = FCustomNavTiledRegion::IsDynamicUnsupported(Input.Tiles);
+	Tiles.Commit();
+	PublishTileMesh(Record, Mesh, MoveTemp(Diagnostics));
+}
+
+void UCustomNavigationWorldSubsystem::PublishTileMesh(
+	FRegionRecord& Record, const FCustomNavRegionMeshPtr& Mesh, FCustomNavDiagnostics&& Diagnostics)
+{
+	check(Mesh.IsValid());
+	Record.Published = Mesh;
+	Record.PublishedRevision = Mesh->Revision;
+	Record.LastOutcome = ECustomNavBuildStatus::Success;
+	Record.LastOutcomeRevision = Mesh->Revision;
+	Record.LastDiagnostics = MoveTemp(Diagnostics);
+	Record.OldestUnpublishedChangeTime.Reset();
+
+	const double* const AssemblyMs = Mesh->StageTimingsMs.Find(FCustomNavTileAssembler::StageName);
+	UE_LOG(LogCustomNavigation, Log,
+		TEXT("Built tiled region %s rev %llu: %d of %d tiles rebuilt, %d polys, assembled in %.2f ms"),
+		*Record.Key.ToString(), Mesh->Revision, Mesh->NumRebuiltTiles(), Mesh->Tiles.Num(), Mesh->NumPolygons(),
+		AssemblyMs != nullptr ? *AssemblyMs : 0.0);
+
+	const FCustomNavRegionKey Key = Record.Key;
+	const FCustomNavRegionStatus Status = MakeStatus(Record);
+	OnRegionBuildFinished.Broadcast(Key, Status);
+	if (PendingQueue.Num() > 0)
+	{
+		EnsureTicker();
+	}
+}
+
+void UCustomNavigationWorldSubsystem::FailTileBatch(FRegionRecord& Record, const FIntPoint& Coord,
+	const ECustomNavBuildStatus Status, FCustomNavDiagnostics&& Diagnostics)
+{
+	const FCustomNavDiagnostic* const FirstError = Diagnostics.FirstError();
+	const FString FailedStage = FirstError != nullptr ? FirstError->Stage.ToString() : FString(TEXT("unknown"));
+	Diagnostics.Error(ECustomNavDiagnosticCode::TileBuildFailed, FCustomNavTiledRegion::StageName,
+		FString::Printf(TEXT("Tile (%d, %d) failed with %s at stage %s; the batch is discarded"), Coord.X, Coord.Y,
+			*UEnum::GetValueAsString(Status), *FailedStage));
+	if (Record.Tiles.IsValid())
+	{
+		Record.Tiles->DiscardStaged();
+	}
+	FinishWithoutWorker(Record, Status, MoveTemp(Diagnostics));
+}

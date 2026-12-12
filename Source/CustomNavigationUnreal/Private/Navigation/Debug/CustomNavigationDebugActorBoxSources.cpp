@@ -173,6 +173,8 @@ void ACustomNavigationDebugActor::Tick(const float DeltaSeconds)
 	}
 	RefreshBoxSources(*Subsystem);
 	RefreshMeshSources(*Subsystem);
+	// A moved box or mesh marks tiles dirty without a build event; show them before the rebuild starts.
+	RefreshPendingTiles();
 }
 
 bool ACustomNavigationDebugActor::ShouldTickIfViewportsOnly() const

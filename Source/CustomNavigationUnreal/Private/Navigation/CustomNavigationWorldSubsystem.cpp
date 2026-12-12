@@ -6,6 +6,8 @@
 #include "Navigation/CustomNavigationBuildThread.h"
 #include "Navigation/CustomNavigationSnapshotClipper.h"
 #include "Navigation/CustomNavigationPathQuery.h"
+#include "Navigation/CustomNavigationCollectionStamp.h"
+#include "Navigation/CustomNavigationTiledRegion.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
@@ -146,7 +148,7 @@ void UCustomNavigationWorldSubsystem::InvalidateGeometry(const FBox& Bounds)
 	for (TPair<FCustomNavRegionKey, FRegionRecord>& Pair : Regions)
 	{
 		FRegionRecord& Record = Pair.Value;
-		if (!Record.WorldBounds.IsValid || !Record.WorldBounds.Intersect(Bounds))
+		if (!IsAffectedBy(Record, Bounds))
 		{
 			continue;
 		}
@@ -155,6 +157,10 @@ void UCustomNavigationWorldSubsystem::InvalidateGeometry(const FBox& Bounds)
 			Invalidated.Add(Pair.Key);
 		}
 		MarkDirty(Record);
+		if (Record.Tiles.IsValid())
+		{
+			MarkTilesDirty(Record, Record.Tiles->GetGrid().FindTilesOverlapping(Bounds));
+		}
 	}
 	for (const FCustomNavRegionKey& Key : Invalidated)
 	{
@@ -182,6 +188,11 @@ void UCustomNavigationWorldSubsystem::InvalidateAllInternal(EDirtyReason Reason)
 			Invalidated.Add(Pair.Key);
 		}
 		MarkDirty(Pair.Value, Reason);
+		// An input change has already reset every tile.
+		if (Reason == EDirtyReason::Geometry && Pair.Value.Tiles.IsValid())
+		{
+			MarkTilesDirty(Pair.Value, Pair.Value.Tiles->GetGrid().GetAllTiles());
+		}
 	}
 	for (const FCustomNavRegionKey& Key : Invalidated)
 	{
@@ -230,8 +241,11 @@ void UCustomNavigationWorldSubsystem::MarkDirty(FRegionRecord& Record, EDirtyRea
 		{
 			Record.RunningCancellation->Cancel();
 		}
+		ResetTiles(Record);
 	}
-	else if (Record.RunningCancellation.IsValid() && !Record.bRunningProtected)
+	// In a tiled region a geometry change cancels only a running tile it touches (MarkTilesDirty): the results of the
+	// other tiles stay valid for the batch.
+	else if (!Record.Tiles.IsValid() && Record.RunningCancellation.IsValid() && !Record.bRunningProtected)
 	{
 		// A job collected before an input change stays unprotected, even if its result is already waiting in the queue.
 		if (Policy.bPublishStaleUnderChurn && Record.RunningInputGeneration == Record.InputGeneration && IsStarving(Record, Time))
@@ -397,6 +411,10 @@ uint64 UCustomNavigationWorldSubsystem::RequestRegionBuild(const FCustomNavRegio
 			return Existing->DesiredRevision;
 		}
 		// Identical request after a failure (or never built): retry.
+		if (Existing->Tiles.IsValid())
+		{
+			return RetryTiles(*Existing);
+		}
 	}
 
 	FRegionRecord& Record = Existing ? *Existing : Regions.Add(Request.Key);
@@ -522,22 +540,20 @@ void UCustomNavigationWorldSubsystem::FlushPendingBuilds()
 
 bool UCustomNavigationWorldSubsystem::TryStartBuild(const FCustomNavRegionKey& Key)
 {
-	using namespace CustomNavigationPrivate;
-
 	FRegionRecord* Record = Regions.Find(Key);
 	if (!Record)
 	{
 		return false;
 	}
+	if (Record->Tiles.IsValid())
+	{
+		return TryStartTileBuild(Key);
+	}
 
 	// Copy what the build needs: providers may re-enter the subsystem and change the map.
 	const FBox Bounds = Record->WorldBounds;
 	const FCustomNavBuildSettings Settings = Record->Settings;
-	const uint64 DesiredRevision = Record->DesiredRevision;
-	const uint64 InstanceId = Record->InstanceId;
-	const uint64 GenerationBefore = RegistryGeneration;
-	const uint64 OriginBefore = OriginGeneration;
-	const uint64 InputGenerationBefore = Record->InputGeneration;
+	const FCustomNavCollectionStamp Stamp = MakeCollectionStamp(*Record);
 	Record->bPending = false;
 	Record = nullptr;
 
@@ -549,6 +565,38 @@ bool UCustomNavigationWorldSubsystem::TryStartBuild(const FCustomNavRegionKey& K
 	GeometryRequest.KeepBounds = FCustomNavSnapshotClipper::ComputeClipBounds(Bounds, Settings);
 	GeometryRequest.AgentProfile = Key.AgentProfile;
 	GeometryRequest.MaxSlopeDegrees = Settings.MaxSlopeDegrees;
+	bool bDynamicUnsupported = false;
+	const bool bIsCollected = CollectGeometry(GeometryRequest, Collector, Diagnostics, bDynamicUnsupported);
+
+	Record = FindCollectedRecord(Stamp, Diagnostics);
+	if (!Record)
+	{
+		return false;
+	}
+	if (!bIsCollected)
+	{
+		FinishWithoutWorker(*Record, ECustomNavBuildStatus::CollectionFailed, MoveTemp(Diagnostics));
+		return false;
+	}
+
+	// --- Validation + freeze (game thread) ---
+	const TSharedRef<FCustomNavBuildSnapshot, ESPMode::ThreadSafe> Snapshot =
+		MakeShared<FCustomNavBuildSnapshot, ESPMode::ThreadSafe>();
+	const ECustomNavBuildStatus SnapshotStatus = CustomNavigation::BuildSnapshot(
+		MakeToken(Stamp), Bounds, Settings, Collector.GetChunks(), *Snapshot, Diagnostics);
+	if (SnapshotStatus != ECustomNavBuildStatus::Success)
+	{
+		FinishWithoutWorker(*Record, SnapshotStatus, MoveTemp(Diagnostics));
+		return false;
+	}
+	DispatchBuild(*Record, Snapshot, MoveTemp(Diagnostics), bDynamicUnsupported);
+	return true;
+}
+
+bool UCustomNavigationWorldSubsystem::CollectGeometry(const FCustomNavGeometryRequest& Request,
+	FCustomNavGeometryCollector& Collector, FCustomNavDiagnostics& Diagnostics, bool& bOutDynamicUnsupported)
+{
+	using namespace CustomNavigationPrivate;
 
 	TArray<FProviderEntry> Ordered = Providers;
 	Ordered.StableSort([](const FProviderEntry& A, const FProviderEntry& B)
@@ -557,84 +605,101 @@ bool UCustomNavigationWorldSubsystem::TryStartBuild(const FCustomNavRegionKey& K
 	});
 
 	bool bCollectFailed = false;
-	bool bDynamicUnsupported = false;
+	bOutDynamicUnsupported = false;
 	for (const FProviderEntry& Entry : Ordered)
 	{
 		const FString Name = Entry.Provider->GetDebugName();
 		if (!Entry.Provider->ReportsGeometryChanges())
 		{
 			// Even a provider with nothing in this region could add geometry here later without telling us.
-			bDynamicUnsupported = true;
+			bOutDynamicUnsupported = true;
 			Diagnostics.Warning(ECustomNavDiagnosticCode::ProviderChangesNotReported, StageCollectName,
 			                    TEXT("Provider does not report geometry changes; the result is valid for static geometry only"), Name);
 		}
 		Collector.SetCurrentProvider(Name, Entry.Priority);
-		if (Entry.Provider->CollectGeometry(GeometryRequest, Collector, Diagnostics) == ECustomNavCollectStatus::Failed)
+		if (Entry.Provider->CollectGeometry(Request, Collector, Diagnostics) == ECustomNavCollectStatus::Failed)
 		{
 			Diagnostics.Error(ECustomNavDiagnosticCode::ProviderFailed, StageCollectName, TEXT("Provider failed to collect geometry"), Name);
 			bCollectFailed = true;
 		}
 	}
 	bCollectFailed |= Collector.HasConflict();
+	return !bCollectFailed;
+}
 
+FCustomNavCollectionStamp UCustomNavigationWorldSubsystem::MakeCollectionStamp(const FRegionRecord& Record) const
+{
+	FCustomNavCollectionStamp Stamp;
+	Stamp.Key = Record.Key;
+	Stamp.InstanceId = Record.InstanceId;
+	Stamp.DesiredRevision = Record.DesiredRevision;
+	Stamp.OriginGeneration = OriginGeneration;
+	Stamp.InputGeneration = Record.InputGeneration;
+	Stamp.RegistryGeneration = RegistryGeneration;
+	return Stamp;
+}
+
+UCustomNavigationWorldSubsystem::FRegionRecord* UCustomNavigationWorldSubsystem::FindCollectedRecord(
+	const FCustomNavCollectionStamp& Stamp, FCustomNavDiagnostics& Diagnostics)
+{
 	// Providers may have removed the region, re-created it under the same key (same revision numbers, other bounds),
 	// changed it, or the world frame may have moved: then this collection belongs to nothing current.
-	Record = Regions.Find(Key);
-	if (!Record || bClosing || Record->InstanceId != InstanceId || OriginGeneration != OriginBefore || Record->InputGeneration != InputGenerationBefore)
+	FRegionRecord* Record = Regions.Find(Stamp.Key);
+	if (!Record || bClosing || Record->InstanceId != Stamp.InstanceId || OriginGeneration != Stamp.OriginGeneration
+		|| Record->InputGeneration != Stamp.InputGeneration)
 	{
-		return false;
+		return nullptr;
 	}
-	if (RegistryGeneration != GenerationBefore)
+	if (RegistryGeneration != Stamp.RegistryGeneration)
 	{
-		Diagnostics.Warning(ECustomNavDiagnosticCode::RegistryChangedDuringCollection, StageCollectName, TEXT("Providers changed during collection; build restarted"));
+		Diagnostics.Warning(ECustomNavDiagnosticCode::RegistryChangedDuringCollection,
+			CustomNavigationPrivate::StageCollectName, TEXT("Providers changed during collection; build restarted"));
 	}
-	if (Record->DesiredRevision != DesiredRevision)
+	if (Record->DesiredRevision != Stamp.DesiredRevision)
 	{
 		// Something changed while collecting; the region is already queued again.
-		return false;
+		return nullptr;
 	}
-	if (bCollectFailed)
-	{
-		FinishWithoutWorker(*Record, ECustomNavBuildStatus::CollectionFailed, MoveTemp(Diagnostics));
-		return false;
-	}
+	return Record;
+}
 
-	// --- Validation + freeze (game thread) ---
+FCustomNavBuildToken UCustomNavigationWorldSubsystem::MakeToken(const FCustomNavCollectionStamp& Stamp)
+{
 	FCustomNavBuildToken Token;
 	Token.WorldLifetimeId = WorldLifetimeId;
-	Token.Key = Key;
-	Token.DesiredRevision = DesiredRevision;
+	Token.Key = Stamp.Key;
+	Token.DesiredRevision = Stamp.DesiredRevision;
 	Token.RequestId = NextRequestId++;
-	Token.RegionInstanceId = InstanceId;
-	Token.OriginGeneration = OriginBefore;
-	Token.InputGeneration = InputGenerationBefore;
+	Token.RegionInstanceId = Stamp.InstanceId;
+	Token.OriginGeneration = Stamp.OriginGeneration;
+	Token.InputGeneration = Stamp.InputGeneration;
+	Token.TileCoord = Stamp.TileCoord;
+	return Token;
+}
 
-	TSharedPtr<FCustomNavBuildSnapshot, ESPMode::ThreadSafe> Snapshot = MakeShared<FCustomNavBuildSnapshot, ESPMode::ThreadSafe>();
-	const ECustomNavBuildStatus SnapshotStatus = CustomNavigation::BuildSnapshot(Token, Bounds, Settings, Collector.GetChunks(), *Snapshot, Diagnostics);
-	if (SnapshotStatus != ECustomNavBuildStatus::Success)
-	{
-		FinishWithoutWorker(*Record, SnapshotStatus, MoveTemp(Diagnostics));
-		return false;
-	}
-
-	// --- Dispatch ---
+void UCustomNavigationWorldSubsystem::DispatchBuild(FRegionRecord& Record,
+	const TSharedRef<FCustomNavBuildSnapshot, ESPMode::ThreadSafe>& Snapshot,
+	FCustomNavDiagnostics&& CollectDiagnostics, const bool bDynamicUnsupported)
+{
+	const FCustomNavBuildToken& Token = Snapshot->Token;
 	TSharedRef<FCustomNavCancellation, ESPMode::ThreadSafe> Cancellation = MakeShared<FCustomNavCancellation, ESPMode::ThreadSafe>();
 	const double DispatchTime = Now();
-	Record->RunningRequestId = Token.RequestId;
-	Record->RunningCancellation = Cancellation;
-	Record->RunningDispatchTime = DispatchTime;
-	Record->RunningInputGeneration = InputGenerationBefore;
+	Record.RunningRequestId = Token.RequestId;
+	Record.RunningCancellation = Cancellation;
+	Record.RunningDispatchTime = DispatchTime;
+	Record.RunningInputGeneration = Token.InputGeneration;
 	// A region that already waited past the latency limit (long queue, deferral, churn) must not be cancelled again.
-	Record->bRunningProtected = IsStarving(*Record, DispatchTime);
-	Record->bRunningDynamicUnsupported = bDynamicUnsupported;
-	Record->RunningCollectDiagnostics = MoveTemp(Diagnostics);
+	// A tile is never protected: a change cancels it only when it touches that tile, and the tile is rebaked next.
+	Record.bRunningProtected = !Token.IsTile() && IsStarving(Record, DispatchTime);
+	Record.bRunningDynamicUnsupported = bDynamicUnsupported;
+	Record.RunningCollectDiagnostics = MoveTemp(CollectDiagnostics);
 	ActiveRequestId = Token.RequestId;
-	ActiveKey = Key;
+	ActiveKey = Record.Key;
 	++LaunchedJobCount;
 
 	UE_LOG(LogCustomNavigation, Verbose, TEXT("Dispatch %s: %d tris, %d verts"), *Token.ToString(), Snapshot->NumTriangles(), Snapshot->NumVertices());
 
-	TSharedPtr<const FCustomNavBuildSnapshot, ESPMode::ThreadSafe> ConstSnapshot = MoveTemp(Snapshot);
+	TSharedPtr<const FCustomNavBuildSnapshot, ESPMode::ThreadSafe> ConstSnapshot = Snapshot;
 	TSharedRef<FCustomNavBuildCompletionQueue, ESPMode::ThreadSafe> CompletionQueue = Completions.ToSharedRef();
 
 	// The job owns only plain data: the snapshot, the cancellation flag and the completion queue.
@@ -647,7 +712,6 @@ bool UCustomNavigationWorldSubsystem::TryStartBuild(const FCustomNavRegionKey& K
 		CompletionQueue->Results.Enqueue(MoveTemp(BuildResult));
 	});
 	EnsureTicker();
-	return true;
 }
 
 void UCustomNavigationWorldSubsystem::OnBuildCompleted(FCustomNavBuildResult&& Result)
@@ -672,6 +736,11 @@ void UCustomNavigationWorldSubsystem::OnBuildCompleted(FCustomNavBuildResult&& R
 	{
 		UE_LOG(LogCustomNavigation, Verbose, TEXT("Discard %s: region removed"), *Token.ToString());
 		EnsureTicker();
+		return;
+	}
+	if (Token.IsTile())
+	{
+		OnTileBuildCompleted(*Record, MoveTemp(Result));
 		return;
 	}
 
@@ -869,6 +938,12 @@ FCustomNavRegionStatus UCustomNavigationWorldSubsystem::MakeStatus(const FRegion
 	Status.LastDiagnostics = Record.LastDiagnostics;
 	Status.DiscardedCompletions = Record.DiscardedCompletions;
 	Status.bDynamicCorrectnessUnsupported = Record.Published.IsValid() && Record.bPublishedDynamicUnsupported;
+	if (Record.Tiles.IsValid())
+	{
+		Status.DirtyTiles = Record.Tiles->GetDirtyTiles();
+		Status.TilesBaked = Record.Tiles->GetTilesBaked();
+		Status.TileCacheBytes = Record.Tiles->GetCacheBytes();
+	}
 	return Status;
 }
 

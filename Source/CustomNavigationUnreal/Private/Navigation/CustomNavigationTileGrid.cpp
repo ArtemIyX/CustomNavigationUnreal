@@ -1,0 +1,246 @@
+// Created by Stalker7274
+
+#include "Navigation/Internal/CustomNavigationTileGrid.h"
+#include "Navigation/CustomNavigationTypes.h"
+#include "Navigation/CustomNavigationSnapshotClipper.h"
+#include "Navigation/Internal/CustomNavigationSnapshot.h"
+#include "Navigation/Internal/CustomNavigationSnapshotFrame.h"
+#include "Navigation/Internal/CustomNavigationSnapshotTile.h"
+
+THIRD_PARTY_INCLUDES_START
+#include "Detour/DetourNavMeshBuilder.h"
+THIRD_PARTY_INCLUDES_END
+
+const FName FCustomNavTileGrid::StageName(TEXT("TileGrid"));
+
+FCustomNavTileGrid FCustomNavTileGrid::Make(
+	const FBox& InRegionBounds, const FCustomNavBuildSettings& Settings, FCustomNavDiagnostics& Diagnostics)
+{
+	if (!ValidateTileSize(Settings, Diagnostics) || !ValidateRegion(InRegionBounds, Diagnostics))
+	{
+		return FCustomNavTileGrid();
+	}
+	FCustomNavTileGrid Grid;
+	Grid.RegionBounds = InRegionBounds;
+	Grid.CellSize = static_cast<double>(Settings.CellSize);
+	Grid.TileWorldSize = static_cast<double>(Settings.TileSizeCells) * Grid.CellSize;
+	Grid.RegionClipBounds = FCustomNavSnapshotClipper::ComputeClipBounds(InRegionBounds, Settings);
+	Grid.ClipMargin = Grid.RegionClipBounds.Max.X - InRegionBounds.Max.X;
+	// Same erosion radius in cells as the Recast builder.
+	Grid.BorderCells = FMath::CeilToInt(Settings.AgentRadius / Settings.CellSize) + BorderPaddingCells;
+
+	const FVector Size = InRegionBounds.GetSize();
+	const int32 CountX = Grid.CountTiles(Size.X, TEXT("X"), Diagnostics);
+	const int32 CountY = Grid.CountTiles(Size.Y, TEXT("Y"), Diagnostics);
+	if (CountX <= 0 || CountY <= 0)
+	{
+		return FCustomNavTileGrid();
+	}
+	Grid.TilesX = CountX;
+	Grid.TilesY = CountY;
+	if (!Grid.ValidateCapacity(Settings, Diagnostics))
+	{
+		return FCustomNavTileGrid();
+	}
+	return Grid;
+}
+
+bool FCustomNavTileGrid::ValidateTileSize(const FCustomNavBuildSettings& Settings, FCustomNavDiagnostics& Diagnostics)
+{
+	if (!FMath::IsFinite(Settings.CellSize) || Settings.CellSize <= 0.f || !FMath::IsFinite(Settings.AgentRadius)
+		|| Settings.AgentRadius < 0.f)
+	{
+		Diagnostics.Error(ECustomNavDiagnosticCode::InvalidTileGrid, StageName,
+			TEXT("Tiles need a finite CellSize > 0 and AgentRadius >= 0"));
+		return false;
+	}
+	if (Settings.TileSizeCells < MinTileSizeCells || Settings.TileSizeCells > MaxTileSizeCells)
+	{
+		Diagnostics.Error(ECustomNavDiagnosticCode::InvalidTileGrid, StageName,
+			FString::Printf(TEXT("TileSizeCells must be in [%d, %d] (got %d)"), MinTileSizeCells, MaxTileSizeCells,
+				Settings.TileSizeCells));
+		return false;
+	}
+	if (FMath::CeilToDouble(Settings.AgentRadius / Settings.CellSize) > CustomNavigation::MaxErosionRadiusCells)
+	{
+		Diagnostics.Error(ECustomNavDiagnosticCode::InvalidTileGrid, StageName,
+			FString::Printf(TEXT("AgentRadius / CellSize must be at most %d cells to size the tile border"),
+				CustomNavigation::MaxErosionRadiusCells));
+		return false;
+	}
+	return true;
+}
+
+bool FCustomNavTileGrid::ValidateRegion(const FBox& InRegionBounds, FCustomNavDiagnostics& Diagnostics)
+{
+	const bool bIsFinite = InRegionBounds.IsValid && !InRegionBounds.Min.ContainsNaN()
+						&& !InRegionBounds.Max.ContainsNaN() && FMath::IsFinite(InRegionBounds.GetSize().SizeSquared());
+	if (!bIsFinite || InRegionBounds.GetSize().GetMin() <= 0.0)
+	{
+		Diagnostics.Error(ECustomNavDiagnosticCode::InvalidTileGrid, StageName,
+			TEXT("Tiled region bounds must be a finite box with positive size on every axis"));
+		return false;
+	}
+	const FVector Size = InRegionBounds.GetSize();
+	if (Size.X > MaxRegionExtent || Size.Y > MaxRegionExtent)
+	{
+		Diagnostics.Error(ECustomNavDiagnosticCode::InvalidTileGrid, StageName,
+			FString::Printf(
+				TEXT(
+					"Tiled region is %.0f x %.0f cm; at most %.0f cm per horizontal axis keeps tile seams within Detour's float tolerance"),
+				Size.X, Size.Y, MaxRegionExtent));
+		return false;
+	}
+	return true;
+}
+
+int32 FCustomNavTileGrid::CountTiles(const double Size, const TCHAR* AxisName, FCustomNavDiagnostics& Diagnostics) const
+{
+	const double Tiles = Size / TileWorldSize;
+	const double Whole = FMath::RoundToDouble(Tiles);
+	const double MisalignmentCells = FMath::Abs(Size - Whole * TileWorldSize) / CellSize;
+	if (Whole < 1.0 || MisalignmentCells > AlignmentToleranceCells)
+	{
+		Diagnostics.Error(ECustomNavDiagnosticCode::InvalidTileGrid, StageName,
+			FString::Printf(
+				TEXT(
+					"Region size along %s is %.3f cm = %.4f tiles of %.3f cm; tiled regions must hold a whole number of tiles"),
+				AxisName, Size, Tiles, TileWorldSize));
+		return 0;
+	}
+	if (Whole > MaxTiles)
+	{
+		Diagnostics.Error(ECustomNavDiagnosticCode::InvalidTileGrid, StageName,
+			FString::Printf(
+				TEXT("Region holds %.0f tiles along %s; at most %d tiles per region"), Whole, AxisName, MaxTiles));
+		return 0;
+	}
+	return static_cast<int32>(Whole);
+}
+
+bool FCustomNavTileGrid::ValidateCapacity(const FCustomNavBuildSettings& Settings, FCustomNavDiagnostics& Diagnostics)
+{
+	if (NumTiles() > MaxTiles)
+	{
+		Diagnostics.Error(ECustomNavDiagnosticCode::InvalidTileGrid, StageName,
+			FString::Printf(TEXT("Region holds %d x %d = %d tiles; at most %d tiles per region"), TilesX, TilesY,
+				NumTiles(), MaxTiles));
+		return false;
+	}
+	const int64 RasterAxisCells = static_cast<int64>(Settings.TileSizeCells) + 2ll * BorderCells;
+	if (RasterAxisCells * RasterAxisCells > Settings.MaxGridCells)
+	{
+		Diagnostics.Error(ECustomNavDiagnosticCode::InvalidTileGrid, StageName,
+			FString::Printf(TEXT("A padded tile is %lld x %lld cells, more than MaxGridCells %lld; use smaller tiles"),
+				RasterAxisCells, RasterAxisCells, Settings.MaxGridCells));
+		return false;
+	}
+	const int32 TileBits = static_cast<int32>(FMath::CeilLogTwo(static_cast<uint32>(NumTiles())));
+	MaxPolysPerTile =
+		FMath::Min(static_cast<int32>(CustomNavRecast::DT_MAX_TILE_POLYS), 1 << (PolyRefIndexBits - TileBits));
+	return true;
+}
+
+bool FCustomNavTileGrid::Contains(const FIntPoint& Coord) const
+{
+	return Coord.X >= 0 && Coord.Y >= 0 && Coord.X < TilesX && Coord.Y < TilesY;
+}
+
+int32 FCustomNavTileGrid::GetTileIndex(const FIntPoint& Coord) const
+{
+	check(Contains(Coord));
+	return Coord.Y * TilesX + Coord.X;
+}
+
+FIntPoint FCustomNavTileGrid::GetTileCoord(const int32 Index) const
+{
+	check(Index >= 0 && Index < NumTiles());
+	return FIntPoint(Index % TilesX, Index / TilesX);
+}
+
+FBox FCustomNavTileGrid::GetCoreBounds(const FIntPoint& Coord) const
+{
+	check(Contains(Coord));
+	const FVector Min(
+		RegionBounds.Min.X + Coord.X * TileWorldSize, RegionBounds.Min.Y + Coord.Y * TileWorldSize, RegionBounds.Min.Z);
+	const FVector Max(Min.X + TileWorldSize, Min.Y + TileWorldSize, RegionBounds.Max.Z);
+	return FBox(Min, Max);
+}
+
+FBox FCustomNavTileGrid::GetInputBounds(const FIntPoint& Coord) const
+{
+	return ExpandHorizontally(GetCoreBounds(Coord), BorderCells * CellSize);
+}
+
+FBox FCustomNavTileGrid::GetClipBounds(const FIntPoint& Coord) const
+{
+	FBox Clip = ExpandHorizontally(GetInputBounds(Coord), ClipMargin);
+	Clip.Min.Z = RegionClipBounds.Min.Z;
+	Clip.Max.Z = RegionClipBounds.Max.Z;
+	return Clip.Overlap(RegionClipBounds);
+}
+
+TArray<FIntPoint> FCustomNavTileGrid::FindTilesOverlapping(const FBox& Bounds) const
+{
+	TArray<FIntPoint> Result;
+	if (!IsValid() || !Bounds.IsValid)
+	{
+		return Result;
+	}
+	for (int32 Index = 0; Index < NumTiles(); ++Index)
+	{
+		const FIntPoint Coord = GetTileCoord(Index);
+		if (GetInputBounds(Coord).Intersect(Bounds))
+		{
+			Result.Add(Coord);
+		}
+	}
+	return Result;
+}
+
+bool FCustomNavTileGrid::IsAffectedBy(const FBox& Bounds) const
+{
+	if (!IsValid() || !Bounds.IsValid)
+	{
+		return false;
+	}
+	return ExpandHorizontally(RegionBounds, ClipMargin).Intersect(Bounds);
+}
+
+FCustomNavSnapshotFrame FCustomNavTileGrid::MakeSnapshotFrame(const FIntPoint& Coord) const
+{
+	FCustomNavSnapshotFrame Frame;
+	Frame.Origin = RegionBounds.GetCenter();
+	Frame.WorldBounds = GetCoreBounds(Coord);
+	Frame.RasterBounds = GetInputBounds(Coord);
+	Frame.ClipBounds = GetClipBounds(Coord);
+	return Frame;
+}
+
+FCustomNavSnapshotTile FCustomNavTileGrid::MakeSnapshotTile(const FIntPoint& Coord) const
+{
+	const FBox Core = GetCoreBounds(Coord);
+	const FVector Origin = RegionBounds.GetCenter();
+	FCustomNavSnapshotTile Tile;
+	Tile.BorderCells = BorderCells;
+	Tile.MaxPolys = MaxPolysPerTile;
+	Tile.CoreBoundsMin = CustomNavigation::WorldToRecast(Core.Min, Origin);
+	Tile.CoreBoundsMax = CustomNavigation::WorldToRecast(Core.Max, Origin);
+	return Tile;
+}
+
+TArray<FIntPoint> FCustomNavTileGrid::GetAllTiles() const
+{
+	TArray<FIntPoint> Result;
+	Result.Reserve(NumTiles());
+	for (int32 Index = 0; Index < NumTiles(); ++Index)
+	{
+		Result.Add(GetTileCoord(Index));
+	}
+	return Result;
+}
+
+FBox FCustomNavTileGrid::ExpandHorizontally(const FBox& Box, const double Distance)
+{
+	return Box.ExpandBy(FVector(Distance, Distance, 0.0));
+}

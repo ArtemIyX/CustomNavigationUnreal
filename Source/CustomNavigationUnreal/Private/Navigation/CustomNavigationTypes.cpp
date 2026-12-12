@@ -113,10 +113,21 @@ double FCustomNavRegionMesh::ComputeProjectedArea() const
 	return Total;
 }
 
+int32 FCustomNavRegionMesh::NumRebuiltTiles() const
+{
+	int32 Count = 0;
+	for (const FCustomNavTileInfo& Tile : Tiles)
+	{
+		Count += Tile.bRebuilt;
+	}
+	return Count;
+}
+
 SIZE_T FCustomNavRegionMesh::GetAllocatedSize() const
 {
 	return PolyVertices.GetAllocatedSize() + PolyIndices.GetAllocatedSize() + PolyOffsets.GetAllocatedSize()
-		+ PolyAreas.GetAllocatedSize() + PolyRegions.GetAllocatedSize() + DetailVertices.GetAllocatedSize()
-		+ DetailTriangles.GetAllocatedSize() + DetailTrianglePolys.GetAllocatedSize() + StageTimingsMs.GetAllocatedSize()
-		+ (DetourMesh.IsValid() ? DetourMesh->GetAllocatedSize() : 0);
+		 + PolyAreas.GetAllocatedSize() + PolyRegions.GetAllocatedSize() + DetailVertices.GetAllocatedSize()
+		 + DetailTriangles.GetAllocatedSize() + DetailTrianglePolys.GetAllocatedSize()
+		 + StageTimingsMs.GetAllocatedSize() + Tiles.GetAllocatedSize()
+		 + (DetourMesh.IsValid() ? DetourMesh->GetAllocatedSize() : 0);
 }

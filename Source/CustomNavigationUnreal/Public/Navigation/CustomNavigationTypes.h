@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Navigation/CustomNavigationTileInfo.h"
 #include "CustomNavigationTypes.generated.h"
 
 DECLARE_LOG_CATEGORY_EXTERN(LogCustomNavigation, Log, All);
@@ -135,6 +136,18 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavBuildSettings
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Limits", meta = (ClampMin = "1"))
 	int32 MaxInputTriangles = 2000000;
 
+	/**
+	 * Builds the region as a grid of square tiles that form one navmesh. A geometry change then rebakes only the tiles
+	 * whose padded input overlaps it. The region must hold a whole number of tiles along X and Y.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tiles")
+	bool bBuildTiles = false;
+
+	/** Tile edge length in cells; a tile is TileSizeCells * CellSize wide on both horizontal axes. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tiles",
+		meta = (ClampMin = "16", ClampMax = "4096", EditCondition = "bBuildTiles"))
+	int32 TileSizeCells = 128;
+
 	bool Equals(const FCustomNavBuildSettings& Other) const;
 };
 
@@ -231,6 +244,12 @@ enum class ECustomNavDiagnosticCode : uint8
 	UnsupportedCollision,
 	/** Detour rejected the polygon mesh or could not create the navmesh tile from it. */
 	DetourBuildFailed,
+	/** Tiled build: the region is not a whole number of tiles, or the tile size, tile count or extent is out of range. */
+	InvalidTileGrid,
+	/** Tiled build: one tile failed, so the whole batch was discarded and the last published mesh kept. */
+	TileBuildFailed,
+	/** Tiled build: Detour rejected a tile while the candidate navmesh was assembled. */
+	TileAssemblyFailed,
 };
 
 /** One diagnostic entry. Plain data, safe to copy between threads. */
@@ -365,10 +384,18 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRegionMesh
 	/** Detour navmesh built from the same polygons, used by path queries. Set on every successful build. */
 	FCustomNavDetourMeshPtr DetourMesh;
 
+	/**
+	 * Tiled builds only: one entry per tile of the grid, in grid order, empty tiles included. Polygons and detail
+	 * triangles above are the tiles' meshes concatenated in the same order. Empty for a single-region build.
+	 */
+	TArray<FCustomNavTileInfo> Tiles;
+
 	int32 NumPolygons() const { return FMath::Max(0, PolyOffsets.Num() - 1); }
 	int32 NumPolygonVerts(int32 PolyIndex) const { return PolyOffsets[PolyIndex + 1] - PolyOffsets[PolyIndex]; }
 	/** Sum of polygon areas projected on XY [cm^2]. */
 	double ComputeProjectedArea() const;
+	/** Tiles baked by Recast for this publication; the others were reinstalled from cached data. */
+	int32 NumRebuiltTiles() const;
 	SIZE_T GetAllocatedSize() const;
 };
 
@@ -396,6 +423,12 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRegionStatus
 	 * runtime geometry changes: treat it as correct only for static geometry.
 	 */
 	bool bDynamicCorrectnessUnsupported = false;
+	/** Tiled builds: tiles whose input changed since the last publication and that wait to be rebaked, in grid order. */
+	TArray<FIntPoint> DirtyTiles;
+	/** Tiled builds: tiles baked by Recast for this region so far, published or not. */
+	int32 TilesBaked = 0;
+	/** Tiled builds: bytes of tile data and tile debug geometry kept for reuse, in addition to the published mesh. */
+	int64 TileCacheBytes = 0;
 };
 
 /**

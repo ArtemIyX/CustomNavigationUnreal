@@ -16,6 +16,10 @@ struct FCustomNavBuildResult;
 struct FCustomNavBuildToken;
 struct FCustomNavCancellation;
 struct FCustomNavBuildCompletionQueue;
+struct FCustomNavBuildSnapshot;
+struct FCustomNavCollectionStamp;
+struct FCustomNavTileOutput;
+class FCustomNavTiledRegion;
 
 /**
  * Where build work runs. The default queues it on the dedicated "CustomNavBuild" FRunnable thread.
@@ -54,6 +58,14 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FOnCustomNavRegionMeshInvalidated, const FCu
  * World origin rebasing: on FCoreDelegates::PostWorldOriginOffset for this world, region bounds are shifted, published
  * meshes (old frame) are dropped, running builds are cancelled and every region rebuilds.
  * The ticker runs only while there is pending work, a running job or an undrained result.
+ *
+ * Tiled regions (FCustomNavBuildSettings::bBuildTiles): the region is a grid of tiles in one Detour navmesh. A geometry
+ * change marks dirty only the tiles whose padded input bounds it touches and cancels only a running job of such a tile.
+ * The dirty tiles are collected and baked one job at a time, at most one collection per region per scheduler pass, and
+ * their results are staged. Once every dirty tile has a current result, the navmesh is assembled on the game thread
+ * from the staged tiles and the cached tiles of the last publication, and published with its revision in one step.
+ * A failed tile or assembly discards the staged batch and keeps the last published mesh. Changes of any other input
+ * (bounds, settings, providers, world origin) rebuild every tile.
  */
 UCLASS()
 class CUSTOMNAVIGATIONUNREAL_API UCustomNavigationWorldSubsystem : public UWorldSubsystem
@@ -206,6 +218,8 @@ private:
 		FCustomNavDiagnostics RunningCollectDiagnostics;
 		FCustomNavRegionMeshPtr Published;
 		int32 DiscardedCompletions = 0;
+		/** Tile state of a tiled region (Settings.bBuildTiles), otherwise null. */
+		TSharedPtr<FCustomNavTiledRegion> Tiles;
 	};
 
 	/** Geometry: only provider output changed. Inputs: providers, bounds, settings or the world frame changed. */
@@ -221,6 +235,8 @@ private:
 	void OnBuildCompleted(FCustomNavBuildResult&& Result);
 	void MarkDirty(FRegionRecord& Record, EDirtyReason Reason = EDirtyReason::Geometry);
 	[[nodiscard]] static bool HasCurrentPathMesh(const FRegionRecord& Record);
+	/** True if a geometry change inside Bounds can change the region's mesh. */
+	[[nodiscard]] static bool IsAffectedBy(const FRegionRecord& Record, const FBox& Bounds);
 	void NotifyMeshInvalidated(FCustomNavRegionKey Key);
 	void InvalidateAllInternal(EDirtyReason Reason);
 	void OnWorldOriginShifted(UWorld* InWorld, FIntVector OldOrigin, FIntVector NewOrigin);
@@ -234,7 +250,45 @@ private:
 	 * Takes the key, not a record reference: providers run inside and may re-enter the subsystem.
 	 */
 	bool TryStartBuild(const FCustomNavRegionKey& Key);
+	/** Runs every provider for Request. Returns false when a provider failed or providers disagreed about a source. */
+	[[nodiscard]] bool CollectGeometry(const FCustomNavGeometryRequest& Request, FCustomNavGeometryCollector& Collector,
+		FCustomNavDiagnostics& Diagnostics, bool& bOutDynamicUnsupported);
+	[[nodiscard]] FCustomNavCollectionStamp MakeCollectionStamp(const FRegionRecord& Record) const;
+	/** The stamped region after collection, or nullptr when the collection no longer belongs to its current state. */
+	[[nodiscard]] FRegionRecord* FindCollectedRecord(
+		const FCustomNavCollectionStamp& Stamp, FCustomNavDiagnostics& Diagnostics);
+	[[nodiscard]] FCustomNavBuildToken MakeToken(const FCustomNavCollectionStamp& Stamp);
+	/** Hands the snapshot to the worker as the region's running job. */
+	void DispatchBuild(FRegionRecord& Record, const TSharedRef<FCustomNavBuildSnapshot, ESPMode::ThreadSafe>& Snapshot,
+		FCustomNavDiagnostics&& CollectDiagnostics, bool bDynamicUnsupported);
 	void FinishWithoutWorker(FRegionRecord& Record, ECustomNavBuildStatus Status, FCustomNavDiagnostics&& Diagnostics);
+
+	// --- Tiled regions (CustomNavigationWorldSubsystemTiles.cpp, CustomNavigationWorldSubsystemTilePublish.cpp) ---
+
+	/** Creates, resets or drops the tile state after a change of the region's inputs; every tile becomes dirty. */
+	void ResetTiles(FRegionRecord& Record);
+	/** Marks tiles dirty at the region's desired revision and cancels a running job of one of them. Call after MarkDirty. */
+	void MarkTilesDirty(FRegionRecord& Record, const TArray<FIntPoint>& Coords);
+	/** Identical request after a failure: rebakes the failed batch's tiles, or every tile when none is left dirty. */
+	uint64 RetryTiles(FRegionRecord& Record);
+	/** Collects and dispatches the next dirty tile, or publishes when every dirty tile has a result. */
+	bool TryStartTileBuild(const FCustomNavRegionKey& Key);
+	bool CollectTile(const FCustomNavRegionKey& Key, const FIntPoint& Coord);
+	/** Stages an empty tile, fails the batch, or hands the tile's snapshot to the worker. Returns true if a job was launched. */
+	bool DispatchTile(FRegionRecord& Record, const TSharedRef<FCustomNavBuildSnapshot, ESPMode::ThreadSafe>& Snapshot,
+		const TSharedRef<FCustomNavTileOutput, ESPMode::ThreadSafe>& Output);
+	void OnTileBuildCompleted(FRegionRecord& Record, FCustomNavBuildResult&& Result);
+	/** Clears the running job of the region and returns the partly filled result of its tile; null if no longer tiled. */
+	TSharedPtr<FCustomNavTileOutput, ESPMode::ThreadSafe> TakeRunningTile(FRegionRecord& Record);
+	/** After a tile was staged: queues the next dirty tile, or publishes the batch when it is complete. */
+	void AdvanceTiles(FRegionRecord& Record);
+	/** Assembles and publishes the complete batch. May broadcast: Record must not be used afterwards. */
+	void PublishTiles(FRegionRecord& Record);
+	void PublishTileMesh(
+		FRegionRecord& Record, const FCustomNavRegionMeshPtr& Mesh, FCustomNavDiagnostics&& Diagnostics);
+	/** Discards the staged batch and reports the failed tile. May broadcast: Record must not be used afterwards. */
+	void FailTileBatch(FRegionRecord& Record, const FIntPoint& Coord, ECustomNavBuildStatus Status,
+		FCustomNavDiagnostics&& Diagnostics);
 	FCustomNavRegionStatus MakeStatus(const FRegionRecord& Record) const;
 	/** Current published mesh of the region if FindPath may search it, otherwise nullptr. */
 	FCustomNavRegionMeshPtr FindQueryableMesh(const FCustomNavRegionKey& Key) const;

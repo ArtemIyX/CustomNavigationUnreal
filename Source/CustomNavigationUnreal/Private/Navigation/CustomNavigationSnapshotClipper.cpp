@@ -32,9 +32,8 @@ namespace CustomNavigationClipperPrivate
 	static constexpr double MinSurfaceNormalZ = 0.01;
 }
 
-FCustomNavSnapshotClipper::FCustomNavSnapshotClipper(
-	const FBox& RegionBounds, const FVector& InOrigin, const FCustomNavBuildSettings& Settings)
-	: ClipBounds(ComputeClipBounds(RegionBounds, Settings))
+FCustomNavSnapshotClipper::FCustomNavSnapshotClipper(const FBox& InClipBounds, const FVector& InOrigin)
+	: ClipBounds(InClipBounds)
 	, Origin(InOrigin)
 {
 	using namespace CustomNavigationClipperPrivate;

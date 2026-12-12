@@ -146,7 +146,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Custom Navigation")
 	bool bAutoRebuildInEditor = true;
 
-	/** Result of the last finished build (outcome, polygon count, time, first error). */
+	/** Result of the last finished build (outcome, polygon count, first error; tiled builds add tile counts and timings). */
 	UPROPERTY(VisibleInstanceOnly, Transient, BlueprintReadOnly, Category = "Custom Navigation")
 	FString LastBuildSummary;
 
@@ -233,6 +233,10 @@ private:
 		const FCustomNavPathRequest& Request, const FCustomNavPathResult& Result);
 	[[nodiscard]] static FString MakePathSummary(const FCustomNavPathResult& Result);
 	[[nodiscard]] static double ComputePathLength(const TArray<FVector>& Waypoints);
+	/** Shows the region's tiles that wait for a rebuild; clears them when the actor has no region. */
+	void RefreshPendingTiles();
+	/** Tiled meshes: rebuilt and reused tiles, their bake time and the candidate assembly time. */
+	[[nodiscard]] static FString MakeTileSummary(const FCustomNavRegionMesh& Mesh);
 
 	static const FColor PathCompleteColor;
 	static const FColor PathPartialColor;

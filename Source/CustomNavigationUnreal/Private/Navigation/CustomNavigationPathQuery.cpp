@@ -36,8 +36,7 @@ FCustomNavPathResult FCustomNavPathQuery::FindPath(
 		Result.Status = ECustomNavPathStatus::InvalidInput;
 		return Result;
 	}
-	if (!ensure(State.Tile != nullptr && State.Tile->header != nullptr)
-		|| !PrepareQuery(Mesh, Request.Limits.MaxSearchNodes))
+	if (!PrepareQuery(Mesh, Request.Limits.MaxSearchNodes))
 	{
 		Result.Status = ECustomNavPathStatus::QueryFailed;
 		return Result;
@@ -75,11 +74,6 @@ bool FCustomNavPathQuery::HasLargerNodePool(const int32 MaxSearchNodes) const
 bool FCustomNavPathQuery::FillState(
 	const FCustomNavDetourMesh& Mesh, const FCustomNavPathRequest& Request, FCustomNavPathQueryState& OutState)
 {
-	const dtNavMesh& NavMesh = Mesh.GetNavMesh();
-	if (ensure(NavMesh.getMaxTiles() == 1))
-	{
-		OutState.Tile = NavMesh.getTile(0);
-	}
 	OutState.Filter.setIncludeFlags(FCustomNavDetourMesh::WalkablePolyFlag);
 	OutState.Origin = Mesh.GetOrigin();
 	OutState.Limits = Request.Limits;
@@ -144,8 +138,9 @@ bool FCustomNavPathQuery::ProjectEndpoint(const FCustomNavPathQueryState& State,
 	const double Center[] = {Endpoint.Requested.X, Endpoint.Requested.Y, Endpoint.Requested.Z};
 	const double Extent[] = {State.Extent.X, State.Extent.Y, State.Extent.Z};
 	double PrecisePoint[3] = {};
-	const dtStatus Status = State.Query->findNearestPolyInTilePrecise(
-		State.Tile, Center, Extent, &State.Filter, &Endpoint.Ref, PrecisePoint, &Endpoint.Projected.X);
+	// Every tile is searched: an endpoint near a seam may project into the neighbouring tile.
+	const dtStatus Status = State.Query->findNearestPolyPrecise(
+		Center, Extent, &State.Filter, &Endpoint.Ref, PrecisePoint, &Endpoint.Projected.X);
 	if (dtStatusFailed(Status))
 	{
 		return false;

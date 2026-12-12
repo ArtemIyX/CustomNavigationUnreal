@@ -98,6 +98,7 @@ FDebugRenderSceneProxy* UCustomNavigationDebugComponent::CreateDebugSceneProxy()
 
 	FCustomNavDebugSceneProxy* Proxy = new FCustomNavDebugSceneProxy(this, bAlwaysDraw);
 	AddPathToProxy(*Proxy);
+	AddTilesToProxy(*Proxy);
 	const FCustomNavRegionMesh* Data = Mesh.Get();
 	if (!Data || Data->NumPolygons() == 0)
 	{
@@ -179,6 +180,7 @@ FBoxSphereBounds UCustomNavigationDebugComponent::CalcBounds(const FTransform& L
 {
 	// The mesh is already in world space; ignore LocalToWorld.
 	FBox DrawnBox = GetPathBounds();
+	DrawnBox += GetTileBounds();
 	if (Mesh.IsValid() && Mesh->MeshBounds.IsValid)
 	{
 		DrawnBox += Mesh->MeshBounds.ExpandBy(FMath::Max(10.f, DrawOffsetZ * 2.f));

@@ -31,6 +31,10 @@ const FVector& FCustomNavDetourMesh::GetOrigin() const
 
 SIZE_T FCustomNavDetourMesh::GetAllocatedSize() const
 {
-	// The navmesh allocates its tile table and lookup for the single tile on top of the tile data.
-	return sizeof(dtNavMesh) + sizeof(dtMeshTile) + static_cast<SIZE_T>(DataSize);
+	// On top of the tile data the navmesh allocates its tile table and a position lookup of a quarter of its size.
+	const int32 MaxTiles = NavMesh->getMaxTiles();
+	const int32 LookupSize = static_cast<int32>(
+		FMath::RoundUpToPowerOfTwo(static_cast<uint32>(FMath::Max(1, MaxTiles / LookupTilesPerSlot))));
+	return sizeof(dtNavMesh) + static_cast<SIZE_T>(MaxTiles) * sizeof(dtMeshTile)
+		 + static_cast<SIZE_T>(LookupSize) * sizeof(dtMeshTile*) + static_cast<SIZE_T>(DataSize);
 }
