@@ -107,6 +107,7 @@ private:
 
 	/** Pulls each outline inside its tile, so the outlines of neighbouring tiles stay apart at a seam [cm]. */
 	static constexpr double TileOutlineInset = 10.0;
+	static constexpr double MaxTileOutlineInsetFraction = 0.25;
 	/** Pending outlines are this many times wider than the others. */
 	static constexpr float PendingTileThicknessScale = 2.f;
 	/** Tile outline height above the surface, as a multiple of DrawOffsetZ; below the route. */

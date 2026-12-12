@@ -101,6 +101,12 @@ void FCustomNavBoxGeometryProvider::GetRegisteredBoxes(TArray<UBoxComponent*>& O
 	}
 }
 
+void FCustomNavBoxGeometryProvider::DrainObservedChanges(TArray<FBox>& OutDirtyBounds)
+{
+	check(IsInGameThread());
+	QueuedBounds.MoveTo(OutDirtyBounds);
+}
+
 int32 FCustomNavBoxGeometryProvider::GatherChanges(TArray<FBox>& OutDirtyBounds)
 {
 	check(IsInGameThread());
@@ -119,7 +125,7 @@ int32 FCustomNavBoxGeometryProvider::GatherChanges(TArray<FBox>& OutDirtyBounds)
 	}
 
 	// Unregistered boxes, destroyed ones removed above, and changes first seen by CollectGeometry.
-	QueuedBounds.MoveTo(OutDirtyBounds);
+	DrainObservedChanges(OutDirtyBounds);
 	return OutDirtyBounds.Num() - NumBefore;
 }
 

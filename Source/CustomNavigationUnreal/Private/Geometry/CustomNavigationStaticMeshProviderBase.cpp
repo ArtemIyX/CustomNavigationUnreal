@@ -108,6 +108,12 @@ void FCustomNavStaticMeshProviderBase::GetRegisteredComponents(TArray<UStaticMes
 	}
 }
 
+void FCustomNavStaticMeshProviderBase::DrainObservedChanges(TArray<FBox>& OutDirtyBounds)
+{
+	check(IsInGameThread());
+	QueuedBounds.MoveTo(OutDirtyBounds);
+}
+
 int32 FCustomNavStaticMeshProviderBase::GatherChanges(TArray<FBox>& OutDirtyBounds)
 {
 	check(IsInGameThread());
@@ -126,7 +132,7 @@ int32 FCustomNavStaticMeshProviderBase::GatherChanges(TArray<FBox>& OutDirtyBoun
 	}
 
 	// Unregistered components, destroyed ones removed above, and changes first seen by CollectGeometry.
-	QueuedBounds.MoveTo(OutDirtyBounds);
+	DrainObservedChanges(OutDirtyBounds);
 	return OutDirtyBounds.Num() - NumBefore;
 }
 

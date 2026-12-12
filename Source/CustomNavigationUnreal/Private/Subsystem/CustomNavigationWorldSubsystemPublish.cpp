@@ -141,17 +141,21 @@ void UCustomNavigationWorldSubsystem::OnBuildCompleted(FCustomNavBuildResult&& R
 	}
 }
 
-void UCustomNavigationWorldSubsystem::FinishWithoutWorker(FRegionRecord& Record, ECustomNavBuildStatus Status, FCustomNavDiagnostics&& Diagnostics)
+void UCustomNavigationWorldSubsystem::FinishWithoutWorker(FRegionRecord& Record, ECustomNavBuildStatus Status,
+	FCustomNavDiagnostics&& Diagnostics, TOptional<uint64> FinishedRevision)
 {
 	Record.LastOutcome = Status;
-	Record.LastOutcomeRevision = Record.DesiredRevision;
+	Record.LastOutcomeRevision = FinishedRevision.Get(Record.DesiredRevision);
 	Record.LastDiagnostics = MoveTemp(Diagnostics);
-	Record.OldestUnpublishedChangeTime.Reset();
+	if (Record.LastOutcomeRevision == Record.DesiredRevision)
+	{
+		Record.OldestUnpublishedChangeTime.Reset();
+	}
 
 	const FCustomNavDiagnostic* FirstError = Record.LastDiagnostics.FirstError();
-	UE_LOG(LogCustomNavigation, Warning, TEXT("Region %s rev %llu not built: %s%s%s"),
-	       *Record.Key.ToString(), Record.DesiredRevision, *UEnum::GetValueAsString(Status),
-	       FirstError ? TEXT(": ") : TEXT(""), FirstError ? *FirstError->ToString() : TEXT(""));
+	UE_LOG(LogCustomNavigation, Warning, TEXT("Region %s rev %llu not built: %s%s%s"), *Record.Key.ToString(),
+		Record.LastOutcomeRevision, *UEnum::GetValueAsString(Status), FirstError ? TEXT(": ") : TEXT(""),
+		FirstError ? *FirstError->ToString() : TEXT(""));
 
 	const FCustomNavRegionKey Key = Record.Key;
 	const FCustomNavRegionStatus RegionStatus = MakeStatus(Record);

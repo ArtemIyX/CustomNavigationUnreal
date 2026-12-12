@@ -36,10 +36,11 @@ FBox UCustomNavigationDebugComponent::MakeTileOutline(const FCustomNavTileInfo& 
 	// Hug the walkable surfaces instead of spanning the whole region height; a flat floor gives a flat outline.
 	const FBox& Vertical = Mesh->MeshBounds.IsValid ? Mesh->MeshBounds : Info.CoreBounds;
 	const double Lift = static_cast<double>(DrawOffsetZ) * TileLiftScale;
-	const FVector Min(
-		Info.CoreBounds.Min.X + TileOutlineInset, Info.CoreBounds.Min.Y + TileOutlineInset, Vertical.Min.Z + Lift);
-	const FVector Max(
-		Info.CoreBounds.Max.X - TileOutlineInset, Info.CoreBounds.Max.Y - TileOutlineInset, Vertical.Max.Z + Lift);
+	const FVector Size = Info.CoreBounds.GetSize();
+	const double InsetX = FMath::Min(TileOutlineInset, Size.X * MaxTileOutlineInsetFraction);
+	const double InsetY = FMath::Min(TileOutlineInset, Size.Y * MaxTileOutlineInsetFraction);
+	const FVector Min(Info.CoreBounds.Min.X + InsetX, Info.CoreBounds.Min.Y + InsetY, Vertical.Min.Z + Lift);
+	const FVector Max(Info.CoreBounds.Max.X - InsetX, Info.CoreBounds.Max.Y - InsetY, Vertical.Max.Z + Lift);
 	return FBox(Min, Max);
 }
 

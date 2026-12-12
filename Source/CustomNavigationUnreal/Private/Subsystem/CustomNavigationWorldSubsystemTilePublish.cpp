@@ -95,8 +95,16 @@ void UCustomNavigationWorldSubsystem::PublishTiles(FRegionRecord& Record)
 
 	if (!FCustomNavTiledRegion::HasWalkableTile(Input.Tiles))
 	{
+		if (Input.Revision != Record.DesiredRevision)
+		{
+			Record.OldestUnpublishedChangeTime = Tiles.GetFreezeTime();
+		}
 		Tiles.Commit(Input.Revision);
-		FinishWithoutWorker(Record, FCustomNavTiledRegion::GetEmptyBatchStatus(Input.Tiles), MoveTemp(Diagnostics));
+		Record.Published.Reset();
+		Record.PublishedRevision = 0;
+		Record.bPublishedDynamicUnsupported = false;
+		FinishWithoutWorker(
+			Record, FCustomNavTiledRegion::GetEmptyBatchStatus(Input.Tiles), MoveTemp(Diagnostics), Input.Revision);
 		return;
 	}
 	const FCustomNavRegionMeshPtr Mesh = FCustomNavTileAssembler::Assemble(Input, Diagnostics);

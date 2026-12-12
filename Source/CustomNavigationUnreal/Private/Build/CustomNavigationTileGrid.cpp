@@ -183,7 +183,7 @@ FBox FCustomNavTileGrid::GetClipBounds(const FIntPoint& Coord) const
 TArray<FIntPoint> FCustomNavTileGrid::FindTilesOverlapping(const FBox& Bounds) const
 {
 	TArray<FIntPoint> Result;
-	if (!IsValid() || !Bounds.IsValid)
+	if (!IsAffectedBy(Bounds))
 	{
 		return Result;
 	}
@@ -204,7 +204,8 @@ bool FCustomNavTileGrid::IsAffectedBy(const FBox& Bounds) const
 	{
 		return false;
 	}
-	return ExpandHorizontally(RegionBounds, ClipMargin).Intersect(Bounds);
+	const FBox AllInputs = GetInputBounds(FIntPoint::ZeroValue) + GetInputBounds(FIntPoint(TilesX - 1, TilesY - 1));
+	return AllInputs.Intersect(Bounds);
 }
 
 FCustomNavSnapshotFrame FCustomNavTileGrid::MakeSnapshotFrame(const FIntPoint& Coord) const

@@ -48,7 +48,7 @@ bool UCustomNavigationWorldSubsystem::IsAffectedBy(const FRegionRecord& Record, 
 	{
 		return false;
 	}
-	// Outer tiles rasterize geometry past the region's edge, within the clip slack, so edits there change them too.
+	// Outer tiles collect past the region's edge, so use their padded input bounds.
 	if (Record.Tiles.IsValid() && Record.Tiles->GetGrid().IsValid())
 	{
 		return Record.Tiles->GetGrid().IsAffectedBy(Bounds);
@@ -182,8 +182,16 @@ bool UCustomNavigationWorldSubsystem::CollectTile(
 	GeometryRequest.AgentProfile = Key.AgentProfile;
 	GeometryRequest.MaxSlopeDegrees = Settings.MaxSlopeDegrees;
 	bool bDynamicUnsupported = false;
-	const bool bIsCollected = CollectGeometry(GeometryRequest, Collector, Diagnostics, bDynamicUnsupported);
+	TArray<FBox> ObservedChanges;
+	const bool bIsCollected =
+		CollectGeometry(GeometryRequest, Collector, Diagnostics, bDynamicUnsupported, &ObservedChanges);
 
+	// Collection can discover a move before the provider's next poll. Reject this stamp before staging any tile that
+	// was collected against different geometry from the rest of the batch.
+	for (const FBox& Bounds : ObservedChanges)
+	{
+		InvalidateGeometry(Bounds);
+	}
 	Record = FindCollectedRecord(Stamp, Diagnostics);
 	if (!Record)
 	{

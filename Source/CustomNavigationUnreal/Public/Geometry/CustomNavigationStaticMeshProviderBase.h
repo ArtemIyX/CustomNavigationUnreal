@@ -84,6 +84,7 @@ public:
 
 	virtual ECustomNavCollectStatus CollectGeometry(const FCustomNavGeometryRequest& Request,
 		FCustomNavGeometryCollector& Collector, FCustomNavDiagnostics& Diagnostics) override final;
+	virtual void DrainObservedChanges(TArray<FBox>& OutDirtyBounds) override final;
 	virtual FString GetDebugName() const override;
 	virtual bool ReportsGeometryChanges() const override final { return bReportsChanges; }
 	/** Moves the reported and queued bounds into the new frame; the subsystem rebuilds every region anyway. */

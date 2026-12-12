@@ -127,7 +127,8 @@ void UCustomNavigationWorldSubsystem::NotifyMeshInvalidated(const FCustomNavRegi
 }
 
 bool UCustomNavigationWorldSubsystem::CollectGeometry(const FCustomNavGeometryRequest& Request,
-	FCustomNavGeometryCollector& Collector, FCustomNavDiagnostics& Diagnostics, bool& bOutDynamicUnsupported)
+	FCustomNavGeometryCollector& Collector, FCustomNavDiagnostics& Diagnostics, bool& bOutDynamicUnsupported,
+	TArray<FBox>* OutObservedChanges)
 {
 	using namespace CustomNavigationPrivate;
 
@@ -154,6 +155,16 @@ bool UCustomNavigationWorldSubsystem::CollectGeometry(const FCustomNavGeometryRe
 		{
 			Diagnostics.Error(ECustomNavDiagnosticCode::ProviderFailed, StageCollectName, TEXT("Provider failed to collect geometry"), Name);
 			bCollectFailed = true;
+		}
+	}
+	if (OutObservedChanges)
+	{
+		for (const FProviderEntry& Entry : Ordered)
+		{
+			if (Entry.Provider->ReportsGeometryChanges())
+			{
+				Entry.Provider->DrainObservedChanges(*OutObservedChanges);
+			}
 		}
 	}
 	bCollectFailed |= Collector.HasConflict();

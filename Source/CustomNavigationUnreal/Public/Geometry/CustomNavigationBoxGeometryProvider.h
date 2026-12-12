@@ -25,10 +25,8 @@ class UBoxComponent;
  * only ever sees the copied triangles.
  *
  * CollectGeometry reads the live components. When it sees a state that GatherChanges has not reported yet, it records
- * that state as reported and queues the old and the new bounds for the next GatherChanges. So whatever a build
- * captured is always compared with the next poll, and a box that moved away and back between polls is still rebuilt.
- * When a build captures a state that is newer than the last poll, the next GatherChanges returns it once more even if
- * nothing moved since: one extra rebuild, which keeps the area the box left from going stale.
+ * that state as reported and queues the old and new bounds. Tiled builds drain the queue before accepting the snapshot.
+ * Other builds leave the bounds for the next GatherChanges, so a box that moves away and back between polls is rebuilt.
  *
  * The provider does not know the subsystem. After registering, unregistering, moving or resizing boxes, call
  * GatherChanges and pass every returned box to UCustomNavigationWorldSubsystem::InvalidateGeometry.
@@ -71,6 +69,7 @@ public:
 
 	virtual ECustomNavCollectStatus CollectGeometry(const FCustomNavGeometryRequest& Request,
 		FCustomNavGeometryCollector& Collector, FCustomNavDiagnostics& Diagnostics) override;
+	virtual void DrainObservedChanges(TArray<FBox>& OutDirtyBounds) override;
 	virtual FString GetDebugName() const override;
 	virtual bool ReportsGeometryChanges() const override { return bReportsChanges; }
 	/** Moves the reported and queued bounds into the new frame; the subsystem rebuilds every region anyway. */

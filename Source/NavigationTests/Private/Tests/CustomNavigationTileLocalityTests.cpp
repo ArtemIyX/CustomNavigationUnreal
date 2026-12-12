@@ -219,4 +219,61 @@ bool FCustomNavTileEmptyTileTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavTilePaddedInvalidationTest, "CustomNavigation.Tiles.PaddedInvalidation", FCustomNavTileTestEnv::Flags)
+
+bool FCustomNavTilePaddedInvalidationTest::RunTest(const FString& Parameters)
+{
+	FCustomNavTileTestEnv Env(*this);
+	if (!Env.Init())
+	{
+		return false;
+	}
+	UCustomNavigationWorldSubsystem& Subsystem = Env.GetSubsystem();
+	const FVector Center = FVector::ZeroVector;
+	const FCustomNavRegionKey Key(TEXT("PaddedInvalidation"), TEXT("Default"));
+	FCustomNavRegionRequest Request;
+	Request.Key = Key;
+	Request.WorldBounds = FCustomNavTileTestEnv::MakeRegionBounds(Center);
+	Request.Settings = FCustomNavTileTestEnv::MakeSettings(true);
+	Request.Settings.AgentRadius = 0.0f;
+	Env.AddFloor(Center, FCustomNavTileTestEnv::TileSize);
+	const uint64 InitialRevision = Subsystem.RequestRegionBuild(Request);
+	Env.BuildUntilIdle();
+	const FCustomNavRegionMeshPtr Initial = Subsystem.GetPublishedRegion(Key);
+	if (!TestTrue(TEXT("Zero-radius tiles published"), Initial.IsValid()))
+	{
+		return false;
+	}
+
+	constexpr double BeyondInputCells = 3.5;
+	constexpr double InsideInputCells = 2.5;
+	constexpr double EditHalfExtent = 2.0;
+	const double EdgeX = Request.WorldBounds.Min.X;
+	const double WestTileY = FCustomNavTileTestEnv::GetTileCenter(Center, FIntPoint(0, 0)).Y;
+	const FVector Extent(EditHalfExtent);
+	Subsystem.InvalidateGeometry(
+		FBox::BuildAABB(FVector(EdgeX - BeyondInputCells * Request.Settings.CellSize, WestTileY, Center.Z), Extent));
+	TestEqual(TEXT("An edit beyond every tile input does not advance the revision"),
+		Subsystem.GetRegionStatus(Key).DesiredRevision, InitialRevision);
+	TestTrue(TEXT("The region stays queryable"), Subsystem.GetPublishedRegion(Key) == Initial);
+	TestEqual(TEXT("No rebuild is queued"), Subsystem.NumPendingRegions(), 0);
+
+	Subsystem.InvalidateGeometry(
+		FBox::BuildAABB(FVector(EdgeX - InsideInputCells * Request.Settings.CellSize, WestTileY, Center.Z), Extent));
+	Env.TestDirtyTiles(TEXT("An edit in the padded input"), Key, {FIntPoint(0, 0)});
+	TestEqual(TEXT("Only the overlapping tile rebakes"), Env.BuildUntilIdle().Jobs, 1);
+
+	// The default five-cell border extends beyond the four-cell clip margin.
+	Request.Settings = FCustomNavTileTestEnv::MakeSettings(true);
+	Subsystem.RequestRegionBuild(Request);
+	Env.BuildUntilIdle();
+	constexpr double BeyondClipCells = 4.5;
+	Subsystem.InvalidateGeometry(
+		FBox::BuildAABB(FVector(EdgeX - BeyondClipCells * Request.Settings.CellSize, WestTileY, Center.Z), Extent));
+	Env.TestDirtyTiles(TEXT("An edit beyond clipping still overlaps the padded input"), Key, {FIntPoint(0, 0)});
+	TestEqual(TEXT("The extended input also rebakes only one tile"), Env.BuildUntilIdle().Jobs, 1);
+	return true;
+}
+
 #endif

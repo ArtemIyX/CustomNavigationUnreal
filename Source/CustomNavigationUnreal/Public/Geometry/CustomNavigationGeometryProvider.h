@@ -12,9 +12,8 @@
 /**
  * Source of navigation geometry.
  *
- * Threading: CollectGeometry is called on the GAME THREAD by UCustomNavigationWorldSubsystem, synchronously,
- * once per build. It may read the world, actors and components. It must copy everything into the collector
- * and never hand out pointers to live data. Providers are never called from the worker thread.
+ * CollectGeometry runs synchronously on the game thread, once per region build or once per tile. It can read the
+ * world, actors and components, but must copy their geometry into the collector. The worker only reads the snapshot.
  *
  * Change notification: when a provider's geometry changes it must call
  * UCustomNavigationWorldSubsystem::InvalidateGeometry with the old and new bounds (or InvalidateAll).
@@ -29,6 +28,9 @@ public:
 	virtual ECustomNavCollectStatus CollectGeometry(const FCustomNavGeometryRequest& Request,
 	                                                FCustomNavGeometryCollector& Collector,
 	                                                FCustomNavDiagnostics& Diagnostics) = 0;
+
+	/** Drains already observed changes without polling. Tiled builds invalidate these bounds before accepting a snapshot. */
+	virtual void DrainObservedChanges(TArray<FBox>& OutDirtyBounds) {}
 
 	virtual FString GetDebugName() const { return TEXT("GeometryProvider"); }
 

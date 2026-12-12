@@ -247,7 +247,7 @@ private:
 	bool TryStartBuild(const FCustomNavRegionKey& Key);
 	/** Runs every provider for Request. Returns false when a provider failed or providers disagreed about a source. */
 	[[nodiscard]] bool CollectGeometry(const FCustomNavGeometryRequest& Request, FCustomNavGeometryCollector& Collector,
-		FCustomNavDiagnostics& Diagnostics, bool& bOutDynamicUnsupported);
+		FCustomNavDiagnostics& Diagnostics, bool& bOutDynamicUnsupported, TArray<FBox>* OutObservedChanges = nullptr);
 	[[nodiscard]] FCustomNavCollectionStamp MakeCollectionStamp(const FRegionRecord& Record) const;
 	/** The stamped region after collection, or nullptr when the collection no longer belongs to its current state. */
 	[[nodiscard]] FRegionRecord* FindCollectedRecord(
@@ -256,7 +256,8 @@ private:
 	/** Hands the snapshot to the worker as the region's running job. */
 	void DispatchBuild(FRegionRecord& Record, const TSharedRef<FCustomNavBuildSnapshot, ESPMode::ThreadSafe>& Snapshot,
 		FCustomNavDiagnostics&& CollectDiagnostics, bool bDynamicUnsupported);
-	void FinishWithoutWorker(FRegionRecord& Record, ECustomNavBuildStatus Status, FCustomNavDiagnostics&& Diagnostics);
+	void FinishWithoutWorker(FRegionRecord& Record, ECustomNavBuildStatus Status, FCustomNavDiagnostics&& Diagnostics,
+		TOptional<uint64> FinishedRevision = {});
 
 	// --- Tiled regions (CustomNavigationWorldSubsystemTiles.cpp, CustomNavigationWorldSubsystemTilePublish.cpp) ---
 
