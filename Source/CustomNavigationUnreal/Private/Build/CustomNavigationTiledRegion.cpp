@@ -35,6 +35,12 @@ void FCustomNavTiledRegion::MarkDirty(const TArray<FIntPoint>& Coords, const FRe
 	}
 }
 
+void FCustomNavTiledRegion::MarkCollectionInterrupted(const FIntPoint& Coord)
+{
+	check(Dirty.Contains(Coord));
+	Interrupted.Add(Coord);
+}
+
 bool FCustomNavTiledRegion::FindNextTile(FIntPoint& OutCoord) const
 {
 	bool bIsFound = false;

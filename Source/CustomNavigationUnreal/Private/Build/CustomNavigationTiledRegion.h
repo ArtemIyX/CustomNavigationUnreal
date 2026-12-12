@@ -34,6 +34,8 @@ public:
 	void Reset(const FBox& RegionBounds, const FCustomNavBuildSettings& Settings, FRevision Revision);
 	/** Marks the tiles dirty at Revision. Drops their staged results unless the batch is frozen. */
 	void MarkDirty(const TArray<FIntPoint>& Coords, FRevision Revision);
+	/** Defers this tile behind untried work after its collection was interrupted by a geometry change. */
+	void MarkCollectionInterrupted(const FIntPoint& Coord);
 
 	const FCustomNavTileGrid& GetGrid() const { return Grid; }
 	/** Why the grid is invalid, if it is. */

@@ -249,9 +249,9 @@ private:
 	[[nodiscard]] bool CollectGeometry(const FCustomNavGeometryRequest& Request, FCustomNavGeometryCollector& Collector,
 		FCustomNavDiagnostics& Diagnostics, bool& bOutDynamicUnsupported, TArray<FBox>* OutObservedChanges = nullptr);
 	[[nodiscard]] FCustomNavCollectionStamp MakeCollectionStamp(const FRegionRecord& Record) const;
-	/** The stamped region after collection, or nullptr when the collection no longer belongs to its current state. */
+	/** The stamped region after collection, or nullptr when its lifecycle, inputs or required revision has changed. */
 	[[nodiscard]] FRegionRecord* FindCollectedRecord(
-		const FCustomNavCollectionStamp& Stamp, FCustomNavDiagnostics& Diagnostics);
+		const FCustomNavCollectionStamp& Stamp, FCustomNavDiagnostics& Diagnostics, bool bAllowNewerRevision = false);
 	[[nodiscard]] FCustomNavBuildToken MakeToken(const FCustomNavCollectionStamp& Stamp);
 	/** Hands the snapshot to the worker as the region's running job. */
 	void DispatchBuild(FRegionRecord& Record, const TSharedRef<FCustomNavBuildSnapshot, ESPMode::ThreadSafe>& Snapshot,
@@ -269,11 +269,14 @@ private:
 	uint64 RetryTiles(FRegionRecord& Record);
 	/** Collects and dispatches the next dirty tile, or publishes when every dirty tile has a result. */
 	bool TryStartTileBuild(const FCustomNavRegionKey& Key);
-	/**
-	 * Collects and validates one tile. False if the batch cannot use the result: the batch has failed, or the region
-	 * changed meanwhile and is queued again. Providers run inside, so every record reference is invalid afterwards.
-	 */
-	[[nodiscard]] bool CollectTile(
+	enum class ETileCollectionResult : uint8
+	{
+		Collected,
+		Interrupted,
+		Failed
+	};
+	/** Collects and validates one tile. Providers can invalidate record references by re-entering the subsystem. */
+	[[nodiscard]] ETileCollectionResult CollectTile(
 		const FCustomNavRegionKey& Key, const FIntPoint& Coord, FCustomNavTileInput& OutInput);
 	/** Stages an empty tile or hands the tile's snapshot to the worker. Returns true if a job was launched. */
 	bool DispatchTile(FRegionRecord& Record, const FCustomNavTileInput& Input);

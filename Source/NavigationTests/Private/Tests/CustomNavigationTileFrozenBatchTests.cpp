@@ -215,4 +215,59 @@ bool FCustomNavTileFrozenFailureTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCustomNavTileCurrentOnlyTransitionTest,
+	"CustomNavigation.Tiles.CurrentOnlyTransition", FCustomNavTileTestEnv::Flags)
+
+bool FCustomNavTileCurrentOnlyTransitionTest::RunTest(const FString& Parameters)
+{
+	constexpr double EditHalfSize = 50.0;
+	constexpr double BatchSeconds = FCustomNavTileTestEnv::NumTiles / FCustomNavTileChurnSimulation::FramesPerSecond;
+	constexpr double QuietSeconds = 2.0;
+	FCustomNavTileTestEnv Env(*this);
+	if (!Env.Init())
+	{
+		return false;
+	}
+	UCustomNavigationWorldSubsystem& Subsystem = Env.GetSubsystem();
+	const FVector Center = FVector::ZeroVector;
+	const FCustomNavRegionKey Key(TEXT("CurrentOnlyTransition"), TEXT("Default"));
+	Env.AddFloor(Center, FCustomNavTileTestEnv::TileSize);
+	const FCustomNavRegionMeshPtr First = Env.BuildRegion(Key, Center);
+	if (!First.IsValid())
+	{
+		return false;
+	}
+
+	FCustomNavTileChurnSimulation Simulation(Env, Key);
+	FCustomNavTileChurnEdit Edit;
+	Edit.Bounds = FBox::BuildAABB(Center, FVector(EditHalfSize));
+	Edit.FramePeriod = 1;
+	if (!TestTrue(TEXT("Every tile interrupted"), Simulation.RunUntilDiscarded(Edit, FCustomNavTileTestEnv::NumTiles)))
+	{
+		return false;
+	}
+	TestTrue(TEXT("A frozen tile is in flight"), Subsystem.IsBuildRunning());
+
+	FCustomNavSchedulingPolicy Policy;
+	Policy.bPublishStaleUnderChurn = false;
+	Subsystem.SetSchedulingPolicy(Policy);
+	const FCustomNavTileBuildListener Listener(Subsystem, Key);
+	Simulation.Run(BatchSeconds, Edit);
+	TestEqual(TEXT("No obsolete frozen batch publishes after opting out"), Listener.GetPublishedRevisions().Num(), 0);
+	TestTrue(TEXT("The previous publication is retained"), Subsystem.GetPublishedRegion(Key, true) == First);
+	const FCustomNavRegionStatus Pending = Subsystem.GetRegionStatus(Key);
+	TestEqual(TEXT("The dirty tiles are retained for the next batch"), Pending.DirtyTiles.Num(),
+		FCustomNavTileTestEnv::NumTiles);
+
+	Simulation.RunQuiet(QuietSeconds);
+	const FCustomNavRegionMeshPtr Current = Subsystem.GetPublishedRegion(Key);
+	if (!TestTrue(TEXT("A current mesh publishes after the changes stop"), Current.IsValid()))
+	{
+		return false;
+	}
+	TestEqual(TEXT("The replacement is the pending revision"), Current->Revision, Pending.DesiredRevision);
+	TestEqual(TEXT("Only the current revision published"), Listener.GetPublishedRevisions().Num(), 1);
+	return true;
+}
+
 #endif

@@ -2,6 +2,8 @@
 
 #include "Tests/CustomNavigationTileBuildListener.h"
 #include "Tests/CustomNavigationTileBuildTimes.h"
+#include "Tests/CustomNavigationTileChurnReport.h"
+#include "Tests/CustomNavigationTileChurnSimulation.h"
 #include "Tests/CustomNavigationTileTestEnv.h"
 #include "Data/Struct/CustomNavigationPathRequest.h"
 #include "Data/Struct/CustomNavigationPathResult.h"
@@ -151,6 +153,120 @@ bool FCustomNavTilesAllEmptyTest::RunTest(const FString& Parameters)
 	const FCustomNavRegionMeshPtr Restored = Subsystem.GetPublishedRegion(Key);
 	TestTrue(TEXT("Adding walkable geometry publishes a new mesh"),
 		Restored.IsValid() && Restored->Revision > First->Revision);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavTileObservedChurnTest, "CustomNavigation.Tiles.ObservedChurn", FCustomNavTileTestEnv::Flags)
+
+bool FCustomNavTileObservedChurnTest::RunTest(const FString& Parameters)
+{
+	FCustomNavTileTestEnv Env(*this);
+	if (!Env.Init())
+	{
+		return false;
+	}
+	UCustomNavigationWorldSubsystem& Subsystem = Env.GetSubsystem();
+	const FVector Center = FVector::ZeroVector;
+	const FCustomNavRegionKey Key(TEXT("ObservedChurn"), TEXT("Default"));
+	constexpr double BoxHalfWidth = 100.0;
+	constexpr double BoxHalfHeight = FCustomNavTileTestEnv::ObstacleHeight / 2.0;
+	constexpr double MoveOffset = 80.0;
+	const FVector Positions[] = {FVector(-MoveOffset, 0.0, BoxHalfHeight), FVector(MoveOffset, 0.0, BoxHalfHeight)};
+
+	AActor* Owner = Env.GetWorld()->SpawnActor<AActor>();
+	if (!TestNotNull(TEXT("Blocker actor"), Owner))
+	{
+		return false;
+	}
+	UBoxComponent* Box = NewObject<UBoxComponent>(Owner);
+	Owner->SetRootComponent(Box);
+	Box->SetMobility(EComponentMobility::Movable);
+	Box->SetBoxExtent(FVector(BoxHalfWidth, BoxHalfWidth, BoxHalfHeight));
+	Box->SetWorldLocation(Positions[0]);
+	Box->RegisterComponent();
+
+	const TSharedRef<FCustomNavBoxGeometryProvider> Provider = MakeShared<FCustomNavBoxGeometryProvider>();
+	Provider->SetReportsGeometryChanges(true);
+	if (!TestTrue(TEXT("Registered blocker"), Provider->RegisterBox(Box)))
+	{
+		return false;
+	}
+	TArray<FBox> Changes;
+	Provider->GatherChanges(Changes);
+	Subsystem.RegisterGeometryProvider(Provider);
+	Env.AddFloor(Center, FCustomNavTileTestEnv::TileSize);
+
+	const FCustomNavRegionKey ReferenceKey(TEXT("ObservedChurnReference"), TEXT("Default"));
+	TArray<FCustomNavRegionMeshPtr> References;
+	for (const FVector& Position : Positions)
+	{
+		Box->SetWorldLocation(Position);
+		Changes.Reset();
+		Provider->GatherChanges(Changes);
+		const FCustomNavRegionMeshPtr Reference = Env.BuildRegion(ReferenceKey, Center);
+		if (!Reference.IsValid())
+		{
+			return false;
+		}
+		References.Add(Reference);
+		Subsystem.RemoveRegion(ReferenceKey);
+	}
+	const bool bDistinctReferences = References[0]->PolyVertices != References[1]->PolyVertices;
+	if (!TestTrue(TEXT("The two blocker positions produce distinguishable meshes"), bDistinctReferences))
+	{
+		return false;
+	}
+
+	FCustomNavTileChurnSimulation Simulation(Env, Key);
+	if (!TestTrue(TEXT("Tiled region requested"), Env.RequestRegion(Key, Center) != 0))
+	{
+		return false;
+	}
+
+	constexpr int32 NumFrames = 180;
+	// Sample both positions when there is no tile collection between polls.
+	constexpr int32 PollFrames = 13;
+	constexpr int32 ExpectedPublications = 2;
+	constexpr double QuietSeconds = 2.0;
+	FCustomNavRegionMeshPtr Latest;
+	int32 NumPublished = 0;
+	for (int32 Frame = 0; Frame < NumFrames; ++Frame)
+	{
+		Simulation.BeginFrame();
+		if (Frame % PollFrames == 0)
+		{
+			Changes.Reset();
+			Provider->GatherChanges(Changes);
+			for (const FBox& Bounds : Changes)
+			{
+				Subsystem.InvalidateGeometry(Bounds);
+			}
+		}
+		// Moving after the poll leaves collection as the first observer of this change.
+		Box->SetWorldLocation(Positions[Frame % UE_ARRAY_COUNT(Positions)]);
+		Simulation.EndFrame();
+		const FCustomNavRegionMeshPtr Mesh = Subsystem.GetPublishedRegion(Key, true);
+		if (!Mesh.IsValid() || Mesh == Latest)
+		{
+			continue;
+		}
+		Latest = Mesh;
+		++NumPublished;
+		bool bMatchesReference = false;
+		for (const FCustomNavRegionMeshPtr& Reference : References)
+		{
+			const bool bSamePolygons =
+				Mesh->PolyVertices == Reference->PolyVertices && Mesh->PolyIndices == Reference->PolyIndices;
+			bMatchesReference |= bSamePolygons && Mesh->DetailVertices == Reference->DetailVertices;
+		}
+		TestTrue(TEXT("Each publication matches a complete rebuild at one blocker position"), bMatchesReference);
+	}
+
+	TestTrue(
+		TEXT("The first and later batches publish while the blocker is moving"), NumPublished >= ExpectedPublications);
+	Simulation.RunQuiet(QuietSeconds);
+	TestTrue(TEXT("A current mesh publishes once motion stops"), Subsystem.GetPublishedRegion(Key).IsValid());
 	return true;
 }
 

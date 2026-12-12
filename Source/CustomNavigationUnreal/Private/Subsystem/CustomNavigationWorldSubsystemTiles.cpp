@@ -93,7 +93,7 @@ bool UCustomNavigationWorldSubsystem::TryStartTileBuild(const FCustomNavRegionKe
 		return false;
 	}
 	FCustomNavTileInput Input;
-	if (!CollectTile(Key, Coord, Input))
+	if (CollectTile(Key, Coord, Input) != ETileCollectionResult::Collected)
 	{
 		return false;
 	}
@@ -127,26 +127,47 @@ bool UCustomNavigationWorldSubsystem::ShouldFreezeTiles(const FRegionRecord& Rec
 
 bool UCustomNavigationWorldSubsystem::FreezeTiles(const FCustomNavRegionKey& Key)
 {
-	const FRegionRecord& Record = Regions.FindChecked(Key);
-	const TArray<FIntPoint> Coords = Record.Tiles->GetUnbuiltTiles();
-	FCustomNavFrozenTileBatch Batch;
-	Batch.Revision = Record.DesiredRevision;
-	Batch.CollectTime = Now();
-	Batch.Inputs.Reserve(Coords.Num());
-	for (const FIntPoint& Coord : Coords)
+	// Retry within this pass so a move discovered by collection does not force us to wait for another moving frame.
+	// Keep the retry bounded because a provider may re-enter and invalidate on every collection.
+	constexpr int32 MaxCollectionAttempts = 2;
+	for (int32 Attempt = 0; Attempt < MaxCollectionAttempts; ++Attempt)
 	{
-		FCustomNavTileInput Input;
-		if (!CollectTile(Key, Coord, Input))
+		const FRegionRecord& Record = Regions.FindChecked(Key);
+		const TArray<FIntPoint> Coords = Record.Tiles->GetUnbuiltTiles();
+		FCustomNavFrozenTileBatch Batch;
+		Batch.Revision = Record.DesiredRevision;
+		Batch.CollectTime = Now();
+		Batch.Inputs.Reserve(Coords.Num());
+		ETileCollectionResult Result = ETileCollectionResult::Collected;
+		for (const FIntPoint& Coord : Coords)
 		{
+			FCustomNavTileInput Input;
+			Result = CollectTile(Key, Coord, Input);
+			if (Result != ETileCollectionResult::Collected)
+			{
+				break;
+			}
+			Batch.Inputs.Add(MoveTemp(Input));
+		}
+
+		if (Result != ETileCollectionResult::Collected)
+		{
+			if (Result == ETileCollectionResult::Interrupted && Policy.bPublishStaleUnderChurn)
+			{
+				// Recompute the revision and missing tiles instead of retaining any input from the old attempt.
+				continue;
+			}
 			return false;
 		}
-		Batch.Inputs.Add(MoveTemp(Input));
+
+		FRegionRecord& FrozenRecord = Regions.FindChecked(Key);
+		UE_LOG(LogCustomNavigation, Verbose, TEXT("Region %s under churn: %d tiles frozen at rev %llu"),
+			*Key.ToString(), Batch.Inputs.Num(), Batch.Revision);
+		FrozenRecord.bPending = false;
+		FrozenRecord.Tiles->Freeze(MoveTemp(Batch));
+		return StartFrozenTile(FrozenRecord);
 	}
-	FRegionRecord& FrozenRecord = Regions.FindChecked(Key);
-	UE_LOG(LogCustomNavigation, Verbose, TEXT("Region %s under churn: %d tiles frozen at rev %llu"), *Key.ToString(),
-		Batch.Inputs.Num(), Batch.Revision);
-	FrozenRecord.Tiles->Freeze(MoveTemp(Batch));
-	return StartFrozenTile(FrozenRecord);
+	return false;
 }
 
 bool UCustomNavigationWorldSubsystem::StartFrozenTile(FRegionRecord& Record)
@@ -160,7 +181,7 @@ bool UCustomNavigationWorldSubsystem::StartFrozenTile(FRegionRecord& Record)
 	return DispatchTile(Record, Input);
 }
 
-bool UCustomNavigationWorldSubsystem::CollectTile(
+UCustomNavigationWorldSubsystem::ETileCollectionResult UCustomNavigationWorldSubsystem::CollectTile(
 	const FCustomNavRegionKey& Key, const FIntPoint& Coord, FCustomNavTileInput& OutInput)
 {
 	FRegionRecord* Record = Regions.Find(Key);
@@ -192,15 +213,20 @@ bool UCustomNavigationWorldSubsystem::CollectTile(
 	{
 		InvalidateGeometry(Bounds);
 	}
-	Record = FindCollectedRecord(Stamp, Diagnostics);
+	Record = FindCollectedRecord(Stamp, Diagnostics, true);
 	if (!Record)
 	{
-		return false;
+		return ETileCollectionResult::Failed;
+	}
+	if (Record->DesiredRevision != Stamp.DesiredRevision)
+	{
+		Record->Tiles->MarkCollectionInterrupted(Coord);
+		return ETileCollectionResult::Interrupted;
 	}
 	if (!bIsCollected)
 	{
 		FailTileBatch(*Record, Coord, ECustomNavBuildStatus::CollectionFailed, MoveTemp(Diagnostics));
-		return false;
+		return ETileCollectionResult::Failed;
 	}
 
 	// --- Validation + freeze (game thread) ---
@@ -213,7 +239,7 @@ bool UCustomNavigationWorldSubsystem::CollectTile(
 	if (Output->Status != ECustomNavBuildStatus::Success && Output->Status != ECustomNavBuildStatus::NoGeometry)
 	{
 		FailTileBatch(*Record, Coord, Output->Status, MoveTemp(Diagnostics));
-		return false;
+		return ETileCollectionResult::Failed;
 	}
 	Output->Coord = Coord;
 	Output->SourceRevision = Stamp.DesiredRevision;
@@ -222,7 +248,7 @@ bool UCustomNavigationWorldSubsystem::CollectTile(
 	Output->Diagnostics = MoveTemp(Diagnostics);
 	OutInput.Snapshot = Snapshot;
 	OutInput.Output = Output;
-	return true;
+	return ETileCollectionResult::Collected;
 }
 
 bool UCustomNavigationWorldSubsystem::DispatchTile(FRegionRecord& Record, const FCustomNavTileInput& Input)

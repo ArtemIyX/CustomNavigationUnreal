@@ -82,9 +82,17 @@ void UCustomNavigationWorldSubsystem::AdvanceTiles(FRegionRecord& Record)
 void UCustomNavigationWorldSubsystem::PublishTiles(FRegionRecord& Record)
 {
 	FCustomNavTiledRegion& Tiles = *Record.Tiles;
+	const uint64 BatchRevision = Tiles.GetBatchRevision(Record.DesiredRevision);
+	if (!Policy.bPublishStaleUnderChurn && BatchRevision != Record.DesiredRevision)
+	{
+		RequeueLaterChanges(Record);
+		Tiles.DiscardBatch();
+		return;
+	}
+
 	FCustomNavTileAssemblyInput Input;
 	Input.Key = Record.Key;
-	Input.Revision = Tiles.GetBatchRevision(Record.DesiredRevision);
+	Input.Revision = BatchRevision;
 	Input.Grid = &Tiles.GetGrid();
 	Input.Tiles = Tiles.ComposeCandidates();
 	FCustomNavDiagnostics Diagnostics = FCustomNavTiledRegion::GatherDiagnostics(Input.Tiles);

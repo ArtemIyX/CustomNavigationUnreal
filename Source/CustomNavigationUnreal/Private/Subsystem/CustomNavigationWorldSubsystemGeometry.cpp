@@ -184,7 +184,7 @@ FCustomNavCollectionStamp UCustomNavigationWorldSubsystem::MakeCollectionStamp(c
 }
 
 UCustomNavigationWorldSubsystem::FRegionRecord* UCustomNavigationWorldSubsystem::FindCollectedRecord(
-	const FCustomNavCollectionStamp& Stamp, FCustomNavDiagnostics& Diagnostics)
+	const FCustomNavCollectionStamp& Stamp, FCustomNavDiagnostics& Diagnostics, const bool bAllowNewerRevision)
 {
 	// Providers may have removed the region, re-created it under the same key (same revision numbers, other bounds),
 	// changed it, or the world frame may have moved: then this collection belongs to nothing current.
@@ -199,7 +199,7 @@ UCustomNavigationWorldSubsystem::FRegionRecord* UCustomNavigationWorldSubsystem:
 		Diagnostics.Warning(ECustomNavDiagnosticCode::RegistryChangedDuringCollection,
 			CustomNavigationPrivate::StageCollectName, TEXT("Providers changed during collection; build restarted"));
 	}
-	if (Record->DesiredRevision != Stamp.DesiredRevision)
+	if (!bAllowNewerRevision && Record->DesiredRevision != Stamp.DesiredRevision)
 	{
 		// Something changed while collecting; the region is already queued again.
 		return nullptr;
