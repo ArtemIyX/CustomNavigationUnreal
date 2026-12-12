@@ -4,6 +4,8 @@
 
 #include "CoreMinimal.h"
 
+class FCustomNavVertexRemap;
+struct FCustomNavCropSource;
 struct FCustomNavCroppedChunk;
 struct FCustomNavSolidVolume;
 struct FCustomNavStaticMeshGeometry;
@@ -17,20 +19,23 @@ class FCustomNavChunkCropper
 {
 public:
 	/**
-	 * Replaces Out with the triangles (with their areas, Areas may be empty) and volumes touching KeepBounds. Returns
-	 * false and leaves Out alone for malformed geometry, which the collector and the build report as it is.
+	 * Whole triangles, indices in range and Areas empty or one per triangle. Anything else cannot be cropped; the
+	 * collector and the build report it as it is.
 	 */
-	[[nodiscard]] static bool Crop(const FCustomNavStaticMeshGeometry& Geometry, TConstArrayView<uint8> Areas,
-		const FBox& KeepBounds, FCustomNavCroppedChunk& Out);
+	[[nodiscard]] static bool IsWellFormed(const FCustomNavStaticMeshGeometry& Geometry, TConstArrayView<uint8> Areas);
+
+	/**
+	 * Replaces Out with the triangles (with their areas) and volumes touching KeepBounds, in their original order.
+	 * VertexRemap is scratch memory, best shared by many crops.
+	 */
+	static void Crop(const FCustomNavCropSource& Source, const FBox& KeepBounds, FCustomNavVertexRemap& VertexRemap,
+		FCustomNavCroppedChunk& Out);
 
 private:
-	static constexpr int32 TrianglePoints = 3;
-
-	[[nodiscard]] static bool IsWellFormed(const FCustomNavStaticMeshGeometry& Geometry, TConstArrayView<uint8> Areas);
-	static void CropTriangles(const FCustomNavStaticMeshGeometry& Geometry, TConstArrayView<uint8> Areas,
-		const FBox& KeepBounds, FCustomNavCroppedChunk& Out);
-	/** Index of Vertex in Out, adding it on first use. */
-	[[nodiscard]] static int32 RemapVertex(const FCustomNavStaticMeshGeometry& Geometry, int32 Vertex,
-		TArray<int32>& VertexRemap, FCustomNavCroppedChunk& Out);
+	static void CropTriangles(const FCustomNavCropSource& Source, const FBox& KeepBounds,
+		FCustomNavVertexRemap& VertexRemap, FCustomNavCroppedChunk& Out);
+	[[nodiscard]] static FBox ComputeTriangleBounds(const FCustomNavStaticMeshGeometry& Geometry, int32 Triangle);
+	static void KeepTriangle(const FCustomNavCropSource& Source, int32 Triangle, FCustomNavVertexRemap& VertexRemap,
+		FCustomNavCroppedChunk& Out);
 	[[nodiscard]] static FBox ComputeVolumeBounds(const FCustomNavSolidVolume& Volume);
 };

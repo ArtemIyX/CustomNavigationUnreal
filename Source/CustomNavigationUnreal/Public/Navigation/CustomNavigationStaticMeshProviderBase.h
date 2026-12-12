@@ -14,8 +14,11 @@
 #include "Navigation/CustomNavigationStaticMeshSource.h"
 
 class AActor;
+class FCustomNavTriangleBlocks;
+class FCustomNavVertexRemap;
 class UStaticMesh;
 class UStaticMeshComponent;
+struct FCustomNavCroppedChunk;
 
 /**
  * Base of the providers that turn the collision of explicitly registered UStaticMeshComponents into navigation
@@ -145,6 +148,8 @@ private:
 		ECustomNavMeshCollisionSource CachedCollisionSource = ECustomNavMeshCollisionSource::Default;
 		FCustomNavStaticMeshGeometry CachedGeometry;
 		TArray<uint8> CachedAreas;
+		/** Built from CachedGeometry by its first crop; nullptr until then. */
+		TSharedPtr<const FCustomNavTriangleBlocks> TriangleBlocks;
 		/** Replayed on every collect, so a cached component keeps reporting its missing collision. */
 		FCustomNavDiagnostics CachedDiagnostics;
 	};
@@ -166,8 +171,10 @@ private:
 	[[nodiscard]] uint64 ComputeKeyCollisionStamp(const FCustomNavStaticMeshSource& Source) const;
 	[[nodiscard]] FBox ComputeBounds(const FCustomNavStaticMeshSource& Source);
 	/** Adds the cached geometry, cut down to Request.KeepBounds when the component reaches past it. */
-	[[nodiscard]] static bool CollectComponent(const FEntry& Entry, const FMeshState& State,
+	[[nodiscard]] bool CollectComponent(FEntry& Entry, const FMeshState& State,
 		const FCustomNavGeometryRequest& Request, FCustomNavGeometryCollector& Collector);
+	/** Cuts the cached geometry down to KeepBounds. Returns false for malformed geometry, which is sent as it is. */
+	[[nodiscard]] bool CropGeometry(FEntry& Entry, const FBox& KeepBounds, FCustomNavCroppedChunk& Out);
 	void UpdateCachedGeometry(FEntry& Entry, const FMeshState& State);
 	[[nodiscard]] const FCachedTriangles& FindTriangles(UStaticMesh& Mesh);
 	static void AppendWorldTriangles(const FCustomNavMeshTriangles& Triangles, const FTransform& ComponentToWorld,
@@ -185,6 +192,8 @@ private:
 	TMap<FObjectKey, int32> EntryIndexByKey;
 	/** Triangles of every mesh in use, shared by the components that use the same mesh. */
 	TMap<FObjectKey, FCachedTriangles> TrianglesByMesh;
+	/** Scratch memory shared by all crops; nullptr until the first one. */
+	TSharedPtr<FCustomNavVertexRemap> VertexRemap;
 	FCustomNavDirtyBoundsQueue QueuedBounds;
 	uint8 bReportsChanges : 1 = false;
 };

@@ -3,9 +3,12 @@
 #include "Navigation/CustomNavigationStaticMeshProviderBase.h"
 #include "Navigation/CustomNavigationBodySetupFields.h"
 #include "Navigation/CustomNavigationChunkCropper.h"
+#include "Navigation/CustomNavigationCropSource.h"
 #include "Navigation/CustomNavigationCroppedChunk.h"
 #include "Navigation/CustomNavigationObjectIds.h"
 #include "Navigation/CustomNavigationStaticMeshTriangleReader.h"
+#include "Navigation/CustomNavigationVertexRemap.h"
+#include "Navigation/Internal/CustomNavigationTriangleBlocks.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 
@@ -39,7 +42,7 @@ ECustomNavCollectStatus FCustomNavStaticMeshProviderBase::CollectGeometry(const 
 	return ECustomNavCollectStatus::Success;
 }
 
-bool FCustomNavStaticMeshProviderBase::CollectComponent(const FEntry& Entry, const FMeshState& State,
+bool FCustomNavStaticMeshProviderBase::CollectComponent(FEntry& Entry, const FMeshState& State,
 	const FCustomNavGeometryRequest& Request, FCustomNavGeometryCollector& Collector)
 {
 	const FCustomNavStaticMeshGeometry& Geometry = Entry.CachedGeometry;
@@ -50,7 +53,7 @@ bool FCustomNavStaticMeshProviderBase::CollectComponent(const FEntry& Entry, con
 	const FBox& KeepBounds = Request.KeepBounds;
 	FCustomNavCroppedChunk Cropped;
 	const bool bNeedsCrop = KeepBounds.IsValid && !KeepBounds.IsInside(State.Bounds);
-	if (!bNeedsCrop || !FCustomNavChunkCropper::Crop(Geometry, Entry.CachedAreas, KeepBounds, Cropped))
+	if (!bNeedsCrop || !CropGeometry(Entry, KeepBounds, Cropped))
 	{
 		return Collector.AddChunkWithVolumes(State.Source.Key, State.Revision, Geometry.Vertices, Geometry.Indices,
 			Entry.CachedAreas, Geometry.SolidVolumes);
@@ -64,6 +67,25 @@ bool FCustomNavStaticMeshProviderBase::CollectComponent(const FEntry& Entry, con
 		State.Source.Key, State.Revision, Kept.Vertices, Kept.Indices, Cropped.Areas, Kept.SolidVolumes);
 }
 
+bool FCustomNavStaticMeshProviderBase::CropGeometry(FEntry& Entry, const FBox& KeepBounds, FCustomNavCroppedChunk& Out)
+{
+	if (!Entry.TriangleBlocks)
+	{
+		if (!FCustomNavChunkCropper::IsWellFormed(Entry.CachedGeometry, Entry.CachedAreas))
+		{
+			return false;
+		}
+		Entry.TriangleBlocks = MakeShared<FCustomNavTriangleBlocks>(Entry.CachedGeometry);
+	}
+	const FCustomNavCropSource Source{Entry.CachedGeometry, Entry.CachedAreas, *Entry.TriangleBlocks};
+	if (!VertexRemap)
+	{
+		VertexRemap = MakeShared<FCustomNavVertexRemap>();
+	}
+	FCustomNavChunkCropper::Crop(Source, KeepBounds, *VertexRemap, Out);
+	return true;
+}
+
 void FCustomNavStaticMeshProviderBase::UpdateCachedGeometry(FEntry& Entry, const FMeshState& State)
 {
 	// Equivalent complex chunks share a revision, but extraction diagnostics depend on the requested mode.
@@ -74,6 +96,7 @@ void FCustomNavStaticMeshProviderBase::UpdateCachedGeometry(FEntry& Entry, const
 	Entry.CachedGeometry = FCustomNavStaticMeshGeometry();
 	Entry.CachedDiagnostics = FCustomNavDiagnostics();
 	Entry.CachedAreas.Reset();
+	Entry.TriangleBlocks.Reset();
 	ExtractGeometry(State.Source, Entry.CachedGeometry, Entry.CachedDiagnostics);
 	if (Filter.Area != CustomNavigation::Area::Walkable)
 	{

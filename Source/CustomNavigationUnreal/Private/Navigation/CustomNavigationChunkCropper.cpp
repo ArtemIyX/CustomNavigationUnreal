@@ -1,32 +1,16 @@
 // Created by Stalker7274
 
 #include "Navigation/CustomNavigationChunkCropper.h"
+#include "Navigation/CustomNavigationCropSource.h"
 #include "Navigation/CustomNavigationCroppedChunk.h"
 #include "Navigation/CustomNavigationSolidVolume.h"
 #include "Navigation/CustomNavigationStaticMeshGeometry.h"
-
-bool FCustomNavChunkCropper::Crop(const FCustomNavStaticMeshGeometry& Geometry, TConstArrayView<uint8> Areas,
-	const FBox& KeepBounds, FCustomNavCroppedChunk& Out)
-{
-	if (!IsWellFormed(Geometry, Areas))
-	{
-		return false;
-	}
-	Out.Geometry = FCustomNavStaticMeshGeometry();
-	Out.Areas.Reset();
-	CropTriangles(Geometry, Areas, KeepBounds, Out);
-	for (const FCustomNavSolidVolume& Volume : Geometry.SolidVolumes)
-	{
-		if (ComputeVolumeBounds(Volume).Intersect(KeepBounds))
-		{
-			Out.Geometry.SolidVolumes.Add(Volume);
-		}
-	}
-	return true;
-}
+#include "Navigation/CustomNavigationVertexRemap.h"
+#include "Navigation/Internal/CustomNavigationTriangleBlocks.h"
 
 bool FCustomNavChunkCropper::IsWellFormed(const FCustomNavStaticMeshGeometry& Geometry, TConstArrayView<uint8> Areas)
 {
+	constexpr int32 TrianglePoints = FCustomNavTriangleBlocks::TrianglePoints;
 	const int32 NumIndices = Geometry.Indices.Num();
 	if (NumIndices % TrianglePoints != 0 || (!Areas.IsEmpty() && Areas.Num() != NumIndices / TrianglePoints))
 	{
@@ -42,45 +26,70 @@ bool FCustomNavChunkCropper::IsWellFormed(const FCustomNavStaticMeshGeometry& Ge
 	return true;
 }
 
-void FCustomNavChunkCropper::CropTriangles(const FCustomNavStaticMeshGeometry& Geometry, TConstArrayView<uint8> Areas,
-	const FBox& KeepBounds, FCustomNavCroppedChunk& Out)
+void FCustomNavChunkCropper::Crop(const FCustomNavCropSource& Source, const FBox& KeepBounds,
+	FCustomNavVertexRemap& VertexRemap, FCustomNavCroppedChunk& Out)
 {
-	const TArray<FVector>& Vertices = Geometry.Vertices;
-	const TArray<int32>& Indices = Geometry.Indices;
-	const bool bHasAreas = !Areas.IsEmpty();
-	TArray<int32> VertexRemap;
-	VertexRemap.Init(INDEX_NONE, Vertices.Num());
-	for (int32 First = 0; First + TrianglePoints <= Indices.Num(); First += TrianglePoints)
+	Out.Geometry = FCustomNavStaticMeshGeometry();
+	Out.Areas.Reset();
+	CropTriangles(Source, KeepBounds, VertexRemap, Out);
+	Out.Geometry.Vertices.Reserve(VertexRemap.GetKeptVertices().Num());
+	for (const int32 Vertex : VertexRemap.GetKeptVertices())
 	{
-		const int32 A = Indices[First];
-		const int32 B = Indices[First + 1];
-		const int32 C = Indices[First + 2];
-		FBox TriangleBounds(Vertices[A], Vertices[A]);
-		TriangleBounds += Vertices[B];
-		TriangleBounds += Vertices[C];
-		if (!TriangleBounds.Intersect(KeepBounds))
+		Out.Geometry.Vertices.Add(Source.Geometry.Vertices[Vertex]);
+	}
+	for (const FCustomNavSolidVolume& Volume : Source.Geometry.SolidVolumes)
+	{
+		if (ComputeVolumeBounds(Volume).Intersect(KeepBounds))
 		{
-			continue;
-		}
-		Out.Geometry.Indices.Add(RemapVertex(Geometry, A, VertexRemap, Out));
-		Out.Geometry.Indices.Add(RemapVertex(Geometry, B, VertexRemap, Out));
-		Out.Geometry.Indices.Add(RemapVertex(Geometry, C, VertexRemap, Out));
-		if (bHasAreas)
-		{
-			Out.Areas.Add(Areas[First / TrianglePoints]);
+			Out.Geometry.SolidVolumes.Add(Volume);
 		}
 	}
 }
 
-int32 FCustomNavChunkCropper::RemapVertex(const FCustomNavStaticMeshGeometry& Geometry, const int32 Vertex,
-	TArray<int32>& VertexRemap, FCustomNavCroppedChunk& Out)
+void FCustomNavChunkCropper::CropTriangles(const FCustomNavCropSource& Source, const FBox& KeepBounds,
+	FCustomNavVertexRemap& VertexRemap, FCustomNavCroppedChunk& Out)
 {
-	int32& Remapped = VertexRemap[Vertex];
-	if (Remapped == INDEX_NONE)
+	const FCustomNavTriangleBlocks& Blocks = Source.Blocks;
+	VertexRemap.Start(Source.Geometry.Vertices.Num());
+	for (int32 Block = 0; Block < Blocks.Num(); ++Block)
 	{
-		Remapped = Out.Geometry.Vertices.Add(Geometry.Vertices[Vertex]);
+		if (!Blocks.MayTouch(Block, KeepBounds))
+		{
+			continue;
+		}
+		const int32 EndTriangle = Blocks.GetEndTriangle(Block);
+		for (int32 Triangle = Blocks.GetFirstTriangle(Block); Triangle < EndTriangle; ++Triangle)
+		{
+			if (ComputeTriangleBounds(Source.Geometry, Triangle).Intersect(KeepBounds))
+			{
+				KeepTriangle(Source, Triangle, VertexRemap, Out);
+			}
+		}
 	}
-	return Remapped;
+}
+
+FBox FCustomNavChunkCropper::ComputeTriangleBounds(const FCustomNavStaticMeshGeometry& Geometry, const int32 Triangle)
+{
+	const int32 First = Triangle * FCustomNavTriangleBlocks::TrianglePoints;
+	const FVector& Corner = Geometry.Vertices[Geometry.Indices[First]];
+	FBox Bounds(Corner, Corner);
+	Bounds += Geometry.Vertices[Geometry.Indices[First + 1]];
+	Bounds += Geometry.Vertices[Geometry.Indices[First + 2]];
+	return Bounds;
+}
+
+void FCustomNavChunkCropper::KeepTriangle(const FCustomNavCropSource& Source, const int32 Triangle,
+	FCustomNavVertexRemap& VertexRemap, FCustomNavCroppedChunk& Out)
+{
+	const TArray<int32>& Indices = Source.Geometry.Indices;
+	const int32 First = Triangle * FCustomNavTriangleBlocks::TrianglePoints;
+	Out.Geometry.Indices.Add(VertexRemap.FindOrAdd(Indices[First]));
+	Out.Geometry.Indices.Add(VertexRemap.FindOrAdd(Indices[First + 1]));
+	Out.Geometry.Indices.Add(VertexRemap.FindOrAdd(Indices[First + 2]));
+	if (!Source.Areas.IsEmpty())
+	{
+		Out.Areas.Add(Source.Areas[Triangle]);
+	}
 }
 
 FBox FCustomNavChunkCropper::ComputeVolumeBounds(const FCustomNavSolidVolume& Volume)

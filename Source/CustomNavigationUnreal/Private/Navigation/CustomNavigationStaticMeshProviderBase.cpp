@@ -196,5 +196,6 @@ void FCustomNavStaticMeshProviderBase::RemoveEntryAt(const int32 Index)
 	if (Entries.IsEmpty())
 	{
 		TrianglesByMesh.Reset();
+		VertexRemap.Reset();
 	}
 }
