@@ -1,8 +1,8 @@
 // Created by Stalker7274
 
 #include "Tests/CustomNavigationPathTestChecks.h"
-#include "Navigation/CustomNavigationPathRequest.h"
-#include "Navigation/CustomNavigationPathResult.h"
+#include "Data/Struct/CustomNavigationPathRequest.h"
+#include "Data/Struct/CustomNavigationPathResult.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -24,6 +24,16 @@ bool FCustomNavPathTestChecks::DoesRouteCross(const TArray<FVector>& Waypoints, 
 bool FCustomNavPathTestChecks::IsNearXY(const FVector& Actual, const FVector& Expected)
 {
 	return FVector2D(Actual).Equals(FVector2D(Expected), EndpointToleranceXY);
+}
+
+double FCustomNavPathTestChecks::ComputeLength(const TArray<FVector>& Waypoints)
+{
+	double Length = 0.0;
+	for (int32 Index = 1; Index < Waypoints.Num(); ++Index)
+	{
+		Length += FVector::Dist(Waypoints[Index - 1], Waypoints[Index]);
+	}
+	return Length;
 }
 
 void FCustomNavPathTestChecks::TestFailure(

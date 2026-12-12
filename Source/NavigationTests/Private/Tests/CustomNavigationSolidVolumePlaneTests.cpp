@@ -1,9 +1,9 @@
 // Created by Stalker7274
 
 #include "Misc/AutomationTest.h"
-#include "Navigation/CustomNavigationTypes.h"
-#include "Navigation/Internal/CustomNavigationRecastBuilder.h"
-#include "Navigation/Internal/CustomNavigationSnapshot.h"
+#include "Data/CustomNavigationTypes.h"
+#include "Build/CustomNavigationRecastBuilder.h"
+#include "Build/CustomNavigationSnapshot.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 

@@ -2,10 +2,10 @@
 
 #include "Misc/AutomationTest.h"
 #include "HAL/PlatformTime.h"
-#include "Navigation/Internal/CustomNavigationRecastBuilder.h"
-#include "Navigation/Internal/CustomNavigationSnapshotVolume.h"
-#include "Navigation/Internal/CustomNavigationSolidTopMarker.h"
-#include "Navigation/Internal/CustomNavigationVolumeMarkRange.h"
+#include "Build/CustomNavigationRecastBuilder.h"
+#include "Data/Struct/CustomNavigationSnapshotVolume.h"
+#include "Build/CustomNavigationSolidTopMarker.h"
+#include "Data/Struct/CustomNavigationVolumeMarkRange.h"
 #include "Recast.h"
 
 #if WITH_DEV_AUTOMATION_TESTS

@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Navigation/CustomNavigationTypes.h"
+#include "Data/CustomNavigationTypes.h"
 
 /** Where FCustomNavSimpleCollision::AppendParts places the shapes of one component. */
 struct FCustomNavSimpleCollisionParams

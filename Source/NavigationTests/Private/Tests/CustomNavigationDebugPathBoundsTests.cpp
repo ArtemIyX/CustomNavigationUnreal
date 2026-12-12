@@ -1,5 +1,5 @@
-#include "Navigation/Debug/CustomNavigationDebugComponent.h"
-#include "Navigation/Debug/CustomNavigationDebugPath.h"
+#include "Debug/CustomNavigationDebugComponent.h"
+#include "Data/Struct/CustomNavigationDebugPath.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS

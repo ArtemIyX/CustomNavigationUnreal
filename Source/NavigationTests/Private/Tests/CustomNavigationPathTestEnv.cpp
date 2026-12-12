@@ -3,9 +3,9 @@
 #include "Tests/CustomNavigationPathTestEnv.h"
 #include "Tests/CustomNavigationPathTestLauncher.h"
 #include "Tests/CustomNavigationPathTestQueue.h"
-#include "Navigation/CustomNavigationHardcodedProvider.h"
-#include "Navigation/CustomNavigationWorldSubsystem.h"
-#include "Navigation/Debug/CustomNavigationDebugActor.h"
+#include "Geometry/CustomNavigationHardcodedProvider.h"
+#include "Subsystem/CustomNavigationWorldSubsystem.h"
+#include "Debug/CustomNavigationDebugActor.h"
 #include "Engine/World.h"
 
 #if WITH_DEV_AUTOMATION_TESTS

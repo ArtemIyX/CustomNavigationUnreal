@@ -855,39 +855,23 @@ dtStatus dtNavMeshQuery::findNearestPolyInTilePrecise(const dtMeshTile* tile, co
 	return findNearestPolyInTileImpl(tile, center, halfExtents, filter, nearestRef, routePt, nearestPt);
 }
 
-dtStatus dtNavMeshQuery::findNearestPolyInTileImpl(const dtMeshTile* tile, const double* center,
-	const double* halfExtents, const dtQueryFilter* filter, dtPolyRef* nearestRef, float* routePt,
-	double* precisePt) const
+static bool makeNearestPolyQueryBox(const double* center, const double* halfExtents, const bool enclose,
+	float* queryCenter, float* bmin, float* bmax)
 {
-	if (!m_nav || !tile || !tile->header || !center || !halfExtents || !filter || !nearestRef)
-	{
-		return DT_FAILURE | DT_INVALID_PARAM;
-	}
-
-	float queryCenter[3], bmin[3], bmax[3];
-	const dtMeshHeader& header = *tile->header;
-	*nearestRef = 0;
 	for (int axis = 0; axis < 3; ++axis)
 	{
 		if (!(center[axis] >= -FLT_MAX && center[axis] <= FLT_MAX)
 			|| !(halfExtents[axis] >= 0.0 && halfExtents[axis] <= FLT_MAX))
 		{
-			return DT_FAILURE | DT_INVALID_PARAM;
+			return false;
 		}
 
-		const double min = center[axis] - halfExtents[axis];
-		const double max = center[axis] + halfExtents[axis];
-		// Detail heights can differ from the base mesh bounds. The projected point checks the exact height.
-		if (axis != 1 && (min > header.bmax[axis] || max < header.bmin[axis]))
-		{
-			return DT_SUCCESS;
-		}
+		const double minFloatRange = dtMax(center[axis] - halfExtents[axis], static_cast<double>(-FLT_MAX));
+		const double maxFloatRange = dtMin(center[axis] + halfExtents[axis], static_cast<double>(FLT_MAX));
 		queryCenter[axis] = static_cast<float>(center[axis]);
-		const double minFloatRange = dtMax(min, static_cast<double>(-FLT_MAX));
-		const double maxFloatRange = dtMin(max, static_cast<double>(FLT_MAX));
 		bmin[axis] = static_cast<float>(minFloatRange);
 		bmax[axis] = static_cast<float>(maxFloatRange);
-		if (precisePt)
+		if (enclose)
 		{
 			// Float BV bounds must enclose the original double box.
 			if (bmin[axis] > minFloatRange)
@@ -900,21 +884,97 @@ dtStatus dtNavMeshQuery::findNearestPolyInTileImpl(const dtMeshTile* tile, const
 			}
 		}
 	}
+	return true;
+}
 
-	dtFindNearestPolyQuery query(this, queryCenter, center, halfExtents, precisePt != nullptr);
-	queryPolygonsInTile(tile, bmin, bmax, filter, &query);
+static bool overlapsTileXZ(const dtMeshHeader& header, const double* center, const double* halfExtents)
+{
+	// Detail heights can differ from the base mesh bounds. The projected point checks the exact height.
+	static const int horizontalAxes[] = {0, 2};
+	for (const int axis : horizontalAxes)
+	{
+		if (center[axis] - halfExtents[axis] > header.bmax[axis] || center[axis] + halfExtents[axis] < header.bmin[axis])
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+static void copyNearestPolyResult(
+	const dtFindNearestPolyQuery& query, dtPolyRef* nearestRef, float* routePt, double* precisePt)
+{
 	*nearestRef = query.nearestRef();
-	if (routePt && *nearestRef)
+	if (!*nearestRef)
+	{
+		return;
+	}
+	if (routePt)
 	{
 		dtVcopy(routePt, query.nearestPoint());
 	}
-	if (precisePt && *nearestRef)
+	if (precisePt)
 	{
 		for (int axis = 0; axis < 3; ++axis)
 		{
 			precisePt[axis] = query.precisePoint()[axis];
 		}
 	}
+}
+
+dtStatus dtNavMeshQuery::findNearestPolyPrecise(const double* center, const double* halfExtents,
+	const dtQueryFilter* filter, dtPolyRef* nearestRef, double* nearestPt, float* routePt) const
+{
+	if (!m_nav || !center || !halfExtents || !filter || !nearestRef || !nearestPt || !routePt)
+	{
+		return DT_FAILURE | DT_INVALID_PARAM;
+	}
+
+	float queryCenter[3], bmin[3], bmax[3];
+	*nearestRef = 0;
+	if (!makeNearestPolyQueryBox(center, halfExtents, true, queryCenter, bmin, bmax))
+	{
+		return DT_FAILURE | DT_INVALID_PARAM;
+	}
+
+	// One query keeps the nearest hit across tiles.
+	dtFindNearestPolyQuery query(this, queryCenter, center, halfExtents, true);
+	for (int i = 0; i < m_nav->getMaxTiles(); ++i)
+	{
+		const dtMeshTile* tile = m_nav->getTile(i);
+		if (!tile || !tile->header || !overlapsTileXZ(*tile->header, center, halfExtents))
+		{
+			continue;
+		}
+		queryPolygonsInTile(tile, bmin, bmax, filter, &query);
+	}
+	copyNearestPolyResult(query, nearestRef, routePt, nearestPt);
+	return DT_SUCCESS;
+}
+
+dtStatus dtNavMeshQuery::findNearestPolyInTileImpl(const dtMeshTile* tile, const double* center,
+	const double* halfExtents, const dtQueryFilter* filter, dtPolyRef* nearestRef, float* routePt,
+	double* precisePt) const
+{
+	if (!m_nav || !tile || !tile->header || !center || !halfExtents || !filter || !nearestRef)
+	{
+		return DT_FAILURE | DT_INVALID_PARAM;
+	}
+
+	float queryCenter[3], bmin[3], bmax[3];
+	*nearestRef = 0;
+	if (!makeNearestPolyQueryBox(center, halfExtents, precisePt != nullptr, queryCenter, bmin, bmax))
+	{
+		return DT_FAILURE | DT_INVALID_PARAM;
+	}
+	if (!overlapsTileXZ(*tile->header, center, halfExtents))
+	{
+		return DT_SUCCESS;
+	}
+
+	dtFindNearestPolyQuery query(this, queryCenter, center, halfExtents, precisePt != nullptr);
+	queryPolygonsInTile(tile, bmin, bmax, filter, &query);
+	copyNearestPolyResult(query, nearestRef, routePt, precisePt);
 	return DT_SUCCESS;
 }
 

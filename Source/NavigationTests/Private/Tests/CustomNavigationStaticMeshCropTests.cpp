@@ -6,9 +6,9 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
-#include "Navigation/CustomNavigationGeometryProvider.h"
-#include "Navigation/CustomNavigationStaticMeshGeometryProvider.h"
-#include "Navigation/CustomNavigationTypes.h"
+#include "Geometry/CustomNavigationGeometryProvider.h"
+#include "Geometry/CustomNavigationStaticMeshGeometryProvider.h"
+#include "Data/CustomNavigationTypes.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 

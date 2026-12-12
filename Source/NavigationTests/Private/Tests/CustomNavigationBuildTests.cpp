@@ -5,12 +5,12 @@
 #include "Engine/World.h"
 #include "HAL/ThreadManager.h"
 #include "Misc/CoreDelegates.h"
-#include "Navigation/CustomNavigationTypes.h"
-#include "Navigation/CustomNavigationGeometryProvider.h"
-#include "Navigation/CustomNavigationHardcodedProvider.h"
-#include "Navigation/CustomNavigationWorldSubsystem.h"
-#include "Navigation/Internal/CustomNavigationSnapshot.h"
-#include "Navigation/Internal/CustomNavigationRecastBuilder.h"
+#include "Data/CustomNavigationTypes.h"
+#include "Geometry/CustomNavigationGeometryProvider.h"
+#include "Geometry/CustomNavigationHardcodedProvider.h"
+#include "Subsystem/CustomNavigationWorldSubsystem.h"
+#include "Build/CustomNavigationSnapshot.h"
+#include "Build/CustomNavigationRecastBuilder.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 

@@ -5,7 +5,7 @@
 #include "Navigation/CustomNavigationConvexSolid.h"
 #include "Navigation/CustomNavigationShapeTessellator.h"
 #include "Navigation/CustomNavigationSimpleCollisionParams.h"
-#include "Navigation/CustomNavigationStaticMeshGeometry.h"
+#include "Data/Struct/CustomNavigationStaticMeshGeometry.h"
 // The Chaos shape headers behind this include call accessors deprecated in UE 5.6.
 PRAGMA_DISABLE_DEPRECATION_WARNINGS
 #include "PhysicsEngine/AggregateGeom.h"

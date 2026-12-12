@@ -11,11 +11,11 @@ PRAGMA_DISABLE_DEPRECATION_WARNINGS
 #include "PhysicsEngine/BodySetup.h"
 PRAGMA_ENABLE_DEPRECATION_WARNINGS
 #include "UObject/Package.h"
-#include "Navigation/CustomNavigationTypes.h"
-#include "Navigation/CustomNavigationGeometryProvider.h"
+#include "Data/CustomNavigationTypes.h"
+#include "Geometry/CustomNavigationGeometryProvider.h"
 #include "Navigation/CustomNavigationChaosStaticMeshProvider.h"
-#include "Navigation/CustomNavigationStaticMeshGeometryProvider.h"
-#include "Navigation/CustomNavigationStaticMeshProviderFilter.h"
+#include "Geometry/CustomNavigationStaticMeshGeometryProvider.h"
+#include "Data/Struct/CustomNavigationStaticMeshProviderFilter.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 

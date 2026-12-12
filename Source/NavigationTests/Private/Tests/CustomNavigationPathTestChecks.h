@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Navigation/CustomNavigationPathStatus.h"
+#include "Data/Enums/CustomNavigationPathStatus.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -23,6 +23,7 @@ public:
 	/** True if a segment between two consecutive waypoints touches Box. */
 	[[nodiscard]] static bool DoesRouteCross(const TArray<FVector>& Waypoints, const FBox& Box);
 	[[nodiscard]] static bool IsNearXY(const FVector& Actual, const FVector& Expected);
+	[[nodiscard]] static double ComputeLength(const TArray<FVector>& Waypoints);
 	/** Expects the status, no waypoints and, for failures before a mesh was found, no revision. */
 	static void TestFailure(FAutomationTestBase& Test, const FString& What, const FCustomNavPathResult& Result,
 		ECustomNavPathStatus Expected);
