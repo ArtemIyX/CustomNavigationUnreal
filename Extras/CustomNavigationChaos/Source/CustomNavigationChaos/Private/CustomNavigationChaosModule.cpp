@@ -2,7 +2,7 @@
 
 #include "CustomNavigationChaosModule.h"
 #include "Navigation/CustomNavigationChaosProviderFactory.h"
-#include "Navigation/CustomNavigationStaticMeshProviderFactories.h"
+#include "Geometry/CustomNavigationStaticMeshProviderFactories.h"
 #include "Modules/ModuleManager.h"
 
 void FCustomNavigationChaosModule::StartupModule()

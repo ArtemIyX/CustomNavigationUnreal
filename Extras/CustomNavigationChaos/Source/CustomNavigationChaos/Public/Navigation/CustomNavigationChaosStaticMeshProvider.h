@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Navigation/CustomNavigationStaticMeshProviderBase.h"
+#include "Geometry/CustomNavigationStaticMeshProviderBase.h"
 
 class FCustomNavSimplePartsCache;
 

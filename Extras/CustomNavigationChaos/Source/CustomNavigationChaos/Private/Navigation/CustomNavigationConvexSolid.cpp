@@ -1,8 +1,8 @@
 // Created by Stalker7274
 
 #include "Navigation/CustomNavigationConvexSolid.h"
-#include "Navigation/CustomNavigationConvexHull.h"
-#include "Navigation/CustomNavigationSolidVolume.h"
+#include "Geometry/CustomNavigationConvexHull.h"
+#include "Data/Struct/CustomNavigationSolidVolume.h"
 
 void FCustomNavConvexSolid::OrientOutward(TConstArrayView<FVector> Vertices, TArrayView<int32> Indices)
 {

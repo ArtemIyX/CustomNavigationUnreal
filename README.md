@@ -2,7 +2,7 @@
 
 Builds a Recast navmesh for a world-space volume from geometry supplied by **providers**, asynchronously, without touching Unreal's own navigation system. The result is an immutable, Unreal-space mesh (polygons, a detail mesh and a read-only Detour navmesh) that you can draw and search for paths.
 
-Each region is built as one Detour tile, and each path query searches one region (see [Path queries](#path-queries)). Geometry comes from registered providers. Ready-made providers turn registered `UBoxComponent`s (see [Box provider](#box-provider)) and the collision of registered `UStaticMeshComponent`s (see [Static mesh provider](#static-mesh-provider)) into navigation geometry.
+Each region is built as one Detour tile, or, with `bBuildTiles`, as a grid of tiles that form one Detour navmesh and rebuild locally (see [Tiled regions](#tiled-regions)). Each path query searches one region (see [Path queries](#path-queries)). Geometry comes from registered providers. Ready-made providers turn registered `UBoxComponent`s (see [Box provider](#box-provider)) and the collision of registered `UStaticMeshComponent`s (see [Static mesh provider](#static-mesh-provider)) into navigation geometry.
 
 | Module | Type | Contents |
 |---|---|---|
@@ -49,7 +49,7 @@ Move, rotate, scale or resize a box (in the editor, in PIE or from code) and the
 ## Using the subsystem (game thread only)
 
 ```cpp
-#include "Navigation/CustomNavigationWorldSubsystem.h"
+#include "Subsystem/CustomNavigationWorldSubsystem.h"
 
 UCustomNavigationWorldSubsystem* Nav = UCustomNavigationWorldSubsystem::Get(GetWorld()); // Game, PIE and Editor worlds
 
@@ -113,9 +113,9 @@ Rules for requests:
 
 Rules:
 - Among due regions the oldest queued starts first. A region still inside its debounce window does not block others. Repeated changes keep a region's place in the queue.
-- **No starvation.** A change normally cancels the running build of that region. Once the region's oldest unpublished change is `MaxLatencySeconds` old, the running build is no longer cancelled. If it finishes while newer changes are pending, its mesh is published **as stale** (`bPublishedIsStale`, warning `PublishedUnderChurn`) and the next build follows. So geometry that changes every frame still gets a fresh mesh about every `MaxLatencySeconds`, readable with `GetPublishedRegion(Key, true)`. `GetPublishedRegion(Key)` without the flag keeps returning only a current mesh.
+- **No starvation.** A change normally cancels the running build of that region. Once the region's oldest unpublished change is `MaxLatencySeconds` old, the running build is no longer cancelled. If it finishes while newer changes are pending, its mesh is published **as stale** (`bPublishedIsStale`, warning `PublishedUnderChurn`) and the next build follows. So geometry that changes every frame still gets a fresh mesh about every `MaxLatencySeconds`, readable with `GetPublishedRegion(Key, true)`. `GetPublishedRegion(Key)` without the flag keeps returning only a current mesh. A [tiled region](#tiled-regions) gets the same guarantee by freezing its batch of tiles.
 - **The guard covers geometry changes only.** A stale mesh is published only if the build had the same inputs as the region has now, just older geometry. Registering or unregistering a provider, changing a region's bounds or settings, removing and re-creating a region, and a world origin shift all drop the protection, cancel the running build and discard its result. Each such change bumps the region's input generation; the build token carries the generation it was collected with, and every result is checked against it when it is applied. So a mesh built from a provider that has gone away is never published, even if the job had already finished and its result was waiting in the queue, and a later geometry change cannot restore the protection for that job.
-- **One collection per region per pass.** Providers run on the game thread inside `FlushPendingBuilds`. A provider that invalidates the subsystem from `CollectGeometry` does not cause a retry in the same pass: the region stays pending and is tried again on the next tick. A nested `FlushPendingBuilds` is ignored for the whole pass, whether it comes from a provider or from an `OnRegionBuildFinished` listener reacting to a synchronous failure; whatever it wanted to start waits for the next tick. A listener that keeps retrying a failing region therefore makes one attempt per pass instead of recursing. If the region is removed or re-created during collection, the collected snapshot is dropped; each region record has its own instance id, so a re-created region with the same key and revision never receives the old result.
+- **One collection per region per pass.** Providers run on the game thread inside `FlushPendingBuilds`. The only exception is a tiled region that freezes its batch: it collects all the tiles the batch still misses in that pass. A provider that invalidates the subsystem from `CollectGeometry` does not cause a retry in the same pass: the region stays pending and is tried again on the next tick. A nested `FlushPendingBuilds` is ignored for the whole pass, whether it comes from a provider or from an `OnRegionBuildFinished` listener reacting to a synchronous failure; whatever it wanted to start waits for the next tick. A listener that keeps retrying a failing region therefore makes one attempt per pass instead of recursing. If the region is removed or re-created during collection, the collected snapshot is dropped; each region record has its own instance id, so a re-created region with the same key and revision never receives the old result.
 - **Deferred.** Overflow regions wait in FIFO order with state `Deferred` and move to the pending queue as soon as room frees. Each region is queued at most once, so memory is bounded by the region count.
 
 ### Region states
@@ -148,9 +148,9 @@ Rules:
 Every published mesh also carries a read-only Detour navmesh (`FCustomNavRegionMesh::DetourMesh`), built on the worker as one tile from the Recast polygon mesh. Area ids are kept, polygons with a walkable area get the walkable flag, and the detail mesh is included when `bBuildDetailMesh` is on (heights then follow the detail mesh). With it off, Detour uses the polygon heights. Both are searchable. A Detour failure fails the build with `BuildFailed`, and its allocations are released.
 
 ```cpp
-#include "Navigation/CustomNavigationPathRequest.h"
-#include "Navigation/CustomNavigationPathResult.h"
-#include "Navigation/CustomNavigationWorldSubsystem.h"
+#include "Data/Struct/CustomNavigationPathRequest.h"
+#include "Data/Struct/CustomNavigationPathResult.h"
+#include "Subsystem/CustomNavigationWorldSubsystem.h"
 
 FCustomNavPathRequest Request;
 Request.Key = FCustomNavRegionKey(TEXT("Arena"), TEXT("Default"));   // region and agent profile
@@ -194,10 +194,64 @@ Rules:
 - A region can contain up to 32,767 Detour polygons. Larger builds report `OutputTooLarge` without publishing a queryable tile.
 - A held `FCustomNavRegionMeshPtr` keeps its Detour navmesh alive, but `FindPath` always looks the mesh up by key.
 
+## Tiled regions
+
+A tiled region is still one region key and one published mesh, but it is built as a grid of square tiles that Detour joins into one navmesh. A geometry change then rebakes only the tiles whose padded input overlaps it; the other tiles are reinstalled from their cached data.
+
+```cpp
+FCustomNavRegionRequest Request;
+Request.Key = FCustomNavRegionKey(TEXT("Arena"), TEXT("Default"));
+Request.Settings.CellSize = 20.f;
+Request.Settings.bBuildTiles = true;
+Request.Settings.TileSizeCells = 60;   // 60 * 20 cm = 1200 cm tiles
+// A whole number of tiles along X and Y: here 2 x 2 tiles around Center. Z is free.
+Request.WorldBounds = FBox(Center + FVector(-1200.0, -1200.0, -100.0), Center + FVector(1200.0, 1200.0, 600.0));
+Nav->RequestRegionBuild(Request);
+```
+
+- **Grid.** The tile size is `TileSizeCells` (16..4096) cells of `CellSize`. Tile (0, 0) is at the region's minimum X and Y. The region must be a whole number of tiles on both horizontal axes, at most 256 tiles and 65536 cm wide, and the tiles must fit Detour's 32-bit polygon references. Anything else fails before any collection with `InvalidInput` and an `InvalidTileGrid` error naming the problem.
+- **Core and input bounds.** A tile's output covers its core bounds. Its input adds `ceil(AgentRadius / CellSize) + 3` cells on every horizontal side, so both tiles at a seam erode and trace contours from the same cells and Detour can connect them. At the region's outer edge the input is cut to the region plus the same four-cell clip slack as a single-region build, so geometry past the region never reaches a tile.
+- **Dirty tiles.** `InvalidateGeometry(Bounds)` marks every tile whose input bounds intersect `Bounds`; near a seam that includes the neighbour. An edit within the clip slack just outside the region marks the outer tiles. The first build, and any change of bounds, settings, providers or the world origin, marks every tile. `GetRegionStatus(Key).DirtyTiles` lists the tiles waiting for a rebuild.
+- **Scheduling.** Tiles use the same single build thread as everything else. Each scheduler pass collects and launches at most one tile, so the game-thread collection work of a large region is spread over frames. The tile that has gone unchanged the longest bakes first, and a tile that already lost its result to an edit goes last, so a tile that keeps changing does not hold up the others. A geometry edit during a batch does not cancel it unless it touches the tile currently on the worker; the edit's tiles join the batch, and those that were already baked are baked again.
+- **Constant changes.** Edits that arrive faster than the batch is baked would keep it from ever completing. Once the region has gone `MaxLatencySeconds` without an update, its tiles no longer wait for the debounce, and as soon as every tile the batch still misses has lost its work to an edit at least once, those tiles are collected together in one pass and the batch is **frozen**: later edits wait for the next batch, and the frozen one is published as stale (`bPublishedIsStale`, warning `PublishedUnderChurn`). It is the complete mesh of the moment it was frozen, never a mixture of tiles from different moments. The game-thread cost of that pass grows with the number of tiles that keep changing, not with the size of the region; a region whose every tile changes all the time collects all of them at once and bakes each about twice per publication. A change of providers, bounds, settings or the world origin drops a frozen batch. With `bPublishStaleUnderChurn` off nothing is frozen, and the region publishes once its tiles stay unchanged long enough.
+- **Publication.** When every dirty tile has a result for the current revision (or the revision the batch was frozen at), the game thread assembles a fresh Detour navmesh from the cached data of the clean tiles and the new data of the rebuilt ones and publishes it with its revision, all at once. A tile with no walkable surface is a valid empty tile: it removes the tile's earlier polygons. If any tile fails (collection, Recast or Detour insertion), the whole batch is discarded with a `TileBuildFailed` or `TileAssemblyFailed` error, the last published mesh stays available as a stale mesh, the batch's tiles stay dirty, and an identical request retries them. Results built for an older revision, a removed or re-created region, or the frame before a world origin shift are discarded, as for single-region builds.
+- **Queries.** `FindPath` works as for a single region. Routes cross seams in both directions; a route that would need a removed crossing is `Partial`. While a batch is pending, current-only queries report `MeshUnavailable`.
+- **Output.** `FCustomNavRegionMesh::Tiles` has one `FCustomNavTileInfo` per tile in grid order (empty tiles included): coordinates, core bounds, the revision its data was baked for, collection and bake time, input triangles, polygons, Detour data size and `bRebuilt`. `NumRebuiltTiles()` counts the tiles baked for this publication. `StageTimingsMs` adds `TileAssembly` (the game-thread candidate assembly) to the summed Recast stages of the rebuilt tiles. `FCustomNavRegionStatus` adds `DirtyTiles`, `TilesBaked` (tiles baked by Recast so far) and `TileCacheBytes` (cached tile data kept next to the published mesh).
+
+### Baseline
+
+`CustomNavigation.Tiles.Baseline` builds the default path test scene (2000 × 2000 cm of floor with blocks) twice: once as a single region and once as a 2 × 2 tiled region (CellSize 20, 1200 cm tiles). In each it then adds a 200 × 200 cm obstacle inside tile (1, 1), rebuilds and queries the changed route. The test checks that the two meshes match: walkable area and route length within 10%, the edit rebakes one tile. It writes the measurements to the test log. One run on the Development editor (`-nullrhi`, jobs run inline on the manual executor, so there is no queue wait); a second run agreed within 0.2 ms:
+
+| | Single region | Tiled 2 × 2 |
+|---|---|---|
+| First build: jobs | 1 | 4 |
+| First build: game thread (collection, snapshot, dispatch) | 0.02 ms | 0.07 ms |
+| First build: bake and publish | 2.22 ms | 2.46 ms |
+| Edit: dirty tiles / jobs | 1 (whole region) | 1 of 4 tiles |
+| Edit: input triangles rebaked | whole region | 102 (tile (1, 1)) |
+| Edit: game thread (collection, snapshot, dispatch) | 0.02 ms | 0.02 ms |
+| Edit: Recast and Detour bake | 2.07 ms | 0.65 ms |
+| Edit: tile assembly | n/a | 0.01 ms |
+| Edit: time until the changed route can be queried | 2.08 ms | 0.67 ms |
+| Published mesh after the edit | 31 polygons, 12213 bytes | 31 polygons, 13065 bytes |
+| Tile cache kept next to the mesh | 0 bytes | 14753 bytes |
+| Walkable area / route length | 2922600 cm² / 1052 cm | 2943000 cm² / 1045 cm |
+
+The scene is small, so the times are noisy and only their ratio matters: the edit rebakes a quarter of the input, and assembling the navmesh from cached tiles costs about 0.01 ms. Peak memory is not measured separately; the cost of tiling is the serialized tile cache, which is about the size of the published mesh.
+
+### Try it in the editor
+
+1. Place a **Custom Navigation Debug Actor** at the world origin and keep its default 4400 × 4400 cm build volume and `bUseHardcodedTestScene`.
+2. Under **Settings**, set `CellSize` to 20, turn on `bBuildTiles` and set `TileSizeCells` to 110 (2200 cm tiles, a 2 × 2 grid). The draw component outlines every tile's core bounds: orange for tiles baked for the drawn mesh, blue for tiles reinstalled from cached data, thick red for tiles waiting for a rebuild. `LastBuildSummary` ends with `tiles R rebuilt, U reused; collect …, bake …, assembly … ms`.
+3. Set `PathStart` to (-1500, -1500, 50) and `PathGoal` to (1500, -1500, 50) and click **Preview Path**. The straight route crosses the seam at X = 0, south of the test scene's blocks.
+4. Place an `ACustomNavigationDemoBox` at (0, -1500, 0), set its extent to (100, 500, 150) and add it to `BoxSourceActors`. The first box registers the actor's box provider, which rebuilds every tile once. The box is now a wall on the seam across the route, and the route goes around its northern end.
+5. Drag the box along the seam to (0, -1300, 0). Only the two southern tiles, whose padded input overlaps its old or new position, are outlined red until they are rebuilt and then orange; the northern tiles stay blue, the summary reports 2 rebuilt and 2 reused tiles, and the route follows the wall once the new revision is published.
+6. Move the box to (-1500, 1200, 0), then to (-1500, 1000, 0). The second move stays inside tile (0, 1), away from the seams, and rebuilds only that tile.
+
 ## Writing a provider
 
 ```cpp
-#include "Navigation/CustomNavigationGeometryProvider.h"
+#include "Geometry/CustomNavigationGeometryProvider.h"
 
 class FMyProvider final : public ICustomNavGeometryProvider
 {
@@ -250,7 +304,7 @@ Contract:
 `FCustomNavBoxGeometryProvider` turns explicitly registered `UBoxComponent`s into closed boxes: 8 corners from the real unscaled extent and the full component transform (location, rotation, non-uniform and mirroring scale), 12 triangles wound outward.
 
 ```cpp
-#include "Navigation/CustomNavigationBoxGeometryProvider.h"
+#include "Geometry/CustomNavigationBoxGeometryProvider.h"
 
 TSharedRef<FCustomNavBoxGeometryProvider> Boxes = MakeShared<FCustomNavBoxGeometryProvider>(TEXT("MyBoxes"));
 Boxes->RegisterActor(SomeActor);          // every UBoxComponent of the actor
@@ -287,7 +341,7 @@ if (Boxes->GatherChanges(Dirty) > 0)
 `FCustomNavStaticMeshGeometryProvider` turns the **collision** (never the render geometry) of explicitly registered `UStaticMeshComponent`s into navigation geometry, with the full component transform (location, rotation, non-uniform and mirroring scale). The core plugin reads only the **complex** (per-polygon) collision and does not depend on the physics engine. Simple shapes (boxes, spheres, capsules, convex hulls) come from the opt-in [CustomNavigationChaos](#customnavigationchaos-simple-collision) plugin.
 
 ```cpp
-#include "Navigation/CustomNavigationStaticMeshProviderFactories.h"
+#include "Geometry/CustomNavigationStaticMeshProviderFactories.h"
 
 // The best registered backend: Chaos when that plugin is enabled, otherwise the core complex-collision provider.
 TSharedRef<FCustomNavStaticMeshProviderBase> Meshes = FCustomNavStaticMeshProviderFactories::CreateProvider();
@@ -323,7 +377,7 @@ if (Meshes->GatherChanges(Dirty) > 0)
 - **Missing collision** is a warning, not a failure: a component without a mesh, or whose mesh has none of the requested collision, adds `CollisionUnavailable` and contributes nothing; the build goes on. Null, destroyed, unregistered and filtered components are skipped silently, as for boxes.
 - **Filter** (`SetFilter`): `bSkipWithoutCollision` (default on: a component with `NoCollision` is ignored, which also leaves out purely visual meshes), `bSkipHiddenInGame` (default off), `CollisionSource` (default `Default`), `Area` (area id for all triangles, default `Walkable`).
 - **Bounds** for the request test and the change reports are the mesh bounds joined with the collision bounds, transformed by the component.
-- **Cost per region.** A component's world-space geometry is extracted once per change and cached. A component that reaches past the region's `KeepBounds` sends only the triangles and solid volumes that touch it (with their areas), so a large floor is not copied whole into every small region it crosses.
+- **Cost per region.** A component's world-space geometry is extracted once per change and cached. A component that reaches past the region's `KeepBounds` sends only the triangles and solid volumes that touch it (with their areas), so a large floor is not copied whole into every small region or tile it crosses. The first crop of changed geometry reads all of its triangles once and keeps the bounds of every 64 consecutive ones; the crops after it only read the runs whose bounds touch `KeepBounds`. A floor of a million triangles split into 8 × 8 tiles takes about 10 ms for the first tile and under 1 ms for each of the others (development editor; `CustomNavigation.StaticMeshes.CropBaseline` logs the numbers). This relies on neighbouring triangles being close together in the index buffer, as they are in ordinary meshes. A mesh whose triangles are shuffled gives the same result but is read whole for every tile, and a moved or rebuilt component pays for its first crop again.
 
 The debug actor uses the provider for `MeshSourceActors` and `RegisterMeshActor`, `UnregisterMeshActor`, `RegisterMeshComponent`, `UnregisterMeshComponent` (see [Debug actor reference](#debug-actor-reference)); `bAutoDetectBoxChanges` and `BoxPollInterval` drive the polling of meshes too, and the actor gives up its mesh provider when its last mesh goes, as for boxes.
 
@@ -459,7 +513,7 @@ Not every problem fails validation:
 | `MeshSourceActors` | Actors whose `UStaticMeshComponent`s contribute their collision (instanced components are skipped). |
 | `MeshFilter` | `FCustomNavStaticMeshProviderFilter` for those components. |
 | `bAutoDetectBoxChanges`, `BoxPollInterval` | Poll the boxes and meshes and rebuild only the changed area; when off, changes are picked up by `BuildNavigation()` only. |
-| `LastBuildSummary` | Result of the last finished build. |
+| `LastBuildSummary` | Result of the last finished build; tiled builds add rebuilt and reused tiles, collection, bake and assembly time. |
 | `PathStart`, `PathGoal` | Path preview endpoints relative to the actor, with viewport widgets. |
 | `PathProjectionExtent` | `ProjectionExtent` of the preview request, 1..100000 cm per component. |
 | `LastPathStatus`, `LastPathSummary` | Result of the last preview query (status, revision, waypoint count, length). `GetLastPathResult()` returns the whole result. |
@@ -470,6 +524,7 @@ Each actor registers its test provider under its own domain (`DebugActor_<path>`
 
 `UCustomNavigationDebugComponent` can be used on its own: call `SetMesh(Mesh)`.
 - Properties: `bDrawFill`, `bDrawPolygonEdges`, `bPreferDetailMesh`, `DrawOffsetZ`, `FillAlpha`, `EdgeColor`, `PathThickness`, `bAlwaysDraw`.
+- Tiled meshes: `bDrawTileBounds` outlines each tile's core bounds in `RebuiltTileColor` or `ReusedTileColor`, and tiles passed to `SetPendingTiles` (the debug actor passes `DirtyTiles`) in `PendingTileColor`, twice as wide. `TileOutlineThickness` sets the width.
 - `SetPath(FCustomNavDebugPath)` draws a route over the mesh (also without a mesh) until `ClearPath()`.
 - Call `RefreshDrawing()` after changing them at runtime.
 
@@ -515,6 +570,10 @@ Close the editor, build the editor target, then run:
 | `CustomNavigation.StaticMeshes.Provider` | Null and duplicate registration, change reports for add, move, rotate, scale, filter and mesh swap, request bounds, a component without mesh (`CollisionUnavailable`, collection still succeeds), instanced components refused, one chunk and no conflict for a component seen by two identical providers (`DuplicateSourceSkipped`), two chunks and no conflict for a walkable and an obstacle-only provider, unregistered and destroyed components, actor registration, origin shift, `Clear` |
 | `CustomNavigation.StaticMeshes.Smoke` | Floor (a scaled cube), a tower and a ×6 scaled platform (walkable provider), a 45° cube obstacle and a scaled cylinder pillar (obstacle-only provider) through the full pipeline: no floor navmesh at the obstacles' walls, no walkable obstacle top, floor walkable around them, walkable tower and platform tops; moving, rotating and scaling the obstacle, unregistering it and destroying the platform's actor update the navmesh |
 | `CustomNavigation.StaticMeshes.CropToRegion` | A slab-shaped cube collected with no `KeepBounds` and with bounds around it sends all its triangles; a small region in one corner gets only the triangles touching it, only their vertices and one area per triangle, with no solid volume from complex collision; a region far away gets no chunk |
+| `CustomNavigation.StaticMeshes.TriangleBlocks` | The bounds kept for every 64 triangles never hide a triangle that touches a box (terrain, shuffled triangles, a mesh smaller than one run, non-finite corners); every triangle is in one run; a tile of an ordered terrain needs at most a tenth of the runs |
+| `CustomNavigation.StaticMeshes.CropMatchesFullScan` | 100 random regions per mesh get exactly the triangles, areas and vertex order that testing every triangle gives: terrain, terrain with areas, shuffled triangles, a few triangles |
+| `CustomNavigation.StaticMeshes.CropFollowsChanges` | The same comparison after moving, rotating, mirroring and scaling the component and after swapping its mesh; a mesh with an index out of range is sent whole, so the build reports it |
+| `CustomNavigation.StaticMeshes.CropBaseline` | A terrain of a million triangles is collected for 8 × 8 tiles; logs the time of the whole mesh, the first tile and the others (no limit is enforced) |
 | `CustomNavigation.StaticMeshes.DebugActor` | The debug actor adds one mesh provider for a mesh actor and a runtime component, builds a region with a walkable floor and a walkable block top, and releases the provider when the last mesh goes |
 | `CustomNavigation.Chaos.Factory` | (CustomNavigationChaos) The Chaos backend is registered and preferred; `CreateProvider` returns a provider with its domain |
 | `CustomNavigation.Chaos.SimpleShapes` | (CustomNavigationChaos) Cube box collision under rotation, non-uniform and mirroring scale with one solid volume, volume height and footprint of an upright scaled cube; sphere and cylinder outward, within their bounds, one volume each; a non-uniformly scaled sphere and capsule match `GetFinalScaled` |
@@ -532,14 +591,34 @@ Close the editor, build the editor target, then run:
 | `CustomNavigation.Path.Selection` | Regions and agent profiles are searched separately (a wide agent cannot start where a small one can), missing region or profile is `MeshUnavailable`, the reported revision follows rebuilds of one profile only |
 | `CustomNavigation.Path.Publication` | A pending replacement, a running build and a discarded obsolete result are `MeshUnavailable`; the replacement is searched once published and avoids the new wall; after a world origin shift (also one during a build) nothing is searchable until the region is rebuilt in the new frame |
 | `CustomNavigation.Path.DebugPreview` | Debug actor preview with the default endpoints: `MeshUnavailable` before the first build with only the endpoints drawn, a complete route around the block once published, `GoalOffMesh` for a lifted goal, refreshed with the new revision after a rebuild, nothing drawn after `ClearPathPreview` even across rebuilds |
+| `CustomNavigation.Tiles.Grid` | Core and input bounds, grid order, snapshot frames and clip bounds of the four tiles of a 2 × 2 region; which tiles an interior, border, seam, corner and outside edit marks; misaligned, empty, flat and non-finite bounds, tile sizes out of range, bad cell sizes, a padded tile over `MaxGridCells`, too many tiles and a region too wide are refused with `InvalidTileGrid`; a misaligned request fails without a Recast job |
+| `CustomNavigation.Tiles.SeamCrossing` | A floor over a 2 × 2 region at the origin and translated: four tiles with polygons inside their cores, one revision, complete routes in both directions across the X seam, the Y seam and the corner |
+| `CustomNavigation.Tiles.SeamObstacle` | A wall moved onto the X seam with old and new bounds reported: both tiles beside the seam and only they rebuild, the route is `MeshUnavailable` until the batch publishes and then goes around the wall |
+| `CustomNavigation.Tiles.OuterBoundary` | A floor larger than the region: the published mesh stops at the region edge, routes near the corners are complete, a start outside is `StartOffMesh`, and an edit inside the clip slack just outside the region rebuilds the outer tile |
+| `CustomNavigation.Tiles.InteriorEdit` | An edit inside one tile rebuilds only that tile and keeps the others' source revisions; an edit near a seam rebuilds both neighbours; an edit at the corner rebuilds all four |
+| `CustomNavigation.Tiles.RemovedCrossing` | Removing the only bridge across a seam rebuilds the two tiles under it and turns the routes in both directions into `Partial` routes that stop on their own island |
+| `CustomNavigation.Tiles.EmptyTile` | Removing all geometry of one tile publishes it as an empty tile (no polygons, no data): goals there are `GoalOffMesh`, routes between the other tiles stay complete |
+| `CustomNavigation.Tiles.Superseded` | An edit that arrives after one tile of a batch was baked: nothing publishes in between, one publication carries both edits; a stale tile result and a result for an edited running tile are discarded |
+| `CustomNavigation.Tiles.BakeOrder` | The tile changed earlier bakes first, against the grid order; a tile that lost its result to a change goes after one that did not |
+| `CustomNavigation.Tiles.Churn` | 10 simulated seconds of edits at 60 FPS (one tile or the corner of four every frame, a seam every 133 ms, the corner every 167 ms): a mesh at least every 1.25 s, reported as stale for edits in every frame, and a current mesh once the edits stop |
+| `CustomNavigation.Tiles.ChurnFirstBuild` | The first build of 8 × 8 tiles publishes within 2.5 s although its first or last tile changes every frame |
+| `CustomNavigation.Tiles.ChurnCurrentOnly` | `bPublishStaleUnderChurn` off: no stale mesh, about one attempt per `MaxLatencySeconds`, a current mesh once the edits stop |
+| `CustomNavigation.Tiles.FrozenRevision` | An obstacle that moves every frame: every stale mesh equals a clean build of the obstacle's place at the revision the mesh reports |
+| `CustomNavigation.Tiles.FrozenBatch` | Later edits drop no tile of a frozen batch and wait for the next one; new bounds drop the frozen batch |
+| `CustomNavigation.Tiles.FrozenFailure` | A collection failure while freezing keeps the last mesh, and the region publishes again under the same edits; a region left without geometry reports `NoGeometry` without launching jobs |
+| `CustomNavigation.Tiles.FailedBatch` | A collection failure after one tile was baked publishes nothing, keeps the last mesh as stale and its tiles dirty; an identical request retries them and publishes |
+| `CustomNavigation.Tiles.RemoveRecreate` | A tile job that outlives a removed or re-created region is discarded; the re-created region builds from scratch |
+| `CustomNavigation.Tiles.OriginShift` | A world origin shift during a tile job discards it, keeps tile coordinates and rebuilds every tile in the shifted frame, where routes avoid the shifted wall |
+| `CustomNavigation.Tiles.Baseline` | The same scene and edit built as one region and as 2 × 2 tiles: equal route length and area within 10 %; logs build and edit jobs and times, stage times, rebuilt tiles and memory |
+| `CustomNavigation.Tiles.AsyncWorker` | The default executor and ticker bake and publish all four tiles; routes cross both seams |
 | `CustomNavigation.API.*`, `CustomNavigation.Workflow.*` | Raw Recast and Detour smoke tests |
 
-Coordinator tests swap in a manual executor (`SetBuildExecutorForTesting`, `SetAutoScheduleForTesting(false)`), so the test decides exactly when jobs run (`FManualQueue::RunWorkers`) and when results are applied (`ProcessCompletedBuilds`). They also set a fake clock (`SetClockForTesting`) and zero debounce, so scheduling is deterministic. Path tests do the same through `FCustomNavPathTestEnv`.
+Coordinator tests swap in a manual executor (`SetBuildExecutorForTesting`, `SetAutoScheduleForTesting(false)`), so the test decides exactly when jobs run (`FManualQueue::RunWorkers`) and when results are applied (`ProcessCompletedBuilds`). They also set a fake clock (`SetClockForTesting`) and zero debounce, so scheduling is deterministic. Path tests do the same through `FCustomNavPathTestEnv`, and tile tests through `FCustomNavTileTestEnv`, which counts launched jobs to prove which tiles went through Recast.
 
 ## Limitations and known issues
 
-- **Single region, single tile.** Large worlds need tiling (planned). `MaxGridCells` guards against huge single builds.
-- **Path queries search one region.** A route cannot cross from one region into another (that comes with tiling). Queries run synchronously on the game thread, all walkable areas cost the same, and there are no off-mesh links.
+- **Tiled regions are bounded and local to one region.** A tiled region holds at most 256 tiles and 65536 cm, must be a whole number of tiles and keeps every tile in memory; there is no tile streaming or World Partition integration. Tiles bake one at a time on the shared build thread, and every publication reassembles the whole Detour navmesh on the game thread from cached data. Single-region builds are still limited by `MaxGridCells`.
+- **Path queries search one region.** A route cannot cross from one region into another; inside a tiled region it crosses tile seams. Queries run synchronously on the game thread, all walkable areas cost the same, and there are no off-mesh links.
 - **Geometry only from providers.** The level is not scanned: only registered boxes and static mesh components (and custom providers) contribute; there is no automatic collection of landscape or other collision yet.
 - **Static mesh collision.** Instanced and spline mesh components, tapered capsules and level sets are not supported. The core provider reads only complex collision, which has no inside: register obstacles that stand on a floor through an obstacle-only provider (`Area` = `Null`), whose walls and top block the agent, or enable CustomNavigationChaos for solid simple shapes; a floor enclosed by a closed complex mesh stays as an unreachable island. Static mesh LODs and per-section collision flags are honoured through `GetPhysicsTriMeshData`, but not covered by automation tests (that needs a built test mesh). The providers have been verified in the editor (automation tests, cooked path simulated); a packaged build has not been tested yet.
 - **One build thread for the whole process.** Builds of all worlds (editor, PIE clients) run one after another on `CustomNavBuild`; there is no parallelism across cores yet.

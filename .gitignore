@@ -5,6 +5,8 @@
 # Build / Intermediate
 Binaries/
 Build/
+!/Source/CustomNavigationUnreal/Public/Build/
+!/Source/CustomNavigationUnreal/Private/Build/
 DerivedDataCache/
 Intermediate/
 Saved/
@@ -51,8 +53,8 @@ Development/
 Shipping/
 Test/
 # ...except these source folders, which share the name "Debug" (navmesh debug drawing)
-!/Source/CustomNavigationUnreal/Public/Navigation/Debug/
-!/Source/CustomNavigationUnreal/Private/Navigation/Debug/
+!/Source/CustomNavigationUnreal/Public/Debug/
+!/Source/CustomNavigationUnreal/Private/Debug/
 
 # =========================
 # Rider / JetBrains (.idea)

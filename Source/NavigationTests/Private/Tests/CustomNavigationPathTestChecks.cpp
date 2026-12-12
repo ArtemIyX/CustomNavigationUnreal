@@ -1,8 +1,8 @@
 // Created by Stalker7274
 
 #include "Tests/CustomNavigationPathTestChecks.h"
-#include "Navigation/CustomNavigationPathRequest.h"
-#include "Navigation/CustomNavigationPathResult.h"
+#include "Data/Struct/CustomNavigationPathRequest.h"
+#include "Data/Struct/CustomNavigationPathResult.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS

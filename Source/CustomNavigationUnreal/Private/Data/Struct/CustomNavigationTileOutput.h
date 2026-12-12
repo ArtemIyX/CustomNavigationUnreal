@@ -1,0 +1,38 @@
+// Created by Stalker7274
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Data/CustomNavigationTypes.h"
+
+/**
+ * Result of one tile of a tiled region for one batch, kept on the game thread: staged until its batch publishes, then
+ * cached so the next publication can reinstall it without baking it again. Immutable once staged.
+ */
+struct FCustomNavTileOutput
+{
+	FIntPoint Coord = FIntPoint::ZeroValue;
+	/** Success, or NoGeometry / NoWalkableSurface for an empty tile. */
+	ECustomNavBuildStatus Status = ECustomNavBuildStatus::None;
+	/** Desired revision of the region when the tile's geometry was collected. */
+	uint64 SourceRevision = 0;
+	/** Serialized Detour tile; empty when the tile has no walkable polygons. Copied again for every candidate navmesh. */
+	TArray<uint8> DetourData;
+	/** Polygons and detail triangles of the tile in world space, for debug drawing. Null for an empty tile. */
+	FCustomNavRegionMeshPtr DebugMesh;
+	/** Collection, validation and build diagnostics of the tile. */
+	FCustomNavDiagnostics Diagnostics;
+	/** Game-thread provider collection and snapshot time [ms]. */
+	double CollectMs = 0.0;
+	/** Worker Recast and Detour time [ms]; 0 when no worker ran. */
+	double BakeMs = 0.0;
+	int32 NumInputTriangles = 0;
+	/** A provider that cannot report its changes contributed to the tile. */
+	uint8 bIsDynamicUnsupported : 1 = 0;
+	/** Recast ran for the tile; 0 when collection found no geometry. */
+	uint8 bIsBaked : 1 = 0;
+
+	bool IsEmpty() const { return DetourData.IsEmpty(); }
+};
+
+using FCustomNavTileOutputPtr = TSharedPtr<const FCustomNavTileOutput, ESPMode::ThreadSafe>;

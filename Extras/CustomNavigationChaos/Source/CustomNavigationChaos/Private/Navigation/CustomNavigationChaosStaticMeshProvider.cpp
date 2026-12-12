@@ -4,7 +4,7 @@
 #include "Navigation/CustomNavigationSimpleCollision.h"
 #include "Navigation/CustomNavigationSimpleCollisionParams.h"
 #include "Navigation/CustomNavigationSimplePartsCache.h"
-#include "Navigation/CustomNavigationStaticMeshSource.h"
+#include "Data/Struct/CustomNavigationStaticMeshSource.h"
 // The Chaos shape headers behind this include call accessors deprecated in UE 5.6.
 PRAGMA_DISABLE_DEPRECATION_WARNINGS
 #include "PhysicsEngine/BodySetup.h"
