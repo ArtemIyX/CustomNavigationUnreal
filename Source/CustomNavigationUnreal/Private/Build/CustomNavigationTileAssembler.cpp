@@ -24,13 +24,28 @@ FCustomNavRegionMeshPtr FCustomNavTileAssembler::Assemble(
 	check(Input.Grid != nullptr);
 	check(Input.Grid->IsValid());
 	const double StartSeconds = FPlatformTime::Seconds();
+	TArray<int32, TInlineAllocator<FCustomNavTileGrid::MaxTiles>> TileSizes;
+	TileSizes.Reserve(Input.Tiles.Num());
+	for (const FCustomNavTileCandidate& Candidate : Input.Tiles)
+	{
+		check(Candidate.Output.IsValid());
+		TileSizes.Add(Candidate.Output->DetourData.Num());
+	}
+	int32 DataSize = 0;
+	if (!FCustomNavDetourMesh::TryCalculateTileDataBytes(TileSizes, DataSize))
+	{
+		Diagnostics.Error(ECustomNavDiagnosticCode::TileAssemblyFailed, StageName,
+			FString::Printf(
+				TEXT("Combined Detour tile data exceeds the %d byte limit"), FCustomNavDetourMesh::MaxTileDataBytes));
+		return nullptr;
+	}
+
 	FCustomNavDetourMesh::FNavMeshPtr NavMesh = InitNavMesh(*Input.Grid, Diagnostics);
 	if (!NavMesh.IsValid())
 	{
 		return nullptr;
 	}
-	const int32 DataSize = AddTiles(*NavMesh, Input, Diagnostics);
-	if (DataSize == INDEX_NONE)
+	if (!AddTiles(*NavMesh, Input.Tiles, Diagnostics))
 	{
 		return nullptr;
 	}
@@ -87,24 +102,17 @@ FCustomNavDetourMesh::FNavMeshPtr FCustomNavTileAssembler::InitNavMesh(
 	return NavMesh;
 }
 
-int32 FCustomNavTileAssembler::AddTiles(
-	dtNavMesh& NavMesh, const FCustomNavTileAssemblyInput& Input, FCustomNavDiagnostics& Diagnostics)
+bool FCustomNavTileAssembler::AddTiles(
+	dtNavMesh& NavMesh, TConstArrayView<FCustomNavTileCandidate> Tiles, FCustomNavDiagnostics& Diagnostics)
 {
-	int32 DataSize = 0;
-	for (const FCustomNavTileCandidate& Candidate : Input.Tiles)
+	for (const FCustomNavTileCandidate& Candidate : Tiles)
 	{
-		check(Candidate.Output.IsValid());
-		if (Candidate.Output->IsEmpty())
+		if (!Candidate.Output->IsEmpty() && !AddTile(NavMesh, *Candidate.Output, Diagnostics))
 		{
-			continue;
+			return false;
 		}
-		if (!AddTile(NavMesh, *Candidate.Output, Diagnostics))
-		{
-			return INDEX_NONE;
-		}
-		DataSize += Candidate.Output->DetourData.Num();
 	}
-	return DataSize;
+	return true;
 }
 
 bool FCustomNavTileAssembler::AddTile(

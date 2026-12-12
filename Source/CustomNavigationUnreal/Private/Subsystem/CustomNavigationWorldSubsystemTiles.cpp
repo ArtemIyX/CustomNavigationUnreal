@@ -172,6 +172,10 @@ bool UCustomNavigationWorldSubsystem::FreezeTiles(const FCustomNavRegionKey& Key
 
 bool UCustomNavigationWorldSubsystem::StartFrozenTile(FRegionRecord& Record)
 {
+	if (DiscardObsoleteFrozenBatch(Record))
+	{
+		return false;
+	}
 	FCustomNavTileInput Input;
 	if (!Record.Tiles->TakeFrozenInput(Input))
 	{

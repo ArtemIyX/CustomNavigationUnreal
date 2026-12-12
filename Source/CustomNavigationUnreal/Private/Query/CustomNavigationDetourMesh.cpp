@@ -8,6 +8,25 @@ THIRD_PARTY_INCLUDES_END
 
 using namespace CustomNavRecast;
 
+bool FCustomNavDetourMesh::TryCalculateTileDataBytes(TConstArrayView<int32> TileSizes, int32& OutBytes)
+{
+	int64 TotalBytes = 0;
+	for (const int32 Size : TileSizes)
+	{
+		if (Size < 0)
+		{
+			return false;
+		}
+		TotalBytes += Size;
+		if (TotalBytes > MaxTileDataBytes)
+		{
+			return false;
+		}
+	}
+	OutBytes = static_cast<int32>(TotalBytes);
+	return true;
+}
+
 FCustomNavDetourMesh::FCustomNavDetourMesh(FNavMeshPtr&& InNavMesh, const FVector& InOrigin, const int32 InDataSize)
 	: NavMesh(MoveTemp(InNavMesh))
 	, Origin(InOrigin)

@@ -248,11 +248,18 @@ bool FCustomNavTileCurrentOnlyTransitionTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("A frozen tile is in flight"), Subsystem.IsBuildRunning());
 
+	constexpr double ReplacementDebounceSeconds = 1.0;
+	constexpr double ReplacementMaxLatencySeconds = 10.0;
 	FCustomNavSchedulingPolicy Policy;
 	Policy.bPublishStaleUnderChurn = false;
+	Policy.DebounceSeconds = ReplacementDebounceSeconds;
+	Policy.MaxLatencySeconds = ReplacementMaxLatencySeconds;
 	Subsystem.SetSchedulingPolicy(Policy);
 	const FCustomNavTileBuildListener Listener(Subsystem, Key);
+	const int32 JobsBeforeOptOut = Subsystem.GetLaunchedJobCount();
 	Simulation.Run(BatchSeconds, Edit);
+	TestEqual(TEXT("No obsolete tiles are dispatched after the in-flight tile completes"),
+		Subsystem.GetLaunchedJobCount(), JobsBeforeOptOut);
 	TestEqual(TEXT("No obsolete frozen batch publishes after opting out"), Listener.GetPublishedRevisions().Num(), 0);
 	TestTrue(TEXT("The previous publication is retained"), Subsystem.GetPublishedRegion(Key, true) == First);
 	const FCustomNavRegionStatus Pending = Subsystem.GetRegionStatus(Key);
@@ -267,6 +274,21 @@ bool FCustomNavTileCurrentOnlyTransitionTest::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("The replacement is the pending revision"), Current->Revision, Pending.DesiredRevision);
 	TestEqual(TEXT("Only the current revision published"), Listener.GetPublishedRevisions().Num(), 1);
+
+	Subsystem.SetSchedulingPolicy(FCustomNavSchedulingPolicy());
+	if (!TestTrue(TEXT("Another batch is frozen"), Simulation.RunUntilDiscarded(Edit, FCustomNavTileTestEnv::NumTiles)))
+	{
+		return false;
+	}
+	Env.RunJobs();
+	TestFalse(TEXT("No worker is active between frozen tiles"), Subsystem.IsBuildRunning());
+	Subsystem.SetSchedulingPolicy(Policy);
+	const int32 JobsBeforeNextTile = Subsystem.GetLaunchedJobCount();
+	Simulation.Run(BatchSeconds, Edit);
+	TestEqual(TEXT("Opting out between tiles does not dispatch the next frozen tile"), Subsystem.GetLaunchedJobCount(),
+		JobsBeforeNextTile);
+	TestTrue(TEXT("The last good publication is retained after opting out between tiles"),
+		Subsystem.GetPublishedRegion(Key, true) == Current);
 	return true;
 }
 

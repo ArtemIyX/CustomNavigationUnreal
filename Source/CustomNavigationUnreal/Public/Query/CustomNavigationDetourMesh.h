@@ -27,6 +27,12 @@ public:
 
 	using FNavMeshPtr = TUniquePtr<CustomNavRecast::dtNavMesh, FCustomNavDetourNavMeshDeleter>;
 
+	/** Byte ceiling for the region's serialized tiles, matching the size stored for memory accounting. */
+	static constexpr int32 MaxTileDataBytes = MAX_int32;
+
+	/** Validates the tile data budget without allocating bytes. Leaves OutBytes unchanged on failure. */
+	[[nodiscard]] static bool TryCalculateTileDataBytes(TConstArrayView<int32> TileSizes, int32& OutBytes);
+
 	/**
 	 * @param InNavMesh  Initialized navmesh that owns its tile data.
 	 * @param InOrigin   World position of the Recast frame origin the tiles were built in.

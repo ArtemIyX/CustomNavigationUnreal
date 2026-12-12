@@ -40,9 +40,8 @@ private:
 
 	[[nodiscard]] static FCustomNavDetourMesh::FNavMeshPtr InitNavMesh(
 		const FCustomNavTileGrid& Grid, FCustomNavDiagnostics& Diagnostics);
-	/** Installs the tiles; returns the total installed data size, or INDEX_NONE when Detour rejected a tile. */
-	[[nodiscard]] static int32 AddTiles(CustomNavRecast::dtNavMesh& NavMesh, const FCustomNavTileAssemblyInput& Input,
-		FCustomNavDiagnostics& Diagnostics);
+	[[nodiscard]] static bool AddTiles(CustomNavRecast::dtNavMesh& NavMesh,
+		TConstArrayView<FCustomNavTileCandidate> Tiles, FCustomNavDiagnostics& Diagnostics);
 	[[nodiscard]] static bool AddTile(
 		CustomNavRecast::dtNavMesh& NavMesh, const FCustomNavTileOutput& Tile, FCustomNavDiagnostics& Diagnostics);
 	static void ReserveMesh(const FCustomNavTileAssemblyInput& Input, FCustomNavRegionMesh& Mesh);

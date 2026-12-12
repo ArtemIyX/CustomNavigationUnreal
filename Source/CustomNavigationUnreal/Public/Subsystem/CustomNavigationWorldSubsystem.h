@@ -295,6 +295,8 @@ private:
 	void PublishTiles(FRegionRecord& Record);
 	void PublishTileMesh(
 		FRegionRecord& Record, const FCustomNavRegionMeshPtr& Mesh, FCustomNavDiagnostics&& Diagnostics);
+	/** In current-only mode, drops an obsolete frozen batch and leaves its dirty work queued. */
+	[[nodiscard]] bool DiscardObsoleteFrozenBatch(FRegionRecord& Record);
 	/** Queues the changes a frozen batch does not contain. Call before the batch ends. */
 	void RequeueLaterChanges(FRegionRecord& Record);
 	/** Discards the staged batch and reports the failed tile. May broadcast: Record must not be used afterwards. */

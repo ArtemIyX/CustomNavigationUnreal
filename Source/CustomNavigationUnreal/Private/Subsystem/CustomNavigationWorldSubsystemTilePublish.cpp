@@ -22,7 +22,7 @@ void UCustomNavigationWorldSubsystem::OnTileBuildCompleted(FRegionRecord& Record
 						 && Token.OriginGeneration == OriginGeneration
 						 && Token.InputGeneration == Record.InputGeneration
 						 && Record.Tiles->IsCurrent(Token.TileCoord, Token.DesiredRevision);
-	if (!bIsCurrent || Result.Status == ECustomNavBuildStatus::Cancelled)
+	if (!bIsCurrent || Result.Status == ECustomNavBuildStatus::Cancelled || DiscardObsoleteFrozenBatch(Record))
 	{
 		++Record.DiscardedCompletions;
 		UE_LOG(LogCustomNavigation, Verbose, TEXT("Discard %s: tile changed or region rebuilt"), *Token.ToString());
@@ -81,18 +81,15 @@ void UCustomNavigationWorldSubsystem::AdvanceTiles(FRegionRecord& Record)
 
 void UCustomNavigationWorldSubsystem::PublishTiles(FRegionRecord& Record)
 {
-	FCustomNavTiledRegion& Tiles = *Record.Tiles;
-	const uint64 BatchRevision = Tiles.GetBatchRevision(Record.DesiredRevision);
-	if (!Policy.bPublishStaleUnderChurn && BatchRevision != Record.DesiredRevision)
+	if (DiscardObsoleteFrozenBatch(Record))
 	{
-		RequeueLaterChanges(Record);
-		Tiles.DiscardBatch();
 		return;
 	}
 
+	FCustomNavTiledRegion& Tiles = *Record.Tiles;
 	FCustomNavTileAssemblyInput Input;
 	Input.Key = Record.Key;
-	Input.Revision = BatchRevision;
+	Input.Revision = Tiles.GetBatchRevision(Record.DesiredRevision);
 	Input.Grid = &Tiles.GetGrid();
 	Input.Tiles = Tiles.ComposeCandidates();
 	FCustomNavDiagnostics Diagnostics = FCustomNavTiledRegion::GatherDiagnostics(Input.Tiles);
@@ -162,6 +159,18 @@ void UCustomNavigationWorldSubsystem::PublishTileMesh(
 	{
 		EnsureTicker();
 	}
+}
+
+bool UCustomNavigationWorldSubsystem::DiscardObsoleteFrozenBatch(FRegionRecord& Record)
+{
+	FCustomNavTiledRegion& Tiles = *Record.Tiles;
+	if (Policy.bPublishStaleUnderChurn || Tiles.GetBatchRevision(Record.DesiredRevision) == Record.DesiredRevision)
+	{
+		return false;
+	}
+	RequeueLaterChanges(Record);
+	Tiles.DiscardBatch();
+	return true;
 }
 
 void UCustomNavigationWorldSubsystem::RequeueLaterChanges(FRegionRecord& Record)
