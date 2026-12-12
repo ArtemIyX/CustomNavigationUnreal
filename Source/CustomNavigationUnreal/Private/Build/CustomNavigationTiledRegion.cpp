@@ -9,12 +9,9 @@ void FCustomNavTiledRegion::Reset(
 {
 	GridDiagnostics = FCustomNavDiagnostics();
 	Grid = FCustomNavTileGrid::Make(RegionBounds, Settings, GridDiagnostics);
-	Staged.Empty();
 	Cache.Empty();
 	Dirty.Empty();
-	Interrupted.Empty();
-	Frozen.Reset();
-	RejectedFreezeBudget = 0;
+	DiscardBatch();
 	MarkDirty(Grid.GetAllTiles(), Revision);
 }
 
@@ -146,6 +143,18 @@ void FCustomNavTiledRegion::Freeze(FCustomNavFrozenTileBatch&& Batch)
 	}
 }
 
+void FCustomNavTiledRegion::RejectFreezeBudget(uint64 BudgetBytes)
+{
+	RejectedFreezeBudget = BudgetBytes;
+	RejectedFreezeTileCount = Dirty.Num() - Staged.Num();
+}
+
+bool FCustomNavTiledRegion::CanFreezeWithinBudget(uint64 BudgetBytes) const
+{
+	const int32 UnbuiltTileCount = Dirty.Num() - Staged.Num();
+	return BudgetBytes > 0 && (BudgetBytes > RejectedFreezeBudget || UnbuiltTileCount < RejectedFreezeTileCount);
+}
+
 bool FCustomNavTiledRegion::TakeFrozenInput(FCustomNavTileInput& OutInput)
 {
 	check(Frozen.IsSet());
@@ -185,6 +194,7 @@ void FCustomNavTiledRegion::DiscardBatch()
 	Interrupted.Empty();
 	Frozen.Reset();
 	RejectedFreezeBudget = 0;
+	RejectedFreezeTileCount = 0;
 }
 
 TArray<FCustomNavTileCandidate> FCustomNavTiledRegion::ComposeCandidates() const

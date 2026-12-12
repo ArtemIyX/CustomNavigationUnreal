@@ -377,6 +377,17 @@ bool FCustomNavTileFrozenSnapshotBudgetTest::RunTest(const FString& Parameters)
 	const FCustomNavTileChurnReport Churning = Simulation.Run(ChurnSeconds, Edit);
 	TestEqual(TEXT("An over-budget stale batch does not publish under churn"), Churning.NumPublished, 0);
 	TestTrue(TEXT("Incremental tile jobs still run under churn"), Churning.NumJobs > 0);
+
+	FCustomNavTileChurnEdit LocalEdit = Edit;
+	const FVector TileCenter = FCustomNavTileTestEnv::GetTileCenter(Center, FIntPoint::ZeroValue);
+	LocalEdit.Bounds = FBox::BuildAABB(TileCenter, FVector(EditHalfSize));
+	TestEqual(TEXT("The local edit affects one tile"), Grid.FindTilesOverlapping(LocalEdit.Bounds).Num(), 1);
+	const double LocalChurnSeconds = Policy.MaxLatencySeconds * FCustomNavTileTestEnv::NumTiles + QuietSeconds;
+	const FCustomNavTileChurnReport LocalChurning = Simulation.Run(LocalChurnSeconds, LocalEdit);
+	TestTrue(TEXT("Stale publication resumes at the same budget when only one tile keeps changing"),
+		LocalChurning.NumPublished > 0);
+	TestFalse(TEXT("Current-only lookup still hides stale builds"), Subsystem.GetPublishedRegion(Key).IsValid());
+
 	Simulation.RunQuiet(QuietSeconds);
 	const FCustomNavRegionMeshPtr Current = Subsystem.GetPublishedRegion(Key);
 	TestTrue(TEXT("A current mesh publishes once incremental work can finish"),
