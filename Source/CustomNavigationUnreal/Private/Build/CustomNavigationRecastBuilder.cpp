@@ -2,6 +2,7 @@
 
 #include "Build/CustomNavigationRecastBuilder.h"
 #include "Build/CustomNavigationSolidTopMarker.h"
+#include "Build/CustomNavigationTilePortalFilter.h"
 #include "Data/Struct/CustomNavigationVolumeMarkRange.h"
 #include "Query/CustomNavigationDetourMesh.h"
 #include "Build/CustomNavigationDetourMeshBuilder.h"
@@ -562,6 +563,10 @@ FCustomNavBuildResult FCustomNavRecastBuilder::Build(const FCustomNavBuildSnapsh
 		if (!rcBuildPolyMesh(&Ctx, *Cset, S.MaxVertsPerPoly, *PMesh))
 		{
 			return StageFailed(StagePolyMesh, TEXT("rcBuildPolyMesh failed"));
+		}
+		if (Snapshot.Token.IsTile())
+		{
+			FCustomNavTilePortalFilter(*Chf, *PMesh).CloseBlockedPortals();
 		}
 	}
 	Cset.Reset();

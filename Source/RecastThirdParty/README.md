@@ -14,6 +14,13 @@ The intended reference is v1.6.0, but the current files are **not an exact copy 
 
 The headers add `RECASTTHIRDPARTY_API` annotations to expose declarations through the Unreal module. Every header and source file is wrapped in `namespace CustomNavRecast` (macros `CUSTOMNAV_RECAST_BEGIN` / `CUSTOMNAV_RECAST_END` from `Public/RecastThirdPartyNamespace.h`), with includes moved above the namespace; the placement `operator new` / `operator delete` in `RecastAlloc.h` stay global and take `CustomNavRecast::rcNewTag`. This keeps the symbols apart from the engine's `Navmesh` copy in monolithic builds. Reapply it after an update. Source files also have changes such as include ordering. The altered files have not yet been fully audited or individually marked; compare them against the reference before replacing or redistributing them, and preserve the upstream copyright and license notices.
 
+Changes to how Detour links neighbouring tiles, marked with `CustomNavigation:` comments in the source (reapply them after an update; `CustomNavigation.Tiles.Seam*` and `CustomNavigation.Workflow.Detour.LinkPool` cover them):
+
+- `dtNavMesh::findConnectingPolys` is resumable and `connectExtLinks` calls it until the neighbour has no polygons left. Upstream stops at four neighbours per edge.
+- `dtCreateNavMeshData` reserves one link per cell of a portal edge, at least two. Upstream reserves two per edge.
+- `dtNavMesh::addTile` returns `DT_SUCCESS | DT_BUFFER_TOO_SMALL` when links are missing because a tile ran out of them. Upstream drops them silently.
+- `getPortalClimb` caps the height tolerance between two portals at half the agent height, but never below the climb itself. Upstream always accepts twice the climb, which can join two storeys.
+
 The module is a regular Unreal runtime module. UBT compiles the implementation files under `Private/Recast` and `Private/Detour`; no separate CMake build is required. Unity builds are disabled for this module. `NavigationTests` contains the `CustomNavigation.API` editor automation smoke test.
 
 ## Updating

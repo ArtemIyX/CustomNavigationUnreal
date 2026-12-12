@@ -625,10 +625,12 @@ private:
 	int getNeighbourTilesAt(const int x, const int y, const int side,
 							dtMeshTile** tiles, const int maxTiles) const;
 	
-	/// Returns all polygons in neighbour tile based on portal defined by the segment.
+	/// Returns polygons in neighbour tile based on portal defined by the segment.
+	/// CustomNavigation: resumable, upstream drops every polygon past maxcon. The search starts at nextPoly and leaves
+	/// it at the first polygon not yet tested, or at polyCount when there are no more.
 	int findConnectingPolys(const float* va, const float* vb,
 							const dtMeshTile* tile, int side,
-							dtPolyRef* con, float* conarea, int maxcon) const;
+							dtPolyRef* con, float* conarea, int maxcon, int& nextPoly) const;
 	
 	/// Builds internal polygons links for a tile.
 	void connectIntLinks(dtMeshTile* tile);
@@ -636,7 +638,11 @@ private:
 	void baseOffMeshLinks(dtMeshTile* tile);
 
 	/// Builds external polygon links for a tile.
-	void connectExtLinks(dtMeshTile* tile, dtMeshTile* target, int side);
+	/// CustomNavigation: returns false when the tile ran out of links, so some connections are missing.
+	bool connectExtLinks(dtMeshTile* tile, dtMeshTile* target, int side);
+	/// CustomNavigation: links one portal edge to a polygon of another tile. area is the overlap (min, max).
+	/// Returns false when the tile has no free link. (Moved out of connectExtLinks.)
+	bool addExtLink(dtMeshTile* tile, dtPoly* poly, int edge, dtPolyRef ref, const float* area);
 	/// Builds external polygon links for a tile.
 	void connectExtOffMeshLinks(dtMeshTile* tile, dtMeshTile* target, int side);
 	

@@ -75,17 +75,7 @@ double FCustomNavTileBaseline::MeasureRoute(const FCustomNavRegionKey& Key) cons
 		Key, FCustomNavPathTestEnv::GetDefaultSceneStart(Center), FCustomNavPathTestEnv::GetDefaultSceneGoal(Center));
 	const FCustomNavPathResult Result = Env.GetSubsystem().FindPath(Request);
 	FCustomNavPathTestChecks::TestCompleteRoute(Test, Key.ToString(), Result, Request);
-	return ComputeLength(Result.Waypoints);
-}
-
-double FCustomNavTileBaseline::ComputeLength(const TArray<FVector>& Waypoints)
-{
-	double Length = 0.0;
-	for (int32 Index = 1; Index < Waypoints.Num(); ++Index)
-	{
-		Length += FVector::Dist(Waypoints[Index - 1], Waypoints[Index]);
-	}
-	return Length;
+	return FCustomNavPathTestChecks::ComputeLength(Result.Waypoints);
 }
 
 FString FCustomNavTileBaseline::FormatStages(const FCustomNavRegionMesh& Mesh)

@@ -67,6 +67,15 @@ inline bool overlapSlabs(const float* amin, const float* amax,
 	return false;
 }
 
+// CustomNavigation: climb to pass to overlapSlabs, which accepts edges up to twice as far apart. Portal edges only follow
+// uneven ground roughly, so they need that margin, but with a large climb it reaches from one storey to the next. Half the
+// agent height keeps storeys apart; edges within the climb itself are always accepted.
+static float getPortalClimb(const dtMeshHeader* header)
+{
+	const float storeyClimb = dtMin(header->walkableClimb, header->walkableHeight * 0.25f);
+	return dtMax(header->walkableClimb * 0.5f, storeyClimb);
+}
+
 static float getSlabCoord(const float* va, const int side)
 {
 	if (side == 0 || side == 4)
@@ -307,10 +316,11 @@ const dtNavMeshParams* dtNavMesh::getParams() const
 //////////////////////////////////////////////////////////////////////////////////////////
 int dtNavMesh::findConnectingPolys(const float* va, const float* vb,
 								   const dtMeshTile* tile, int side,
-								   dtPolyRef* con, float* conarea, int maxcon) const
+								   dtPolyRef* con, float* conarea, int maxcon, int& nextPoly) const
 {
 	if (!tile) return 0;
 	
+	const float portalClimb = getPortalClimb(tile->header);
 	float amin[2], amax[2];
 	calcSlabEndPoints(va, vb, amin, amax, side);
 	const float apos = getSlabCoord(va, side);
@@ -322,9 +332,9 @@ int dtNavMesh::findConnectingPolys(const float* va, const float* vb,
 	
 	dtPolyRef base = getPolyRefBase(tile);
 	
-	for (int i = 0; i < tile->header->polyCount; ++i)
+	for (; nextPoly < tile->header->polyCount && n < maxcon; ++nextPoly)
 	{
-		dtPoly* poly = &tile->polys[i];
+		dtPoly* poly = &tile->polys[nextPoly];
 		const int nv = poly->vertCount;
 		for (int j = 0; j < nv; ++j)
 		{
@@ -342,16 +352,13 @@ int dtNavMesh::findConnectingPolys(const float* va, const float* vb,
 			// Check if the segments touch.
 			calcSlabEndPoints(vc, vd, bmin, bmax, side);
 			
-			if (!overlapSlabs(amin,amax, bmin,bmax, 0.01f, tile->header->walkableClimb)) continue;
+			if (!overlapSlabs(amin,amax, bmin,bmax, 0.01f, portalClimb)) continue;
 			
 			// Add return value.
-			if (n < maxcon)
-			{
-				conarea[n*2+0] = dtMax(amin[0], bmin[0]);
-				conarea[n*2+1] = dtMin(amax[0], bmax[0]);
-				con[n] = base | (dtPolyRef)i;
-				n++;
-			}
+			conarea[n*2+0] = dtMax(amin[0], bmin[0]);
+			conarea[n*2+1] = dtMin(amax[0], bmax[0]);
+			con[n] = base | (dtPolyRef)nextPoly;
+			n++;
 			break;
 		}
 	}
@@ -392,10 +399,11 @@ void dtNavMesh::unconnectLinks(dtMeshTile* tile, dtMeshTile* target)
 	}
 }
 
-void dtNavMesh::connectExtLinks(dtMeshTile* tile, dtMeshTile* target, int side)
+bool dtNavMesh::connectExtLinks(dtMeshTile* tile, dtMeshTile* target, int side)
 {
-	if (!tile) return;
+	if (!tile || !target) return true;
 	
+	bool isComplete = true;
 	// Connect border links.
 	for (int i = 0; i < tile->header->polyCount; ++i)
 	{
@@ -420,43 +428,57 @@ void dtNavMesh::connectExtLinks(dtMeshTile* tile, dtMeshTile* target, int side)
 			const float* vb = &tile->verts[poly->verts[(j+1) % nv]*3];
 			dtPolyRef nei[4];
 			float neia[4*2];
-			int nnei = findConnectingPolys(va,vb, target, dtOppositeTile(dir), nei,neia,4);
-			for (int k = 0; k < nnei; ++k)
+			int nextPoly = 0;
+			while (nextPoly < target->header->polyCount)
 			{
-				unsigned int idx = allocLink(tile);
-				if (idx != DT_NULL_LINK)
+				const int nnei = findConnectingPolys(va,vb, target, dtOppositeTile(dir), nei,neia,4, nextPoly);
+				for (int k = 0; k < nnei; ++k)
 				{
-					dtLink* link = &tile->links[idx];
-					link->ref = nei[k];
-					link->edge = (unsigned char)j;
-					link->side = (unsigned char)dir;
-					
-					link->next = poly->firstLink;
-					poly->firstLink = idx;
-
-					// Compress portal limits to a byte value.
-					if (dir == 0 || dir == 4)
-					{
-						float tmin = (neia[k*2+0]-va[2]) / (vb[2]-va[2]);
-						float tmax = (neia[k*2+1]-va[2]) / (vb[2]-va[2]);
-						if (tmin > tmax)
-							dtSwap(tmin,tmax);
-						link->bmin = (unsigned char)roundf(dtClamp(tmin, 0.0f, 1.0f)*255.0f);
-						link->bmax = (unsigned char)roundf(dtClamp(tmax, 0.0f, 1.0f)*255.0f);
-					}
-					else if (dir == 2 || dir == 6)
-					{
-						float tmin = (neia[k*2+0]-va[0]) / (vb[0]-va[0]);
-						float tmax = (neia[k*2+1]-va[0]) / (vb[0]-va[0]);
-						if (tmin > tmax)
-							dtSwap(tmin,tmax);
-						link->bmin = (unsigned char)roundf(dtClamp(tmin, 0.0f, 1.0f)*255.0f);
-						link->bmax = (unsigned char)roundf(dtClamp(tmax, 0.0f, 1.0f)*255.0f);
-					}
+					isComplete &= addExtLink(tile, poly, j, nei[k], &neia[k*2]);
 				}
 			}
 		}
 	}
+	return isComplete;
+}
+
+bool dtNavMesh::addExtLink(dtMeshTile* tile, dtPoly* poly, int edge, dtPolyRef ref, const float* area)
+{
+	const unsigned int idx = allocLink(tile);
+	if (idx == DT_NULL_LINK)
+		return false;
+
+	const int dir = (int)(poly->neis[edge] & 0xff);
+	const float* va = &tile->verts[poly->verts[edge]*3];
+	const float* vb = &tile->verts[poly->verts[(edge+1) % poly->vertCount]*3];
+	dtLink* link = &tile->links[idx];
+	link->ref = ref;
+	link->edge = (unsigned char)edge;
+	link->side = (unsigned char)dir;
+
+	link->next = poly->firstLink;
+	poly->firstLink = idx;
+
+	// Compress portal limits to a byte value.
+	if (dir == 0 || dir == 4)
+	{
+		float tmin = (area[0]-va[2]) / (vb[2]-va[2]);
+		float tmax = (area[1]-va[2]) / (vb[2]-va[2]);
+		if (tmin > tmax)
+			dtSwap(tmin,tmax);
+		link->bmin = (unsigned char)roundf(dtClamp(tmin, 0.0f, 1.0f)*255.0f);
+		link->bmax = (unsigned char)roundf(dtClamp(tmax, 0.0f, 1.0f)*255.0f);
+	}
+	else if (dir == 2 || dir == 6)
+	{
+		float tmin = (area[0]-va[0]) / (vb[0]-va[0]);
+		float tmax = (area[1]-va[0]) / (vb[0]-va[0]);
+		if (tmin > tmax)
+			dtSwap(tmin,tmax);
+		link->bmin = (unsigned char)roundf(dtClamp(tmin, 0.0f, 1.0f)*255.0f);
+		link->bmax = (unsigned char)roundf(dtClamp(tmax, 0.0f, 1.0f)*255.0f);
+	}
+	return true;
 }
 
 void dtNavMesh::connectExtOffMeshLinks(dtMeshTile* tile, dtMeshTile* target, int side)
@@ -904,6 +926,9 @@ int dtNavMesh::queryPolygonsInTile(const dtMeshTile* tile, const float* qmin, co
 /// The add operation will fail if the data is in the wrong format, the allocated tile
 /// space is full, or there is a tile already at the specified reference.
 ///
+/// CustomNavigation: returns #DT_SUCCESS | #DT_BUFFER_TOO_SMALL when the tile is installed, but it or a neighbour had
+/// too few links for all connections between them. Upstream drops those connections silently.
+///
 /// The lastRef parameter is used to restore a tile with the same tile
 /// reference it had previously used.  In this case the #dtPolyRef's for the
 /// tile will be restored to the same values they were before the tile was 
@@ -1031,6 +1056,7 @@ dtStatus dtNavMesh::addTile(unsigned char* data, int dataSize, int flags,
 	static const int MAX_NEIS = 32;
 	dtMeshTile* neis[MAX_NEIS];
 	int nneis;
+	bool isComplete = true;
 	
 	// Connect with layers in current tile.
 	nneis = getTilesAt(header->x, header->y, neis, MAX_NEIS);
@@ -1039,8 +1065,8 @@ dtStatus dtNavMesh::addTile(unsigned char* data, int dataSize, int flags,
 		if (neis[j] == tile)
 			continue;
 	
-		connectExtLinks(tile, neis[j], -1);
-		connectExtLinks(neis[j], tile, -1);
+		isComplete &= connectExtLinks(tile, neis[j], -1);
+		isComplete &= connectExtLinks(neis[j], tile, -1);
 		connectExtOffMeshLinks(tile, neis[j], -1);
 		connectExtOffMeshLinks(neis[j], tile, -1);
 	}
@@ -1051,8 +1077,8 @@ dtStatus dtNavMesh::addTile(unsigned char* data, int dataSize, int flags,
 		nneis = getNeighbourTilesAt(header->x, header->y, i, neis, MAX_NEIS);
 		for (int j = 0; j < nneis; ++j)
 		{
-			connectExtLinks(tile, neis[j], i);
-			connectExtLinks(neis[j], tile, dtOppositeTile(i));
+			isComplete &= connectExtLinks(tile, neis[j], i);
+			isComplete &= connectExtLinks(neis[j], tile, dtOppositeTile(i));
 			connectExtOffMeshLinks(tile, neis[j], i);
 			connectExtOffMeshLinks(neis[j], tile, dtOppositeTile(i));
 		}
@@ -1061,7 +1087,7 @@ dtStatus dtNavMesh::addTile(unsigned char* data, int dataSize, int flags,
 	if (result)
 		*result = getTileRef(tile);
 	
-	return DT_SUCCESS;
+	return isComplete ? DT_SUCCESS : (DT_SUCCESS | DT_BUFFER_TOO_SMALL);
 }
 
 const dtMeshTile* dtNavMesh::getTileAt(const int x, const int y, const int layer) const

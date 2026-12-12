@@ -55,6 +55,8 @@ public:
 	/** Requests the region around Center and builds until it is published. Reports failures to the test. */
 	[[nodiscard]] FCustomNavRegionMeshPtr BuildRegion(
 		const FCustomNavRegionKey& Key, const FVector& Center, bool bTiled = true) const;
+	/** Same for a region with its own bounds or settings. */
+	[[nodiscard]] FCustomNavRegionMeshPtr BuildRegion(const FCustomNavRegionRequest& Request) const;
 	/** Launches due builds, runs them and publishes their results until nothing is pending or running. */
 	FCustomNavTileBuildTimes BuildUntilIdle() const;
 	/** One scheduler pass: collects and launches at most one tile. */
@@ -68,6 +70,8 @@ public:
 	FBox AddObstacle(const FVector& Center, const FVector2D& HalfExtent) const;
 
 	[[nodiscard]] static FCustomNavBuildSettings MakeSettings(bool bTiled);
+	[[nodiscard]] static FCustomNavRegionRequest MakeRegionRequest(
+		const FCustomNavRegionKey& Key, const FVector& Center, bool bTiled);
 	[[nodiscard]] static FBox MakeRegionBounds(const FVector& Center);
 	/** Core bounds of a tile of the region around Center. */
 	[[nodiscard]] static FBox GetTileBounds(const FVector& Center, const FIntPoint& Coord);

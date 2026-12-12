@@ -56,4 +56,6 @@ enum class ECustomNavDiagnosticCode : uint8
 	TileBuildFailed,
 	/** Tiled build: Detour rejected a tile while the candidate navmesh was assembled. */
 	TileAssemblyFailed,
+	/** Tiled build: a tile ran out of links to its neighbours, so some crossings are missing from the published mesh. */
+	TileLinksMissing,
 };

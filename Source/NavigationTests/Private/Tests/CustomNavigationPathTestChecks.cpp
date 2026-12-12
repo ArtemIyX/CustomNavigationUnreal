@@ -26,6 +26,16 @@ bool FCustomNavPathTestChecks::IsNearXY(const FVector& Actual, const FVector& Ex
 	return FVector2D(Actual).Equals(FVector2D(Expected), EndpointToleranceXY);
 }
 
+double FCustomNavPathTestChecks::ComputeLength(const TArray<FVector>& Waypoints)
+{
+	double Length = 0.0;
+	for (int32 Index = 1; Index < Waypoints.Num(); ++Index)
+	{
+		Length += FVector::Dist(Waypoints[Index - 1], Waypoints[Index]);
+	}
+	return Length;
+}
+
 void FCustomNavPathTestChecks::TestFailure(
 	FAutomationTestBase& Test, const FString& What, const FCustomNavPathResult& Result, ECustomNavPathStatus Expected)
 {

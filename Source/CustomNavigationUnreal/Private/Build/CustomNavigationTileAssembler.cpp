@@ -137,6 +137,13 @@ bool FCustomNavTileAssembler::AddTile(
 	}
 	// Installed with DT_TILE_FREE_DATA: the navmesh frees the copy from now on.
 	static_cast<void>(Data.Release());
+	if (dtStatusDetail(Status, DT_BUFFER_TOO_SMALL))
+	{
+		Diagnostics.Warning(ECustomNavDiagnosticCode::TileLinksMissing, StageName,
+			FString::Printf(TEXT("Tile (%d, %d): not enough links for every connection to its neighbours; routes may "
+								 "avoid some crossings"),
+				Tile.Coord.X, Tile.Coord.Y));
+	}
 	return true;
 }
 

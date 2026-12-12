@@ -41,24 +41,26 @@ UWorld* FCustomNavTileTestEnv::GetWorld() const
 uint64 FCustomNavTileTestEnv::RequestRegion(
 	const FCustomNavRegionKey& Key, const FVector& Center, const bool bTiled) const
 {
-	FCustomNavRegionRequest Request;
-	Request.Key = Key;
-	Request.WorldBounds = MakeRegionBounds(Center);
-	Request.Settings = MakeSettings(bTiled);
-	return GetSubsystem().RequestRegionBuild(Request);
+	return GetSubsystem().RequestRegionBuild(MakeRegionRequest(Key, Center, bTiled));
 }
 
 FCustomNavRegionMeshPtr FCustomNavTileTestEnv::BuildRegion(
 	const FCustomNavRegionKey& Key, const FVector& Center, const bool bTiled) const
 {
-	const uint64 Revision = RequestRegion(Key, Center, bTiled);
-	if (!Test.TestTrue(FString::Printf(TEXT("%s: request accepted"), *Key.ToString()), Revision > 0))
+	return BuildRegion(MakeRegionRequest(Key, Center, bTiled));
+}
+
+FCustomNavRegionMeshPtr FCustomNavTileTestEnv::BuildRegion(const FCustomNavRegionRequest& Request) const
+{
+	const FString Name = Request.Key.ToString();
+	const uint64 Revision = GetSubsystem().RequestRegionBuild(Request);
+	if (!Test.TestTrue(FString::Printf(TEXT("%s: request accepted"), *Name), Revision > 0))
 	{
 		return nullptr;
 	}
 	BuildUntilIdle();
-	const FCustomNavRegionMeshPtr Mesh = GetSubsystem().GetPublishedRegion(Key);
-	Test.TestTrue(FString::Printf(TEXT("%s: published"), *Key.ToString()), Mesh.IsValid());
+	const FCustomNavRegionMeshPtr Mesh = GetSubsystem().GetPublishedRegion(Request.Key);
+	Test.TestTrue(FString::Printf(TEXT("%s: published"), *Name), Mesh.IsValid());
 	return Mesh;
 }
 
@@ -112,6 +114,16 @@ FCustomNavBuildSettings FCustomNavTileTestEnv::MakeSettings(const bool bTiled)
 	Settings.bBuildTiles = bTiled;
 	Settings.TileSizeCells = TileSizeCells;
 	return Settings;
+}
+
+FCustomNavRegionRequest FCustomNavTileTestEnv::MakeRegionRequest(
+	const FCustomNavRegionKey& Key, const FVector& Center, const bool bTiled)
+{
+	FCustomNavRegionRequest Request;
+	Request.Key = Key;
+	Request.WorldBounds = MakeRegionBounds(Center);
+	Request.Settings = MakeSettings(bTiled);
+	return Request;
 }
 
 FBox FCustomNavTileTestEnv::MakeRegionBounds(const FVector& Center)

@@ -254,6 +254,19 @@ static unsigned char classifyOffMeshPoint(const float* pt, const float* bmin, co
 	return 0xff;	
 }
 
+// CustomNavigation: links to reserve for a portal edge on top of its own. Upstream reserves two, but every cell of the edge
+// can border a different polygon, and how many there are is only known when the neighbour tile is added.
+static int getPortalLinkCount(const dtNavMeshCreateParams* params, const unsigned short* poly, const int edge)
+{
+	static const int MIN_PORTAL_LINKS = 2;
+	const int nextEdge = (edge+1 >= params->nvp || poly[edge+1] == MESH_NULL_IDX) ? 0 : edge+1;
+	const unsigned short* va = &params->verts[poly[edge]*3];
+	const unsigned short* vb = &params->verts[poly[nextEdge]*3];
+	const int lengthX = dtAbs((int)va[0] - (int)vb[0]);
+	const int lengthZ = dtAbs((int)va[2] - (int)vb[2]);
+	return dtMax(MIN_PORTAL_LINKS, dtMax(lengthX, lengthZ));
+}
+
 // TODO: Better error handling.
 
 /// @par
@@ -352,7 +365,7 @@ bool dtCreateNavMeshData(dtNavMeshCreateParams* params, unsigned char** outData,
 	
 	// Find portal edges which are at tile borders.
 	int edgeCount = 0;
-	int portalCount = 0;
+	int portalLinkCount = 0;
 	for (int i = 0; i < params->polyCount; ++i)
 	{
 		const unsigned short* p = &params->polys[i*2*nvp];
@@ -365,12 +378,12 @@ bool dtCreateNavMeshData(dtNavMeshCreateParams* params, unsigned char** outData,
 			{
 				unsigned short dir = p[nvp+j] & 0xf;
 				if (dir != 0xf)
-					portalCount++;
+					portalLinkCount += getPortalLinkCount(params, p, j);
 			}
 		}
 	}
 
-	const int maxLinkCount = edgeCount + portalCount*2 + offMeshConLinkCount*2;
+	const int maxLinkCount = edgeCount + portalLinkCount + offMeshConLinkCount*2;
 	
 	// Find unique detail vertices.
 	int uniqueDetailVertCount = 0;

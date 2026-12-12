@@ -32,7 +32,6 @@ public:
 
 private:
 	[[nodiscard]] double MeasureRoute(const FCustomNavRegionKey& Key) const;
-	[[nodiscard]] static double ComputeLength(const TArray<FVector>& Waypoints);
 	[[nodiscard]] static FString FormatStages(const FCustomNavRegionMesh& Mesh);
 	[[nodiscard]] static FString FormatRebuiltTiles(const FCustomNavRegionMesh& Mesh);
 
