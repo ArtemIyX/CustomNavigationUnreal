@@ -19,6 +19,10 @@ struct FCustomNavRegionBuildRequest
 	 * name the same frame. A region submitted in another frame replaces the old one and ends its outstanding work.
 	 */
 	uint64 CoordinateFrame = 0;
-	/** All geometry of the region. The runtime shares the chunks, so they must not change after the submission. */
+	/**
+	 * All geometry of the region. The runtime shares the chunks, so they must never change after the submission, not even
+	 * once the build ended: a later update that passes the same chunk relies on what was read before. Changed geometry
+	 * needs a new chunk.
+	 */
 	TArray<FCustomNavGeometryChunkPtr> Geometry;
 };

@@ -31,7 +31,9 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRuntimeConfig
 	int32 MaxBuildRequests = DefaultMaxBuildRequests;
 	/**
 	 * Geometry held for unfinished builds [bytes]. Every submission counts its chunks in full, also when it shares them
-	 * with another one. An update needs room next to the geometry of the build it replaces.
+	 * with another one. An update needs room next to the geometry of the build it replaces. A build that was cancelled or
+	 * replaced while the builder worked on it counts until the builder stops reading its geometry, which can be after its
+	 * result was collected.
 	 */
 	FByteCount MaxGeometryBytes = DefaultMaxGeometryBytes;
 	/** Regions that exist at the same time. Each keeps its published mesh and the tile data needed to rebuild a part. */

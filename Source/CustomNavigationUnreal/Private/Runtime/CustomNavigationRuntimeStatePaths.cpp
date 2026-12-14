@@ -32,8 +32,19 @@ void FCustomNavRuntimeState::CollectPaths(
 	TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavPathCompletion>& OutCompletions)
 {
 	int32 NumPending = 0;
+	for (int32 First = 0; First < InOutHandles.Num(); First += CollectBlockSize)
+	{
+		CollectPathBlock(First, InOutHandles, NumPending, OutCompletions);
+	}
+	InOutHandles.SetNum(NumPending, EAllowShrinking::No);
+}
+
+void FCustomNavRuntimeState::CollectPathBlock(const int32 First, TArray<FCustomNavRequestHandle>& InOutHandles,
+	int32& InOutNumPending, TArray<FCustomNavPathCompletion>& OutCompletions)
+{
+	const int32 End = First + FMath::Min(CollectBlockSize, InOutHandles.Num() - First);
 	const FScopeLock ScopeLock(&Lock);
-	for (int32 Index = 0; Index < InOutHandles.Num(); ++Index)
+	for (int32 Index = First; Index < End; ++Index)
 	{
 		const FCustomNavRequestHandle Handle = InOutHandles[Index];
 		const FCustomNavPathRecord* const Record = Paths.Find(Handle.Id);
@@ -46,10 +57,9 @@ void FCustomNavRuntimeState::CollectPaths(
 			OutCompletions.Add(TakePath(Handle));
 			continue;
 		}
-		InOutHandles[NumPending] = Handle;
-		++NumPending;
+		InOutHandles[InOutNumPending] = Handle;
+		++InOutNumPending;
 	}
-	InOutHandles.SetNum(NumPending, EAllowShrinking::No);
 }
 
 FCustomNavPathCompletion FCustomNavRuntimeState::TakePath(const FCustomNavRequestHandle& Handle)

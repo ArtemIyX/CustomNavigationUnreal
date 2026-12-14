@@ -59,13 +59,17 @@ bool FCustomNavBuildRequestValidator::ValidateDirtyBounds(
 	}
 	for (int32 Index = 0; Index < DirtyBounds.Num(); ++Index)
 	{
-		const FBox& Bounds = DirtyBounds[Index];
-		if (!Bounds.IsValid || Bounds.ContainsNaN())
+		if (!IsUsableBox(DirtyBounds[Index]))
 		{
 			Diagnostics.Error(ECustomNavDiagnosticCode::InvalidSubmission, StageName,
-				FString::Printf(TEXT("Dirty bounds %d are unset or not finite"), Index));
+				FString::Printf(TEXT("Dirty bounds %d are unset, inverted or not finite"), Index));
 			return false;
 		}
 	}
 	return true;
+}
+
+bool FCustomNavBuildRequestValidator::IsUsableBox(const FBox& Box)
+{
+	return Box.IsValid && !Box.ContainsNaN() && Box.GetSize().GetMin() >= 0.0;
 }

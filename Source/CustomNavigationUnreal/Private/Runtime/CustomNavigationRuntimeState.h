@@ -27,7 +27,8 @@ struct FCustomNavRuntimeConfig;
 
 /**
  * Everything the callers of FCustomNavRuntime and its two workers share, behind one lock. The lock is only held to move
- * requests, results and pointers: validation, baking, assembly, searches and freeing large data happen outside it.
+ * requests, results and pointers and to look up the tiles an update touches: validation, baking, assembly, searches and
+ * freeing large data happen outside it.
  *
  * A region that waits for the builder is in BuildOrder. The builder takes it out for one turn and puts it back while its
  * build is unfinished. Submissions go to the back and the region being built to the front, so a region that is submitted
@@ -84,10 +85,19 @@ public:
 	void FinishPath(FRequestId Id, FCustomNavPathResult&& Result);
 
 private:
+	/** Handles that CollectPaths looks up before it lets the workers take the lock. */
+	static constexpr int32 CollectBlockSize = 256;
+
 	[[nodiscard]] static FRequestId MakeRequestId();
 
 	/** Adds a diagnostic and returns false when the geometry would not fit even into an empty budget. */
 	[[nodiscard]] bool CanEverHold(FByteCount GeometryBytes, FCustomNavDiagnostics& Diagnostics) const;
+	/**
+	 * Collects the finished results of one block of handles, which starts at First. Its unfinished handles move down to
+	 * InOutNumPending, behind those of the blocks before.
+	 */
+	void CollectPathBlock(int32 First, TArray<FCustomNavRequestHandle>& InOutHandles, int32& InOutNumPending,
+		TArray<FCustomNavPathCompletion>& OutCompletions);
 
 	// The lock must be held for everything below.
 	[[nodiscard]] FCustomNavRuntimeRegion* FindInstance(const FCustomNavRegionKey& Key, FInstanceId InstanceId);

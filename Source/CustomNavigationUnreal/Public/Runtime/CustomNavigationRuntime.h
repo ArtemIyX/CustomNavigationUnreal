@@ -50,7 +50,8 @@ public:
 
 	/**
 	 * Builds a region from scratch. Replaces the region with the same key; its unfinished build ends as Superseded.
-	 * The geometry itself is checked by the builder, so a malformed chunk is reported by the completion.
+	 * The geometry itself is checked by the builder when it bakes a tile the chunk reaches, so a malformed chunk is
+	 * reported by the completion, and one that reaches no baked tile is not reported at all.
 	 */
 	[[nodiscard]] FCustomNavSubmitResult SubmitRegion(const FCustomNavRegionBuildRequest& Request);
 	/**
@@ -75,12 +76,16 @@ public:
 	bool Cancel(const FCustomNavRequestHandle& Handle);
 
 	/**
-	 * Moves the finished results of region submissions to the end of OutCompletions in one step, without waiting. Handles
-	 * that remain in InOutHandles are unfinished; collected and unknown ones are removed. Path handles are unknown here.
+	 * Moves the finished results of region submissions to the end of OutCompletions, without waiting for the builder.
+	 * Handles that remain in InOutHandles are unfinished; collected and unknown ones are removed. Path handles are unknown
+	 * here.
 	 */
 	void CollectBuilds(
 		TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavBuildCompletion>& OutCompletions);
-	/** Same for path submissions. Build handles are unknown here. */
+	/**
+	 * Same for path submissions. Build handles are unknown here. A large array is looked up in blocks, so the query worker
+	 * can go on meanwhile; a query that finishes during the call may be returned or remain for the next one.
+	 */
 	void CollectPaths(TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavPathCompletion>& OutCompletions);
 
 	/** The published mesh of a region, or nullptr while it has no current one. */

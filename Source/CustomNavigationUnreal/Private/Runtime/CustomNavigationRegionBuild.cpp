@@ -8,7 +8,6 @@
 #include "Data/Struct/CustomNavigationBuildTurn.h"
 #include "Data/Struct/CustomNavigationSnapshotTile.h"
 #include "Data/Struct/CustomNavigationTileAssemblyInput.h"
-#include "Runtime/CustomNavigationChunkBounds.h"
 #include "HAL/PlatformTime.h"
 
 void FCustomNavRegionBuild::Absorb(const FCustomNavBuildTurn& Turn)
@@ -16,7 +15,7 @@ void FCustomNavRegionBuild::Absorb(const FCustomNavBuildTurn& Turn)
 	if (Turn.Pending.bHasNewGeometry)
 	{
 		check(Turn.Geometry.IsValid());
-		ChunkBounds = FCustomNavChunkBounds::ComputeAll(Turn.Geometry->GetChunks());
+		ChunkBounds.Update(Turn.Geometry->GetChunks());
 	}
 	if (Turn.Pending.bIsReset)
 	{
@@ -116,13 +115,14 @@ TArray<const FCustomNavGeometryChunk*> FCustomNavRegionBuild::FindChunks(
 	const FCustomNavBuildTurn& Turn, const FIntPoint& Coord) const
 {
 	const TArray<FCustomNavGeometryChunkPtr>& Chunks = Turn.Geometry->GetChunks();
-	check(Chunks.Num() == ChunkBounds.Num());
+	const TArray<FBox>& Bounds = ChunkBounds.GetBounds();
+	check(Chunks.Num() == Bounds.Num());
 	const FBox ClipBounds = Tiles.GetGrid().GetClipBounds(Coord);
 	TArray<const FCustomNavGeometryChunk*> Found;
 	Found.Reserve(Chunks.Num());
 	for (int32 Index = 0; Index < Chunks.Num(); ++Index)
 	{
-		if (ChunkBounds[Index].IsValid && ChunkBounds[Index].Intersect(ClipBounds))
+		if (Bounds[Index].IsValid && Bounds[Index].Intersect(ClipBounds))
 		{
 			Found.Add(Chunks[Index].Get());
 		}

@@ -1,17 +1,7 @@
 // Created by Stalker7274
 
 #include "Runtime/CustomNavigationChunkBounds.h"
-
-TArray<FBox> FCustomNavChunkBounds::ComputeAll(const TArray<FCustomNavGeometryChunkPtr>& Chunks)
-{
-	TArray<FBox> Bounds;
-	Bounds.Reserve(Chunks.Num());
-	for (const FCustomNavGeometryChunkPtr& Chunk : Chunks)
-	{
-		Bounds.Add(Compute(*Chunk));
-	}
-	return Bounds;
-}
+#include "Data/Struct/CustomNavigationGeometryChunk.h"
 
 FBox FCustomNavChunkBounds::Compute(const FCustomNavGeometryChunk& Chunk)
 {

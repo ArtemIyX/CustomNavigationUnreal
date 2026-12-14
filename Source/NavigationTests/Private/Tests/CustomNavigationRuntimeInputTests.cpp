@@ -97,6 +97,13 @@ bool FCustomNavRuntimeInvalidUpdateTest::RunTest(const FString& Parameters)
 	FCustomNavRegionUpdateRequest UnsetBounds = Update;
 	UnsetBounds.DirtyBounds.Add(FBox(ForceInit));
 	Env.TestRefused(TEXT("Unset dirty bounds"), Runtime.SubmitUpdate(UnsetBounds), InvalidInput);
+	FCustomNavRegionUpdateRequest InvertedBounds = Update;
+	Swap(InvertedBounds.DirtyBounds[0].Min.Y, InvertedBounds.DirtyBounds[0].Max.Y);
+	Env.TestRefused(TEXT("Inverted dirty bounds"), Runtime.SubmitUpdate(InvertedBounds), InvalidInput);
+	FCustomNavRegionUpdateRequest FlatBounds = Update;
+	FlatBounds.DirtyBounds[0].Max.Z = FlatBounds.DirtyBounds[0].Min.Z;
+	Env.TestRefused(TEXT("Flat dirty bounds are valid, only the region is unknown"), Runtime.SubmitUpdate(FlatBounds),
+		ECustomNavSubmitStatus::UnknownRegion);
 	FCustomNavRegionUpdateRequest NullChunk = Update;
 	NullChunk.Geometry.Add(nullptr);
 	Env.TestRefused(TEXT("Null chunk"), Runtime.SubmitUpdate(NullChunk), InvalidInput);

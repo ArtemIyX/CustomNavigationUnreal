@@ -42,10 +42,19 @@ public:
 	[[nodiscard]] FByteCount GetReservedBytes() const { return ResultBytes.GetReserved(); }
 
 private:
+	/** The queue may hold this many times the request limit before its stale ids are dropped. */
+	static constexpr int64 QueueLimitFactor = 2;
+
+	[[nodiscard]] bool IsUnfinished(FRequestId Id) const;
+	/** Removes the ids of cancelled queries from the queue and keeps the order of the others. */
+	void DropStaleIds();
 	void Complete(FCustomNavPathRecord& Record, FCustomNavPathResult&& Result);
 
 	TMap<FRequestId, FCustomNavPathRecord> Records;
-	/** Also holds the ids of cancelled queries until the worker passes them, so its length has the same limit. */
+	/**
+	 * Also holds the ids of cancelled queries until the worker passes them or DropStaleIds removes them. They do not
+	 * count against the request limit: a caller that cancelled and collected a query has its place back at once.
+	 */
 	TDeque<FRequestId> Queue;
 	FCustomNavMemoryBudget ResultBytes;
 	const int32 MaxRequests;

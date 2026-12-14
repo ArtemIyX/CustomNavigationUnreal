@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Build/CustomNavigationTiledRegion.h"
+#include "Runtime/CustomNavigationChunkBoundsCache.h"
 
 struct FCustomNavBuildOutcome;
 struct FCustomNavBuildTurn;
@@ -42,8 +43,7 @@ private:
 		const FCustomNavBuildTurn& Turn, const FIntPoint& Coord) const;
 
 	FCustomNavTiledRegion Tiles;
-	/** Bounds of the chunks of the latest geometry, in order. */
-	TArray<FBox> ChunkBounds;
+	FCustomNavChunkBoundsCache ChunkBounds;
 };
 
 using FCustomNavRegionBuildPtr = TSharedPtr<FCustomNavRegionBuild, ESPMode::ThreadSafe>;

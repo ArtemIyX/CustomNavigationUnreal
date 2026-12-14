@@ -2,6 +2,7 @@
 
 #include "Tests/CustomNavigationRuntimeTestScene.h"
 #include "Tests/CustomNavigationTileTestEnv.h"
+#include "Templates/UniquePtr.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -41,6 +42,22 @@ FCustomNavGeometryChunkPtr FCustomNavRuntimeTestScene::MakeBox(const FBox& Box)
 	AddTop(*Chunk, Box);
 	AddWalls(*Chunk, Box);
 	return Chunk;
+}
+
+FCustomNavGeometryChunkPtr FCustomNavRuntimeTestScene::MakeLargeBox(const FBox& Box)
+{
+	TUniquePtr<FCustomNavGeometryChunk> Chunk = MakeUnique<FCustomNavGeometryChunk>();
+	SetSource(*Chunk);
+	const double SliceSize = Box.GetSize().X / NumLargeBoxSlices;
+	for (int32 Index = 0; Index < NumLargeBoxSlices; ++Index)
+	{
+		FBox Slice = Box;
+		Slice.Min.X = Box.Min.X + SliceSize * Index;
+		Slice.Max.X = Slice.Min.X + SliceSize;
+		AddTop(*Chunk, Slice);
+		AddWalls(*Chunk, Slice);
+	}
+	return MakeShareable(Chunk.Release());
 }
 
 FCustomNavGeometryChunkPtr FCustomNavRuntimeTestScene::MakeBrokenBox(const FBox& Box)
@@ -90,9 +107,14 @@ TSharedRef<FCustomNavGeometryChunk, ESPMode::ThreadSafe> FCustomNavRuntimeTestSc
 {
 	const TSharedRef<FCustomNavGeometryChunk, ESPMode::ThreadSafe> Chunk =
 		MakeShared<FCustomNavGeometryChunk, ESPMode::ThreadSafe>();
-	Chunk->Key = FCustomNavSourceKey(TEXT("RuntimeTest"), ++LastObjectId);
-	Chunk->Revision = 1;
+	SetSource(*Chunk);
 	return Chunk;
+}
+
+void FCustomNavRuntimeTestScene::SetSource(FCustomNavGeometryChunk& Chunk)
+{
+	Chunk.Key = FCustomNavSourceKey(TEXT("RuntimeTest"), ++LastObjectId);
+	Chunk.Revision = 1;
 }
 
 void FCustomNavRuntimeTestScene::AddQuad(FCustomNavGeometryChunk& Chunk, const FQuad& Corners)

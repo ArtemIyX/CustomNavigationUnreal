@@ -37,6 +37,10 @@ public:
 	/** Submits a query and waits for its result. */
 	[[nodiscard]] FCustomNavPathResult FindPath(const FString& What, const FCustomNavPathSubmission& Submission) const;
 
+	/** Submits the same query Num times and expects every submission to be accepted. */
+	[[nodiscard]] TArray<FCustomNavRequestHandle> SubmitPaths(
+		const FString& What, const FCustomNavPathSubmission& Submission, int32 Num) const;
+
 	/** Expects an accepted submission and returns its handle. */
 	FCustomNavRequestHandle TestAccepted(const FString& What, const FCustomNavSubmitResult& Result) const;
 	/** Expects a refused submission, which has no handle. */

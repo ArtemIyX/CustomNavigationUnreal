@@ -30,4 +30,6 @@ private:
 	[[nodiscard]] static bool ValidateGeometry(
 		const TArray<FCustomNavGeometryChunkPtr>& Geometry, FCustomNavDiagnostics& Diagnostics);
 	[[nodiscard]] static bool ValidateDirtyBounds(const TArray<FBox>& DirtyBounds, FCustomNavDiagnostics& Diagnostics);
+	/** An inverted box overlaps no tile, so accepting it would drop the change it stands for. A flat box is fine. */
+	[[nodiscard]] static bool IsUsableBox(const FBox& Box);
 };

@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Data/Struct/CustomNavigationBuildToken.h"
+#include "Data/Struct/CustomNavigationRequestHandle.h"
 #include "HAL/CriticalSection.h"
 #include "HAL/Event.h"
 #include "Runtime/CustomNavigationRuntimeProbe.h"
@@ -12,7 +13,7 @@
 
 /**
  * Holds the workers of a runtime at a chosen bake or at the next query until the test lets them go, and records every
- * bake. A cancelled bake is let go by itself, as the probe requires; a held query is not.
+ * bake and query. A cancelled bake is let go by itself, as the probe requires; a held query is not.
  */
 class FCustomNavRuntimeTestGate final : public ICustomNavRuntimeProbe
 {
@@ -31,6 +32,8 @@ public:
 
 	/** Bakes that were started so far, in order. */
 	[[nodiscard]] TArray<FCustomNavBuildToken> GetBakes() const;
+	/** Queries that were started so far, in order. */
+	[[nodiscard]] TArray<FCustomNavRequestHandle> GetQueries() const;
 	/** True when a worker called from the game thread. */
 	[[nodiscard]] bool HasUsedGameThread() const;
 
@@ -44,12 +47,15 @@ private:
 
 	/** Records the bake and returns true when it is the one to hold. */
 	[[nodiscard]] bool RecordBake(const FCustomNavBuildToken& Token);
+	/** Records the query and returns true when queries are held. */
+	[[nodiscard]] bool RecordQuery(const FCustomNavRequestHandle& Handle);
 	void RecordThread();
 
 	mutable FCriticalSection Lock;
 	FCustomNavRegionKey HeldKey;
 	FIntPoint HeldCoord = FIntPoint(INDEX_NONE, INDEX_NONE);
 	TArray<FCustomNavBuildToken> Bakes;
+	TArray<FCustomNavRequestHandle> Queries;
 	uint8 bHasUsedGameThread : 1 = 0;
 	uint8 bIsHoldingQueries : 1 = 0;
 

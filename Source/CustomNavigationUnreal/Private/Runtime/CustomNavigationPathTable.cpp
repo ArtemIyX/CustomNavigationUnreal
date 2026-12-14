@@ -25,7 +25,7 @@ bool FCustomNavPathTable::CanEverFit(const FCustomNavPathRequest& Request) const
 bool FCustomNavPathTable::TryAdd(
 	const FRequestId Id, const FCustomNavPathRequest& Request, const uint64 RegionInstanceId)
 {
-	if (Records.Num() >= MaxRequests || Queue.Num() >= MaxRequests)
+	if (Records.Num() >= MaxRequests)
 	{
 		return false;
 	}
@@ -38,6 +38,10 @@ bool FCustomNavPathTable::TryAdd(
 	Record.Request = Request;
 	Record.RegionInstanceId = RegionInstanceId;
 	Record.ReservedBytes = Bytes;
+	if (Queue.Num() >= QueueLimitFactor * MaxRequests)
+	{
+		DropStaleIds();
+	}
 	Queue.PushLast(Id);
 	return true;
 }
@@ -48,10 +52,9 @@ const FCustomNavPathRecord* FCustomNavPathTable::TakeNext(FRequestId& OutId)
 	{
 		OutId = Queue.First();
 		Queue.PopFirst();
-		const FCustomNavPathRecord* const Record = Records.Find(OutId);
-		if (Record != nullptr && !Record->bIsFinished)
+		if (IsUnfinished(OutId))
 		{
-			return Record;
+			return Records.Find(OutId);
 		}
 	}
 	return nullptr;
@@ -100,6 +103,26 @@ FCustomNavPathResult FCustomNavPathTable::Take(const FRequestId Id)
 	check(bIsRemoved && Record.bIsFinished);
 	ResultBytes.Release(Record.ReservedBytes);
 	return MoveTemp(Record.Result);
+}
+
+bool FCustomNavPathTable::IsUnfinished(const FRequestId Id) const
+{
+	const FCustomNavPathRecord* const Record = Records.Find(Id);
+	return Record != nullptr && !Record->bIsFinished;
+}
+
+void FCustomNavPathTable::DropStaleIds()
+{
+	const int32 NumQueued = Queue.Num();
+	for (int32 Index = 0; Index < NumQueued; ++Index)
+	{
+		const FRequestId Id = Queue.First();
+		Queue.PopFirst();
+		if (IsUnfinished(Id))
+		{
+			Queue.PushLast(Id);
+		}
+	}
 }
 
 void FCustomNavPathTable::Complete(FCustomNavPathRecord& Record, FCustomNavPathResult&& Result)

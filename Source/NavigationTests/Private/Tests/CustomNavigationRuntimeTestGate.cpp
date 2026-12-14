@@ -60,6 +60,12 @@ TArray<FCustomNavBuildToken> FCustomNavRuntimeTestGate::GetBakes() const
 	return Bakes;
 }
 
+TArray<FCustomNavRequestHandle> FCustomNavRuntimeTestGate::GetQueries() const
+{
+	const FScopeLock ScopeLock(&Lock);
+	return Queries;
+}
+
 bool FCustomNavRuntimeTestGate::HasUsedGameThread() const
 {
 	const FScopeLock ScopeLock(&Lock);
@@ -83,12 +89,9 @@ void FCustomNavRuntimeTestGate::OnBakeStarting(
 void FCustomNavRuntimeTestGate::OnQueryStarting(const FCustomNavRequestHandle& Handle)
 {
 	RecordThread();
+	if (!RecordQuery(Handle))
 	{
-		const FScopeLock ScopeLock(&Lock);
-		if (!bIsHoldingQueries)
-		{
-			return;
-		}
+		return;
 	}
 	QueryHeld->Trigger();
 	QueryReleased->Wait();
@@ -99,6 +102,13 @@ bool FCustomNavRuntimeTestGate::RecordBake(const FCustomNavBuildToken& Token)
 	const FScopeLock ScopeLock(&Lock);
 	Bakes.Add(Token);
 	return Token.Key == HeldKey && Token.TileCoord == HeldCoord;
+}
+
+bool FCustomNavRuntimeTestGate::RecordQuery(const FCustomNavRequestHandle& Handle)
+{
+	const FScopeLock ScopeLock(&Lock);
+	Queries.Add(Handle);
+	return bIsHoldingQueries != 0;
 }
 
 void FCustomNavRuntimeTestGate::RecordThread()

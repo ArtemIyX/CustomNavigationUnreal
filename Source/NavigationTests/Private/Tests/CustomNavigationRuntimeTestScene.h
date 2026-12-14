@@ -31,6 +31,11 @@ public:
 	/** An obstacle in the way of MakeCrossTilePath, far enough from the seams to change tile (0, 0) only. */
 	[[nodiscard]] static FBox MakeRouteObstacle(const FVector& Center);
 	[[nodiscard]] static FCustomNavGeometryChunkPtr MakeBox(const FBox& Box);
+	/**
+	 * A box with enough vertices for the runtime to remember its bounds. Allocated apart from its reference count, so the
+	 * next chunk can get the address of one that was freed although the runtime still points to it weakly.
+	 */
+	[[nodiscard]] static FCustomNavGeometryChunkPtr MakeLargeBox(const FBox& Box);
 	/** A box with an index that points past its vertices, so baking a tile it touches fails. */
 	[[nodiscard]] static FCustomNavGeometryChunkPtr MakeBrokenBox(const FBox& Box);
 
@@ -47,9 +52,12 @@ public:
 
 private:
 	static constexpr uint32 CornersPerQuad = 4;
+	/** Equal slices a large box is put together from. */
+	static constexpr int32 NumLargeBoxSlices = 8;
 	using FQuad = TStaticArray<FVector, CornersPerQuad>;
 
 	[[nodiscard]] static TSharedRef<FCustomNavGeometryChunk, ESPMode::ThreadSafe> MakeChunk();
+	static void SetSource(FCustomNavGeometryChunk& Chunk);
 	static void AddQuad(FCustomNavGeometryChunk& Chunk, const FQuad& Corners);
 	/** The upper side of the box, facing up. */
 	static void AddTop(FCustomNavGeometryChunk& Chunk, const FBox& Box);

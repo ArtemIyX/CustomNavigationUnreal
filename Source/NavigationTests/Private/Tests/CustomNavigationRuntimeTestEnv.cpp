@@ -42,6 +42,18 @@ FCustomNavPathResult FCustomNavRuntimeTestEnv::FindPath(
 	return WaitForPath(What, TestAccepted(What, Runtime->SubmitPath(Submission)));
 }
 
+TArray<FCustomNavRequestHandle> FCustomNavRuntimeTestEnv::SubmitPaths(
+	const FString& What, const FCustomNavPathSubmission& Submission, const int32 Num) const
+{
+	TArray<FCustomNavRequestHandle> Handles;
+	Handles.Reserve(Num);
+	for (int32 Index = 0; Index < Num; ++Index)
+	{
+		Handles.Add(TestAccepted(What, Runtime->SubmitPath(Submission)));
+	}
+	return Handles;
+}
+
 FCustomNavRequestHandle FCustomNavRuntimeTestEnv::TestAccepted(
 	const FString& What, const FCustomNavSubmitResult& Result) const
 {

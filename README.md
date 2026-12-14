@@ -261,7 +261,8 @@ The scene is small, so the times are noisy and only their ratio matters: the edi
 FCustomNavRuntimeConfig Config;                  // limits, see below
 const TUniquePtr<FCustomNavRuntime> Runtime = FCustomNavRuntime::Create(Config);   // nullptr if a limit is not positive
 
-// Geometry: immutable and shared. One chunk per source and per tile-sized piece keeps rebuilds cheap.
+// Geometry: shared, so a submitted chunk must never change; changed geometry needs a new chunk.
+// One chunk per source and per tile-sized piece keeps rebuilds cheap.
 const TSharedRef<FCustomNavGeometryChunk> Floor = MakeShared<FCustomNavGeometryChunk>();
 Floor->Vertices = { /* world space [cm] */ };
 Floor->Indices = { /* triangles, wound like a provider's */ };
@@ -315,16 +316,16 @@ const FCustomNavSubmitResult Query = Runtime->SubmitPath(Path);
 | `MaxPathRequests` | 4096 | Queries that are queued, running or finished and not collected |
 | `MaxPathResultBytes` | 32 MiB | Their waypoints. A query reserves room for its `MaxWaypoints` when it is submitted and gives back what its route did not need |
 | `MaxBuildRequests` | 256 | Region submissions that are waiting, running or finished and not collected |
-| `MaxGeometryBytes` | 256 MiB | Geometry of unfinished builds. Every submission counts its chunks in full, also shared ones |
+| `MaxGeometryBytes` | 256 MiB | Geometry of unfinished builds. Every submission counts its chunks in full, also shared ones. A build that was cancelled or replaced while it ran counts until the builder stops reading its geometry, which can be after its result was collected: on `QueueFull`, try again later |
 | `MaxRegions` | 64 | Regions that exist. Each keeps its mesh and its cached tiles, bounded by its grid and not by `MaxGeometryBytes` |
 
 Rules:
-- **Thread-safe.** Every method may be called from any thread, except that the runtime must not be destroyed while another thread still calls it. Calls only hold a lock to move requests and results; none of them waits for a worker, except `Shutdown` and the destructor.
-- **One result per handle.** A result waits until it is collected and counts against the limits until then, so a consumer that stops collecting makes submissions fail with `QueueFull` instead of growing the runtime. `CollectBuilds` and `CollectPaths` return what is finished in one step and leave unfinished handles in the array; collected and unknown handles are removed from it. `GetStats()` returns what counts against each limit.
+- **Thread-safe.** Every method may be called from any thread, except that the runtime must not be destroyed while another thread still calls it. Calls only hold a lock to move requests and results and to find the tiles an update touches; none of them waits for a worker, except `Shutdown` and the destructor.
+- **One result per handle.** A result waits until it is collected and counts against the limits until then, so a consumer that stops collecting makes submissions fail with `QueueFull` instead of growing the runtime. `CollectBuilds` and `CollectPaths` return what is finished and leave unfinished handles in the array; collected and unknown handles are removed from it. Poll at the rate you can use results, for example once per frame: every poll takes the lock the workers need. `GetStats()` returns what counts against each limit.
 - **Only current meshes.** From the moment a submission is accepted until its build succeeds the region has no mesh, and its queries are `MeshUnavailable`. Other regions are not affected. A query runs on the one mesh that is current when the worker reaches it, and its revision is checked again when the result is collected: a route of a replaced, removed or re-created region comes back as `MeshUnavailable`, never as current. `Result.Revision`, `FCustomNavBuildCompletion::Revision` and `FCustomNavRegionMesh::Revision` name the same build.
 - **Replaced builds.** A newer submission of a region ends its unfinished build as `Superseded`. Its dirty tiles are carried over, and tiles that were already baked and not touched again are kept. A region is published in one step when every dirty tile has a result, so a mesh never mixes revisions.
-- **Failed builds.** A tile that fails ends the build with its status and a `TileBuildFailed` error. The region has no mesh, and the next update bakes the failed build's tiles again together with its own. The same holds for a build ended by `Cancel`.
-- **Updates** pass all geometry of the region, not only what changed, and the bounds of everything that changed since the last accepted submission. An update refused with `QueueFull` changed nothing, so its bounds belong in the next one. An update that touches no tile of a finished region completes at once and the mesh stays current.
+- **Failed builds.** A tile that fails ends the build with its status and a `TileBuildFailed` error. Geometry is checked when a tile it reaches is baked, so a malformed chunk outside the region or in a tile that an update does not touch is not reported. The region has no mesh, and the next update bakes the failed build's tiles again together with its own. The same holds for a build ended by `Cancel`.
+- **Updates** pass all geometry of the region, not only what changed, and the bounds of everything that changed since the last accepted submission. Share the unchanged chunks and pass a new chunk for what changed: the runtime remembers the bounds of a chunk it has seen. A dirty box with `Min > Max` is `InvalidInput`. An update refused with `QueueFull` changed nothing, so its bounds belong in the next one. An update that touches no tile of a finished region completes at once and the mesh stays current.
 - **Coordinate frame.** `CoordinateFrame` is a number the caller changes when its world origin moves. Updates and queries must name the frame of the region. Submitting a region in another frame replaces it and ends its outstanding work, like removing it first.
 - **Cancellation.** `Cancel(Handle)` ends a queued or running request at once as `Cancelled`; the result still has to be collected. A running bake stops at the next Recast stage, a running search finishes and is dropped.
 - **Shutdown.** `Shutdown` (also called by the destructor) ends every unfinished request as `Cancelled`, removes the regions, wakes both workers and joins them. Nothing is published afterwards. Results can still be collected; routes found before come back as `MeshUnavailable`, because their region is gone.
@@ -721,6 +722,9 @@ Close the editor, build the editor target, then run:
 | `CustomNavigation.Runtime.BuildBurst` | 10,000 submissions for one region against the build limit: the last accepted one is published, the others end as `Superseded` |
 | `CustomNavigation.Runtime.GeometryLimit`, `.RegionLimit` | A submission over the geometry or region limit is refused and accepted once there is room; geometry that can never fit is `InvalidInput` |
 | `CustomNavigation.Runtime.CancelPath` | Queued and running queries end as `Cancelled` before the worker moves on |
+| `CustomNavigation.Runtime.CancelReuse` | While the worker is held, queries are cancelled, collected and submitted again for several rounds: the freed places are accepted at once, the limit still holds, and only the kept queries run, in order |
+| `CustomNavigation.Runtime.CollectMany` | One call for 2,000 handles, finished, unfinished and unknown ones mixed: one result each, and the unfinished ones remain in order |
+| `CustomNavigation.Runtime.ReplacedChunk` | A large chunk is replaced three times by one in another tile next to a large chunk that stays: every mesh equals a build from scratch |
 | `CustomNavigation.Runtime.CancelBuild`, `.CancelQueuedBuild` | A build cancelled during a bake or before it started publishes nothing, and the next update bakes its tiles too |
 | `CustomNavigation.Runtime.ShutdownIdle` | Sleeping workers end; later submissions are `ShutDown`, finished results can still be collected |
 | `CustomNavigation.Runtime.ShutdownSaturated` | Both queues full and both workers busy: every request ends as `Cancelled` before the workers do |
