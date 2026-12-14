@@ -12,8 +12,8 @@
 class ICustomNavWork;
 
 /**
- * Long-lived thread that runs one kind of work and sleeps on an event while there is none. Wake, Stop and Join may be
- * called from any thread but the worker itself, and Wake stays safe after the thread has ended.
+ * Long-lived thread that runs one kind of work and sleeps on an event while there is none. Wake and Stop are safe from
+ * any thread, including after this thread has ended. Only an external caller may join it.
  */
 class FCustomNavWorkerThread final : public FRunnable
 {
@@ -31,6 +31,7 @@ public:
 	void Wake();
 	/** Waits until the thread has ended. Stop must have been requested before. Not thread-safe against itself. */
 	void Join();
+	[[nodiscard]] bool IsCurrentThread() const;
 
 	// FRunnable
 	virtual uint32 Run() override;
@@ -40,6 +41,7 @@ public:
 private:
 	/** Recast and Detour keep their work on the heap; 1 MB leaves plenty of room for their few recursive helpers. */
 	static constexpr uint32 StackSize = 1024 * 1024;
+	static thread_local const FCustomNavWorkerThread* CurrentWorker;
 
 	ICustomNavWork& Work;
 	/** Auto-reset, so a wake-up that arrives while the thread works makes its next wait return at once. */

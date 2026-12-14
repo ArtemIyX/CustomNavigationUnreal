@@ -11,8 +11,9 @@ struct FCustomNavPathCompletion
 {
 	FCustomNavRequestHandle Handle;
 	/**
-	 * Checked again at collection: when the region was changed, removed or moved to another frame after the query ran, the
-	 * result is MeshUnavailable without a revision and without waypoints.
+	 * Checked when this completion is extracted. If its region was changed, removed or moved to another frame by that
+	 * point, an old route becomes MeshUnavailable without a revision or waypoints. Other blocks in the same collection
+	 * call may observe later revisions.
 	 */
 	FCustomNavPathResult Result;
 };

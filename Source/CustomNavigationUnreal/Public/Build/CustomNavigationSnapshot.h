@@ -12,6 +12,8 @@
 #include "Data/Struct/CustomNavigationSnapshotFrame.h"
 #include "Data/Struct/CustomNavigationGeometryChunk.h"
 
+struct FCustomNavCancellation;
+
 namespace CustomNavigation
 {
 	/** UE world -> Recast local (see FCustomNavBuildSnapshot). */
@@ -22,6 +24,10 @@ namespace CustomNavigation
 
 	/** Voxel grid size the build would use, or false if bounds/settings are unusable. */
 	CUSTOMNAVIGATIONUNREAL_API bool ComputeGridSize(const FBox& WorldBounds, const FCustomNavBuildSettings& Settings, int64& OutWidth, int64& OutDepth, int64& OutHeightCells);
+
+	/** Checks the vertical raster extent against Recast's span height limit without narrowing it first. */
+	CUSTOMNAVIGATIONUNREAL_API bool ValidateSnapshotHeight(
+		const FBox& RasterBounds, const FCustomNavBuildSettings& Settings, FCustomNavDiagnostics& Diagnostics);
 
 	/** Validates settings alone. Returns false and adds InvalidSettings errors. */
 	CUSTOMNAVIGATIONUNREAL_API bool ValidateSettings(const FCustomNavBuildSettings& Settings, FCustomNavDiagnostics& Diagnostics);
@@ -53,9 +59,9 @@ namespace CustomNavigation
 		const TArray<FCustomNavGeometryChunk>& Chunks, FCustomNavBuildSnapshot& OutSnapshot,
 		FCustomNavDiagnostics& Diagnostics);
 
-	/** Same for chunks owned elsewhere, so a tile can pick the ones it needs without copying them. None may be null. */
+	/** Same for borrowed chunks. None may be null. Cancellation drops a partially filled snapshot. */
 	CUSTOMNAVIGATIONUNREAL_API ECustomNavBuildStatus BuildSnapshotFromSources(const FCustomNavBuildToken& Token,
 		const FCustomNavSnapshotFrame& Frame, const FCustomNavBuildSettings& Settings,
 		TConstArrayView<const FCustomNavGeometryChunk*> Chunks, FCustomNavBuildSnapshot& OutSnapshot,
-		FCustomNavDiagnostics& Diagnostics);
+		FCustomNavDiagnostics& Diagnostics, const FCustomNavCancellation* Cancellation = nullptr);
 }

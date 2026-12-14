@@ -9,6 +9,7 @@
 #include "Query/CustomNavigationDetourMesh.h"
 
 class FCustomNavTileGrid;
+struct FCustomNavCancellation;
 struct FCustomNavTileAssemblyInput;
 struct FCustomNavTileCandidate;
 struct FCustomNavTileOutput;
@@ -28,9 +29,10 @@ public:
 	/** Timing key of the input collection of the tiles baked for a publication. */
 	static const FName CollectStageName;
 
-	/** Returns the assembled mesh, or nullptr with a TileAssemblyFailed or AllocationFailed error. */
+	/** Returns the assembled mesh, or nullptr on failure or cancellation. */
 	[[nodiscard]] static FCustomNavRegionMeshPtr Assemble(
-		const FCustomNavTileAssemblyInput& Input, FCustomNavDiagnostics& Diagnostics);
+		const FCustomNavTileAssemblyInput& Input, FCustomNavDiagnostics& Diagnostics,
+		const FCustomNavCancellation* Cancellation = nullptr);
 
 private:
 	using FTileDataPtr = TUniquePtr<uint8, FCustomNavDetourTileDataDeleter>;
@@ -42,12 +44,16 @@ private:
 	[[nodiscard]] static FCustomNavDetourMesh::FNavMeshPtr InitNavMesh(
 		const FCustomNavTileGrid& Grid, FCustomNavDiagnostics& Diagnostics);
 	[[nodiscard]] static bool AddTiles(CustomNavRecast::dtNavMesh& NavMesh,
-		TConstArrayView<FCustomNavTileCandidate> Tiles, FCustomNavDiagnostics& Diagnostics);
+		TConstArrayView<FCustomNavTileCandidate> Tiles, FCustomNavDiagnostics& Diagnostics,
+		const FCustomNavCancellation* Cancellation);
 	[[nodiscard]] static bool AddTile(
 		CustomNavRecast::dtNavMesh& NavMesh, const FCustomNavTileOutput& Tile, FCustomNavDiagnostics& Diagnostics);
 	static void ReserveMesh(const FCustomNavTileAssemblyInput& Input, FCustomNavRegionMesh& Mesh);
-	static void AppendDebugMesh(const FCustomNavRegionMesh& Source, FCustomNavRegionMesh& Target);
-	static void AppendDetailMesh(const FCustomNavRegionMesh& Source, int32 PolyBase, FCustomNavRegionMesh& Target);
+	[[nodiscard]] static bool IsCancelled(const FCustomNavCancellation* Cancellation);
+	[[nodiscard]] static bool AppendDebugMesh(const FCustomNavRegionMesh& Source, FCustomNavRegionMesh& Target,
+		const FCustomNavCancellation* Cancellation);
+	[[nodiscard]] static bool AppendDetailMesh(const FCustomNavRegionMesh& Source, int32 PolyBase,
+		FCustomNavRegionMesh& Target, const FCustomNavCancellation* Cancellation);
 	static void AppendTileInfo(
 		const FCustomNavTileCandidate& Candidate, const FCustomNavTileGrid& Grid, FCustomNavRegionMesh& Target);
 	static void AppendTimings(const FCustomNavTileCandidate& Candidate, FCustomNavRegionMesh& Target);

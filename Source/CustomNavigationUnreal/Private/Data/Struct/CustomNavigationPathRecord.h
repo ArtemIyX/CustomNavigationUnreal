@@ -12,7 +12,7 @@ struct FCustomNavPathRecord
 	FCustomNavPathRequest Request;
 	/** Region the query was submitted against; 0 when there was none in its coordinate frame. */
 	uint64 RegionInstanceId = 0;
-	/** Share of the path result budget: the worst case until the query finishes, then the size of its waypoints. */
+	/** Worst-case bytes while queued, or retained waypoint bytes when done. A running search owns its own reservation. */
 	int64 ReservedBytes = 0;
 	/** Set once Result is final. */
 	uint8 bIsFinished : 1 = 0;

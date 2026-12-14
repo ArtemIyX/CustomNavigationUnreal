@@ -27,8 +27,8 @@ struct FCustomNavRuntimeConfig;
 
 /**
  * Everything the callers of FCustomNavRuntime and its two workers share, behind one lock. The lock is only held to move
- * requests, results and pointers and to look up the tiles an update touches: validation, baking, assembly, searches and
- * freeing large data happen outside it.
+ * requests, results and pointers. Validation, dirty tile lookup, baking, assembly, searches and freeing large data
+ * happen outside it.
  *
  * A region that waits for the builder is in BuildOrder. The builder takes it out for one turn and puts it back while its
  * build is unfinished. Submissions go to the back and the region being built to the front, so a region that is submitted
@@ -82,13 +82,19 @@ public:
 	// Query worker
 	/** Takes the next path query together with the mesh that is current now. Returns false when none waits. */
 	[[nodiscard]] bool BeginPath(FCustomNavPathJob& OutJob);
+	[[nodiscard]] bool IsRunningPathCancelled() const;
 	void FinishPath(FRequestId Id, FCustomNavPathResult&& Result);
 
 private:
-	/** Handles that CollectPaths looks up before it lets the workers take the lock. */
+	/** Handles that a collector looks up before it lets the workers take the lock. */
 	static constexpr int32 CollectBlockSize = 256;
 
 	[[nodiscard]] static FRequestId MakeRequestId();
+	[[nodiscard]] bool IsClosed() const;
+	[[nodiscard]] ECustomNavSubmitStatus CaptureUpdateGrid(
+		const FCustomNavRegionUpdateRequest& Request, FCustomNavTileGrid& OutGrid, FRevision& OutGridRevision);
+	[[nodiscard]] static TSet<FIntPoint> FindDirtyTiles(
+		const FCustomNavTileGrid& Grid, const TArray<FBox>& DirtyBounds);
 
 	/** Adds a diagnostic and returns false when the geometry would not fit even into an empty budget. */
 	[[nodiscard]] bool CanEverHold(FByteCount GeometryBytes, FCustomNavDiagnostics& Diagnostics) const;
@@ -99,7 +105,11 @@ private:
 	void CollectPathBlock(int32 First, TArray<FCustomNavRequestHandle>& InOutHandles, int32& InOutNumPending,
 		TArray<FCustomNavPathCompletion>& OutCompletions);
 
+	void CollectBuildBlock(TArray<FCustomNavRequestHandle>& InOutHandles, int32 First, int32 End,
+		int32& InOutNumPending, TArray<FCustomNavBuildCompletion>& OutCompletions);
+
 	// The lock must be held for everything below.
+	[[nodiscard]] FCustomNavRuntimeRegion* FindUpdateRegion(const FCustomNavRegionUpdateRequest& Request);
 	[[nodiscard]] FCustomNavRuntimeRegion* FindInstance(const FCustomNavRegionKey& Key, FInstanceId InstanceId);
 	/** The region of the turn, or nullptr when it does not work on the turn's build any more. */
 	[[nodiscard]] FCustomNavRuntimeRegion* FindTurnRegion(const FCustomNavBuildTurn& Turn);
@@ -119,6 +129,7 @@ private:
 	/** Ends the request of the region's unfinished build, if there is one. */
 	void ResolveBuild(
 		FCustomNavRuntimeRegion& Region, ECustomNavBuildStatus Status, const FCustomNavDiagnostics& Diagnostics);
+	static void CancelPreparation(const FCustomNavRuntimeRegion& Region);
 	static void CancelBake(const FCustomNavRuntimeRegion& Region);
 	void CancelBuild(FCustomNavRuntimeRegion& Region, FCustomNavReleasedData& Released);
 	/** Removes a region. Its unfinished build ends with Status. */
@@ -139,5 +150,6 @@ private:
 	FInstanceId LastInstanceId = 0;
 	/** One counter for all regions, so a region that is removed and submitted again never repeats a revision. */
 	FRevision LastRevision = 0;
-	uint8 bIsClosed : 1 = 0;
+	/** Lets callers refuse submissions before validating input or acquiring the runtime lock. */
+	std::atomic<bool> bIsClosed{false};
 };

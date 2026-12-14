@@ -22,6 +22,11 @@ bool FCustomNavRuntimeShutdownCall::Start()
 	return Thread.IsValid();
 }
 
+bool FCustomNavRuntimeShutdownCall::WaitForReturn(uint32 TimeoutMs)
+{
+	return Returned->Wait(TimeoutMs);
+}
+
 void FCustomNavRuntimeShutdownCall::Join()
 {
 	if (Thread.IsValid())
@@ -35,6 +40,7 @@ uint32 FCustomNavRuntimeShutdownCall::Run()
 {
 	Runtime.Shutdown();
 	bHasReturned.store(true);
+	Returned->Trigger();
 	return 0;
 }
 

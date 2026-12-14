@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 
+struct FCustomNavCancellation;
 struct FCustomNavGeometryChunk;
 struct FCustomNavSolidVolume;
 
@@ -12,13 +13,14 @@ class FCustomNavChunkBounds
 {
 public:
 	/**
-	 * Bounds of the chunk's vertices and solid volumes, invalid for an empty chunk. A broken chunk whose extent cannot be
-	 * told reaches everywhere: every tile picks it, and the snapshot validation then reports it.
+	 * Bounds of the chunk's vertices and solid volumes, invalid for an empty chunk. A broken chunk whose extent cannot
+	 * be told reaches every tile. Returns false if cancelled.
 	 */
-	[[nodiscard]] static FBox Compute(const FCustomNavGeometryChunk& Chunk);
+	[[nodiscard]] static bool Compute(
+		const FCustomNavGeometryChunk& Chunk, const FCustomNavCancellation& Cancellation, FBox& OutBounds);
 
 private:
 	[[nodiscard]] static FBox MakeUnbounded();
-	[[nodiscard]] static FBox ComputeVolume(const FCustomNavSolidVolume& Volume);
-	[[nodiscard]] static bool HasKnownExtent(const FCustomNavSolidVolume& Volume);
+	[[nodiscard]] static bool TryAccumulateVolume(
+		const FCustomNavSolidVolume& Volume, const FCustomNavCancellation& Cancellation, FBox& OutBounds);
 };

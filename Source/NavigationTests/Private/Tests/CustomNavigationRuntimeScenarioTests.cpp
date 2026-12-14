@@ -2,6 +2,7 @@
 
 #include "Tests/CustomNavigationPathTestChecks.h"
 #include "Tests/CustomNavigationRuntimeScenario.h"
+#include "Tests/CustomNavigationRuntimeTestProcess.h"
 #include "Tests/CustomNavigationTileTestEnv.h"
 #include "HAL/RunnableThread.h"
 #include "Misc/AutomationTest.h"
@@ -16,13 +17,18 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FCustomNavRuntimeScenarioTest::RunTest(const FString& Parameters)
 {
+	if (!FCustomNavRuntimeTestProcess::IsChild(*this))
+	{
+		return FCustomNavRuntimeTestProcess::Start(*this);
+	}
+
 	FCustomNavRuntimeScenario Scenario(*this);
 	const TUniquePtr<FRunnableThread> Thread(FRunnableThread::Create(&Scenario, TEXT("CustomNavRuntimeScenario")));
 	if (!TestTrue(TEXT("Scenario thread started"), Thread.IsValid()))
 	{
-		return false;
+		return FCustomNavRuntimeTestProcess::FinishChild(*this, false);
 	}
-	// Blocks the game thread, so nothing ticks and no game-thread task runs until the scenario is over.
+	// Stall the child game thread to prove the runtime can finish without it.
 	Thread->WaitForCompletion();
 
 	const FCustomNavRuntimeScenarioReport& Report = Scenario.GetReport();
@@ -46,7 +52,7 @@ bool FCustomNavRuntimeScenarioTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("The second route is on the new revision"), Report.PathAfterUpdate.Revision, Report.Update.Revision);
 	TestFalse(TEXT("The second route avoids the obstacle"),
 		FCustomNavPathTestChecks::DoesRouteCross(Report.PathAfterUpdate.Waypoints, RouteCheck));
-	return true;
+	return FCustomNavRuntimeTestProcess::FinishChild(*this, true);
 }
 
 #endif

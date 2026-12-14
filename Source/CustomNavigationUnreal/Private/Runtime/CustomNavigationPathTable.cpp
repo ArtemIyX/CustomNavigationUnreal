@@ -48,25 +48,48 @@ bool FCustomNavPathTable::TryAdd(
 
 const FCustomNavPathRecord* FCustomNavPathTable::TakeNext(FRequestId& OutId)
 {
+	check(RunningId == 0 && RunningReservedBytes == 0);
 	while (!Queue.IsEmpty())
 	{
 		OutId = Queue.First();
 		Queue.PopFirst();
-		if (IsUnfinished(OutId))
+		FCustomNavPathRecord* const Record = Records.Find(OutId);
+		if (Record != nullptr && !Record->bIsFinished)
 		{
-			return Records.Find(OutId);
+			RunningId = OutId;
+			RunningReservedBytes = Record->ReservedBytes;
+			Record->ReservedBytes = 0;
+			bIsRunningCancelled.store(false, std::memory_order_relaxed);
+			return Record;
 		}
 	}
 	return nullptr;
 }
 
-void FCustomNavPathTable::Finish(const FRequestId Id, FCustomNavPathResult&& Result)
+bool FCustomNavPathTable::IsRunningCancelled() const
 {
+	return bIsRunningCancelled.load(std::memory_order_relaxed);
+}
+
+FCustomNavPathTable::FByteCount FCustomNavPathTable::Finish(const FRequestId Id, FCustomNavPathResult&& Result)
+{
+	check(RunningId == Id);
+	const FByteCount Bytes = RunningReservedBytes;
+	RunningId = 0;
+	RunningReservedBytes = 0;
 	FCustomNavPathRecord* const Record = Records.Find(Id);
-	if (Record != nullptr && !Record->bIsFinished)
+	if (Record == nullptr || Record->bIsFinished)
 	{
-		Complete(*Record, MoveTemp(Result));
+		return Bytes;
 	}
+	Record->ReservedBytes = Bytes;
+	Complete(*Record, MoveTemp(Result));
+	return 0;
+}
+
+void FCustomNavPathTable::ReleaseDrainedBytes(const FByteCount Bytes)
+{
+	ResultBytes.Release(Bytes);
 }
 
 bool FCustomNavPathTable::Cancel(const FRequestId Id)
@@ -76,10 +99,19 @@ bool FCustomNavPathTable::Cancel(const FRequestId Id)
 	{
 		return false;
 	}
+	CancelRecord(Id, *Record);
+	return true;
+}
+
+void FCustomNavPathTable::CancelRecord(const FRequestId Id, FCustomNavPathRecord& Record)
+{
+	if (RunningId == Id)
+	{
+		bIsRunningCancelled.store(true, std::memory_order_relaxed);
+	}
 	FCustomNavPathResult Result;
 	Result.Status = ECustomNavPathStatus::Cancelled;
-	Complete(*Record, MoveTemp(Result));
-	return true;
+	Complete(Record, MoveTemp(Result));
 }
 
 void FCustomNavPathTable::CancelAll()
@@ -89,9 +121,7 @@ void FCustomNavPathTable::CancelAll()
 	{
 		if (!Pair.Value.bIsFinished)
 		{
-			FCustomNavPathResult Result;
-			Result.Status = ECustomNavPathStatus::Cancelled;
-			Complete(Pair.Value, MoveTemp(Result));
+			CancelRecord(Pair.Key, Pair.Value);
 		}
 	}
 }

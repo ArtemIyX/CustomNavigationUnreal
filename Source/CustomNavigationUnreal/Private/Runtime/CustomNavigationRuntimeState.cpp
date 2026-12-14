@@ -59,6 +59,9 @@ FCustomNavRuntimeStats FCustomNavRuntimeState::GetStats() const
 	FCustomNavRuntimeStats Stats;
 	Stats.NumPathRequests = Paths.Num();
 	Stats.PathResultBytes = Paths.GetReservedBytes();
+#if WITH_DEV_AUTOMATION_TESTS
+	Stats.NumQueuedPathIdsForTesting = Paths.NumQueuedIdsForTesting();
+#endif
 	Stats.NumBuildRequests = Builds.Num();
 	Stats.GeometryBytes = GeometryBudget->GetReserved();
 	Stats.NumRegions = Regions.Num();
@@ -69,7 +72,11 @@ void FCustomNavRuntimeState::Close()
 {
 	FCustomNavReleasedData Released;
 	const FScopeLock ScopeLock(&Lock);
-	bIsClosed = true;
+	if (IsClosed())
+	{
+		return;
+	}
+	bIsClosed.store(true, std::memory_order_relaxed);
 	TArray<FCustomNavRegionKey> Keys;
 	Regions.GenerateKeyArray(Keys);
 	for (const FCustomNavRegionKey& Key : Keys)
@@ -108,6 +115,14 @@ void FCustomNavRuntimeState::ResolveBuild(
 	}
 }
 
+void FCustomNavRuntimeState::CancelPreparation(const FCustomNavRuntimeRegion& Region)
+{
+	if (Region.PreparationCancellation.IsValid())
+	{
+		Region.PreparationCancellation->Cancel();
+	}
+}
+
 void FCustomNavRuntimeState::CancelBake(const FCustomNavRuntimeRegion& Region)
 {
 	if (Region.RunningBake.Cancellation.IsValid())
@@ -119,6 +134,7 @@ void FCustomNavRuntimeState::CancelBake(const FCustomNavRuntimeRegion& Region)
 void FCustomNavRuntimeState::CancelBuild(FCustomNavRuntimeRegion& Region, FCustomNavReleasedData& Released)
 {
 	ResolveBuild(Region, ECustomNavBuildStatus::Cancelled, FCustomNavDiagnostics());
+	CancelPreparation(Region);
 	CancelBake(Region);
 	// Pending stays: the tiles it names were never rebuilt, so the next submission of the region has to bake them.
 	Region.Outcome.Status = ECustomNavBuildStatus::Cancelled;
@@ -131,6 +147,7 @@ void FCustomNavRuntimeState::DetachRegion(
 {
 	FCustomNavRuntimeRegion& Region = Regions.FindChecked(Key);
 	ResolveBuild(Region, Status, FCustomNavDiagnostics());
+	CancelPreparation(Region);
 	CancelBake(Region);
 	BuildOrder.Remove(Key);
 	Released.Regions.Add(MoveTemp(Region));

@@ -92,11 +92,15 @@ FCustomNavRuntimeStats FCustomNavRuntime::GetStats() const
 
 void FCustomNavRuntime::Shutdown()
 {
-	const FScopeLock ScopeLock(&ShutdownLock);
 	State->Close();
-	// Both are told to stop before either is waited for, so the two waits overlap.
 	BuildThread->Stop();
 	QueryThread->Stop();
+	if (BuildThread->IsCurrentThread() || QueryThread->IsCurrentThread())
+	{
+		return;
+	}
+
+	const FScopeLock ScopeLock(&ShutdownLock);
 	BuildThread->Join();
 	QueryThread->Join();
 }

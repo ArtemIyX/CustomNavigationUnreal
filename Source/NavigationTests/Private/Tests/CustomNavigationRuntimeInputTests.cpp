@@ -69,6 +69,22 @@ bool FCustomNavRuntimeInvalidRegionTest::RunTest(const FString& Parameters)
 
 	TestEqual(TEXT("No region was created"), Runtime.GetStats().NumRegions, 0);
 	Env.TestNothingHeld(TEXT("After refused regions"));
+
+	const FCustomNavRegionMeshPtr Mesh = Env.BuildRegion(Region);
+	if (!Mesh.IsValid())
+	{
+		return false;
+	}
+	constexpr double TooManyHeightCells = 8192.0;
+	FCustomNavRegionBuildRequest TooTall = Region;
+	TooTall.Region.WorldBounds.Max.Z =
+		TooTall.Region.WorldBounds.Min.Z + TooManyHeightCells * TooTall.Region.Settings.CellHeight;
+	const FCustomNavSubmitResult HeightResult = Runtime.SubmitRegion(TooTall);
+	Env.TestRefused(TEXT("Raster height exceeds the packed span range"), HeightResult, InvalidInput);
+	TestTrue(TEXT("The refusal identifies the height limit"),
+		HeightResult.Diagnostics.Contains(ECustomNavDiagnosticCode::GridTooLarge));
+	TestTrue(TEXT("The previous mesh stays published"), Runtime.GetCurrentMesh(Region.Region.Key) == Mesh);
+	Env.TestNothingHeld(TEXT("After refused replacement"));
 	return true;
 }
 
@@ -180,12 +196,39 @@ bool FCustomNavRuntimeNoEffectTest::RunTest(const FString& Parameters)
 	Runtime.CollectPaths(Handles, Paths);
 	TestTrue(TEXT("A build handle names no path"), Handles.IsEmpty() && Paths.IsEmpty());
 
-	const FCustomNavBuildCompletion Completion = Env.WaitForBuild(TEXT("Far update"), Update);
-	Env.TestBuild(TEXT("Far update"), Completion, ECustomNavBuildStatus::Success, true);
-	TestEqual(TEXT("The revision stays"), Completion.Revision, Mesh->Revision);
+	const FCustomNavRequestHandle OtherUpdate = Env.TestAccepted(TEXT("Another far update"),
+		Runtime.SubmitUpdate(FCustomNavRuntimeTestScene::MakeUpdate(Key, Region.Geometry, FarBox)));
+	const TArray<FCustomNavBuildCompletion> Completions = Env.WaitForBuilds(TEXT("Far updates"), {Update, OtherUpdate});
+	TestEqual(TEXT("Both updates completed"), Completions.Num(), 2);
+	for (const FCustomNavBuildCompletion& Completion : Completions)
+	{
+		Env.TestBuild(TEXT("Far update"), Completion, ECustomNavBuildStatus::Success, true);
+		TestEqual(TEXT("The revision stays"), Completion.Revision, Mesh->Revision);
+	}
 	TestTrue(TEXT("The mesh stays"), Runtime.GetCurrentMesh(Key) == Mesh);
 	TestEqual(TEXT("No tile was baked"), Env.GetGate().GetBakes().Num(), NumBakes);
 	TestFalse(TEXT("A collected request cannot be cancelled"), Runtime.Cancel(Update));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavRuntimeClosedAdmissionTest, "CustomNavigation.Runtime.ClosedAdmission", FCustomNavRuntimeTestEnv::Flags)
+
+bool FCustomNavRuntimeClosedAdmissionTest::RunTest(const FString& Parameters)
+{
+	FCustomNavRuntimeTestEnv Env(*this);
+	if (!Env.Init())
+	{
+		return false;
+	}
+	FCustomNavRuntime& Runtime = Env.GetRuntime();
+	Runtime.Shutdown();
+
+	constexpr ECustomNavSubmitStatus ShutDown = ECustomNavSubmitStatus::ShutDown;
+	Env.TestRefused(TEXT("Missing region key"), Runtime.SubmitRegion(FCustomNavRegionBuildRequest()), ShutDown);
+	Env.TestRefused(TEXT("Missing dirty bounds"), Runtime.SubmitUpdate(FCustomNavRegionUpdateRequest()), ShutDown);
+	Env.TestRefused(TEXT("Missing path key"), Runtime.SubmitPath(FCustomNavPathSubmission()), ShutDown);
+	Env.TestNothingHeld(TEXT("After refused submissions"));
 	return true;
 }
 

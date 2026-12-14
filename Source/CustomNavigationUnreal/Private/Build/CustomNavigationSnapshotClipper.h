@@ -6,6 +6,7 @@
 
 struct FCustomNavBuildSettings;
 struct FCustomNavBuildSnapshot;
+struct FCustomNavCancellation;
 struct FCustomNavSolidVolume;
 struct FCustomNavSnapshotVolume;
 
@@ -24,8 +25,9 @@ public:
 	/** The region plus the slack the build keeps; geometry entirely outside it never reaches the navmesh. */
 	[[nodiscard]] static FBox ComputeClipBounds(const FBox& RegionBounds, const FCustomNavBuildSettings& Settings);
 
-	/** Converts a solid to Recast space. Returns false if nothing of it is near the region. */
-	[[nodiscard]] bool ToSnapshotVolume(const FCustomNavSolidVolume& Volume, FCustomNavSnapshotVolume& Out) const;
+	/** Converts a solid to Recast space. Returns false if nothing is near the region or conversion was cancelled. */
+	[[nodiscard]] bool ToSnapshotVolume(const FCustomNavSolidVolume& Volume, FCustomNavSnapshotVolume& Out,
+		const FCustomNavCancellation* Cancellation) const;
 
 	/** Appends a vertex in Recast space, clamped to the clip bounds (only triangles inside them use it unchanged). */
 	void AppendVertex(const FVector& World, FCustomNavBuildSnapshot& Out) const;
@@ -44,7 +46,9 @@ public:
 
 private:
 	/** Converts the non-vertical planes of a convex solid to heights over the Recast x/z plane. */
-	static void ConvertPlanes(TConstArrayView<FPlane> Planes, const FVector& Origin, FCustomNavSnapshotVolume& Out);
+	[[nodiscard]] static bool ConvertPlanes(TConstArrayView<FPlane> Planes, const FVector& Origin,
+		FCustomNavSnapshotVolume& Out, const FCustomNavCancellation* Cancellation);
+	[[nodiscard]] static bool IsCancelled(const FCustomNavCancellation* Cancellation);
 
 	FBox ClipBounds;
 	FVector Origin;

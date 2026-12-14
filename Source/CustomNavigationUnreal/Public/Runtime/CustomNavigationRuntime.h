@@ -32,9 +32,9 @@ class FCustomNavWorkerThread;
  * against the limits of FCustomNavRuntimeConfig, and a submission over a limit is refused at once with QueueFull.
  *
  * Only current meshes are used. From the moment a region submission is accepted until its build succeeds the region has no
- * mesh, and a path found on an older revision is not returned any more, also when it was finished but not collected.
+ * mesh. Collection checks each path's revision against the current mesh when it extracts the result.
  *
- * Every method is thread-safe, except that the object must not be destroyed while another thread still calls it.
+ * Every method is thread-safe. Destroy the object from outside its workers and after other callers have stopped using it.
  */
 class CUSTOMNAVIGATIONUNREAL_API FCustomNavRuntime final
 {
@@ -76,15 +76,15 @@ public:
 	bool Cancel(const FCustomNavRequestHandle& Handle);
 
 	/**
-	 * Moves the finished results of region submissions to the end of OutCompletions, without waiting for the builder.
-	 * Handles that remain in InOutHandles are unfinished; collected and unknown ones are removed. Path handles are unknown
-	 * here.
+	 * Appends finished builds to OutCompletions, releasing the lock between blocks of handles. Each looked-up handle that
+	 * is still unfinished remains in InOutHandles. Collected and unknown handles (including path handles) are removed.
 	 */
 	void CollectBuilds(
 		TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavBuildCompletion>& OutCompletions);
 	/**
-	 * Same for path submissions. Build handles are unknown here. A large array is looked up in blocks, so the query worker
-	 * can go on meanwhile; a query that finishes during the call may be returned or remain for the next one.
+	 * Same for path submissions. Build handles are unknown here. Freshness is checked when each result is extracted.
+	 * The lock is released between blocks, so blocks can observe different revisions and an extracted path can become
+	 * stale before this call returns. Compare its revision with GetCurrentMesh when consuming the path later.
 	 */
 	void CollectPaths(TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavPathCompletion>& OutCompletions);
 
@@ -93,8 +93,9 @@ public:
 	[[nodiscard]] FCustomNavRuntimeStats GetStats() const;
 
 	/**
-	 * Ends every unfinished request as Cancelled, removes the regions and waits for both threads to end. A running bake or
-	 * search is cut short or finishes unpublished. Results can still be collected afterwards; submissions yield ShutDown.
+	 * Ends every unfinished request as Cancelled, removes the regions and asks both workers to stop. A running bake or
+	 * search is cut short or finishes unpublished. Calls from outside the workers also wait for both workers to end.
+	 * Results can still be collected afterwards; submissions yield ShutDown.
 	 */
 	void Shutdown();
 

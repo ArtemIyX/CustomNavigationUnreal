@@ -198,6 +198,56 @@ TArray<FIntPoint> FCustomNavTileGrid::FindTilesOverlapping(const FBox& Bounds) c
 	return Result;
 }
 
+void FCustomNavTileGrid::FindTilesWithClippedGeometry(const FBox& Bounds, TArray<FIntPoint>& OutTiles) const
+{
+	OutTiles.Reset();
+	if (!IsValid() || !Bounds.IsValid || !RegionClipBounds.Intersect(Bounds))
+	{
+		return;
+	}
+
+	const int32 FirstX = FindClippedAxisLimit(Bounds.Min.X, 0, false);
+	const int32 FirstY = FindClippedAxisLimit(Bounds.Min.Y, 1, false);
+	const int32 EndX = FindClippedAxisLimit(Bounds.Max.X, 0, true);
+	const int32 EndY = FindClippedAxisLimit(Bounds.Max.Y, 1, true);
+	if (FirstX >= EndX || FirstY >= EndY)
+	{
+		return;
+	}
+
+	OutTiles.Reserve((EndX - FirstX) * (EndY - FirstY));
+	for (int32 TileY = FirstY; TileY < EndY; ++TileY)
+	{
+		for (int32 TileX = FirstX; TileX < EndX; ++TileX)
+		{
+			OutTiles.Emplace(TileX, TileY);
+		}
+	}
+}
+
+int32 FCustomNavTileGrid::FindClippedAxisLimit(const double Bound, const int32 Axis, const bool bIsUpperBound) const
+{
+	int32 First = 0;
+	int32 Last = Axis == 0 ? TilesX : TilesY;
+	// Compare actual clipped edges so translated grids and inclusive seam contacts use the same bounds as baking.
+	while (First < Last)
+	{
+		const int32 Middle = First + (Last - First) / 2;
+		const FIntPoint Coord = Axis == 0 ? FIntPoint(Middle, 0) : FIntPoint(0, Middle);
+		const FBox ClipBounds = GetClipBounds(Coord);
+		const bool bIsBefore = bIsUpperBound ? ClipBounds.Min[Axis] <= Bound : ClipBounds.Max[Axis] < Bound;
+		if (bIsBefore)
+		{
+			First = Middle + 1;
+		}
+		else
+		{
+			Last = Middle;
+		}
+	}
+	return First;
+}
+
 bool FCustomNavTileGrid::IsAffectedBy(const FBox& Bounds) const
 {
 	if (!IsValid() || !Bounds.IsValid)

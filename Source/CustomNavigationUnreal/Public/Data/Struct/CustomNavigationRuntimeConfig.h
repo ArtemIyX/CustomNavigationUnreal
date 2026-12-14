@@ -23,8 +23,8 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRuntimeConfig
 	/** Path queries that are queued, running or finished and not collected. */
 	int32 MaxPathRequests = DefaultMaxPathRequests;
 	/**
-	 * Waypoint memory of those queries [bytes]. A query reserves room for its MaxWaypoints when it is submitted and gives
-	 * back what its route did not need when it finishes.
+	 * Waypoint memory [bytes]. A query reserves room for its MaxWaypoints when submitted, then gives back what its route
+	 * did not use. A cancelled running query keeps its reservation until the worker has discarded the result.
 	 */
 	FByteCount MaxPathResultBytes = DefaultMaxPathResultBytes;
 	/** Region submissions that are waiting, running or finished and not collected. */

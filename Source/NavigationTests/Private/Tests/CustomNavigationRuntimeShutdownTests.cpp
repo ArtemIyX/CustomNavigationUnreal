@@ -4,6 +4,7 @@
 #include "Tests/CustomNavigationRuntimeShutdownCall.h"
 #include "Tests/CustomNavigationRuntimeTestEnv.h"
 #include "Tests/CustomNavigationRuntimeTestGate.h"
+#include "Tests/CustomNavigationRuntimeTestProcess.h"
 #include "Tests/CustomNavigationRuntimeTestScene.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/AutomationTest.h"
@@ -99,7 +100,7 @@ bool FCustomNavRuntimeShutdownSaturatedTest::RunTest(const FString& Parameters)
 	const TArray<FCustomNavPathCompletion> PathResults = Env.WaitForPaths(TEXT("Queries"), Paths);
 	const TArray<FCustomNavBuildCompletion> BuildResults = Env.WaitForBuilds(TEXT("Builds"), Builds);
 	TestFalse(TEXT("The results did not wait for the held query"), Call.HasReturned());
-	Env.GetGate().ReleaseQueries();
+	Env.GetGate().ReleaseAll();
 	Call.Join();
 
 	FCustomNavRuntimeBurst::TestOneResultEach(*this, TEXT("Queries"), Paths, PathResults);
@@ -127,27 +128,45 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCustomNavRuntimeShutdownRunningBakeTest,
 
 bool FCustomNavRuntimeShutdownRunningBakeTest::RunTest(const FString& Parameters)
 {
+	if (!FCustomNavRuntimeTestProcess::IsChild(*this))
+	{
+		return FCustomNavRuntimeTestProcess::Start(*this);
+	}
+
 	const FVector Center(0.0, 0.0, 0.0);
 	const FCustomNavRegionKey Key(TEXT("ShutdownRunningBake"));
 	const FCustomNavRegionBuildRequest Region = FCustomNavRuntimeTestScene::MakeFloorRegion(Key, Center);
 	FCustomNavRuntimeTestEnv Env(*this);
 	if (!Env.Init())
 	{
-		return false;
+		return FCustomNavRuntimeTestProcess::FinishChild(*this, false);
 	}
 	FCustomNavRuntime& Runtime = Env.GetRuntime();
 	// The last tile, so the region would be published right after this bake.
 	Env.GetGate().HoldBake(Key, FIntPoint(1, 1));
 	const FCustomNavRequestHandle Build = Env.TestAccepted(TEXT("Build"), Runtime.SubmitRegion(Region));
-	TestTrue(TEXT("The last bake is held"), Env.GetGate().WaitForHeldBake());
-	// The gate lets the bake go only because the shutdown cancels it.
-	Runtime.Shutdown();
+	if (!TestTrue(TEXT("The last bake is held"), Env.GetGate().WaitForHeldBake()))
+	{
+		return FCustomNavRuntimeTestProcess::FinishChild(*this, false);
+	}
+	FCustomNavRuntimeShutdownCall Call(Runtime);
+	if (!TestTrue(TEXT("The shutdown started"), Call.Start()))
+	{
+		return FCustomNavRuntimeTestProcess::FinishChild(*this, false);
+	}
+
+	// A healthy shutdown returns while the gate is still held because it cancelled the bake.
+	constexpr uint32 ShutdownTimeoutMs = 30000;
+	const bool bHasReturned = Call.WaitForReturn(ShutdownTimeoutMs);
+	TestTrue(TEXT("Shutdown cancelled the held bake"), bHasReturned);
+	Env.GetGate().ReleaseAll();
+	Call.Join();
 
 	Env.TestBuild(TEXT("Build"), Env.WaitForBuild(TEXT("Build"), Build), ECustomNavBuildStatus::Cancelled, false);
 	TestFalse(TEXT("Nothing is published late"), Runtime.GetCurrentMesh(Key).IsValid());
 	TestEqual(TEXT("No bake followed"), Env.GetGate().GetBakes().Num(), FCustomNavTileTestEnv::NumTiles);
 	Env.TestNothingHeld(TEXT("After the shutdown"));
-	return true;
+	return FCustomNavRuntimeTestProcess::FinishChild(*this, bHasReturned);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

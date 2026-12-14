@@ -1,32 +1,40 @@
 // Created by Stalker7274
 
 #include "Runtime/CustomNavigationChunkBounds.h"
+#include "Data/Struct/CustomNavigationCancellation.h"
 #include "Data/Struct/CustomNavigationGeometryChunk.h"
 
-FBox FCustomNavChunkBounds::Compute(const FCustomNavGeometryChunk& Chunk)
+bool FCustomNavChunkBounds::Compute(
+	const FCustomNavGeometryChunk& Chunk, const FCustomNavCancellation& Cancellation, FBox& OutBounds)
 {
+	OutBounds = FBox(ForceInit);
 	if (Chunk.Vertices.IsEmpty() && !Chunk.Indices.IsEmpty())
 	{
-		return MakeUnbounded();
+		OutBounds = MakeUnbounded();
+		return true;
 	}
-	FBox Bounds(ForceInit);
 	for (const FVector& Vertex : Chunk.Vertices)
 	{
+		if (Cancellation.IsCancelled())
+		{
+			return false;
+		}
 		if (Vertex.ContainsNaN())
 		{
-			return MakeUnbounded();
+			OutBounds = MakeUnbounded();
+			return true;
 		}
-		Bounds += Vertex;
+		OutBounds += Vertex;
 	}
 	for (const FCustomNavSolidVolume& Volume : Chunk.SolidVolumes)
 	{
-		if (!HasKnownExtent(Volume))
+		if (!TryAccumulateVolume(Volume, Cancellation, OutBounds))
 		{
-			return MakeUnbounded();
+			OutBounds = MakeUnbounded();
+			break;
 		}
-		Bounds += ComputeVolume(Volume);
 	}
-	return Bounds;
+	return !Cancellation.IsCancelled();
 }
 
 FBox FCustomNavChunkBounds::MakeUnbounded()
@@ -34,25 +42,21 @@ FBox FCustomNavChunkBounds::MakeUnbounded()
 	return FBox(FVector(-UE_DOUBLE_BIG_NUMBER), FVector(UE_DOUBLE_BIG_NUMBER));
 }
 
-FBox FCustomNavChunkBounds::ComputeVolume(const FCustomNavSolidVolume& Volume)
+bool FCustomNavChunkBounds::TryAccumulateVolume(
+	const FCustomNavSolidVolume& Volume, const FCustomNavCancellation& Cancellation, FBox& OutBounds)
 {
-	FBox Bounds(ForceInit);
-	for (const FVector2D& Point : Volume.Footprint)
+	if (Volume.Footprint.IsEmpty() || !FMath::IsFinite(Volume.MinZ) || !FMath::IsFinite(Volume.MaxZ))
 	{
-		Bounds += FVector(Point, Volume.MinZ);
-		Bounds += FVector(Point, Volume.MaxZ);
+		return false;
 	}
-	return Bounds;
-}
-
-bool FCustomNavChunkBounds::HasKnownExtent(const FCustomNavSolidVolume& Volume)
-{
 	for (const FVector2D& Point : Volume.Footprint)
 	{
-		if (Point.ContainsNaN())
+		if (Cancellation.IsCancelled() || Point.ContainsNaN())
 		{
 			return false;
 		}
+		OutBounds += FVector(Point, Volume.MinZ);
+		OutBounds += FVector(Point, Volume.MaxZ);
 	}
-	return !Volume.Footprint.IsEmpty() && FMath::IsFinite(Volume.MinZ) && FMath::IsFinite(Volume.MaxZ);
+	return true;
 }

@@ -1,5 +1,6 @@
 // Created by Stalker7274
 
+#include "Data/Struct/CustomNavigationBuildCompletion.h"
 #include "Data/Struct/CustomNavigationBuildTurn.h"
 #include "Runtime/CustomNavigationRuntimeState.h"
 #include "Misc/ScopeLock.h"
@@ -22,6 +23,8 @@ bool FCustomNavRuntimeState::BeginBuildTurn(FCustomNavBuildTurn& OutTurn)
 	OutTurn.BuildId = Region.BuildId;
 	OutTurn.Pending = MoveTemp(Region.Pending);
 	Region.Pending = FCustomNavPendingInput();
+	Region.PreparationCancellation = MakeShared<FCustomNavCancellation, ESPMode::ThreadSafe>();
+	OutTurn.PreparationCancellation = Region.PreparationCancellation;
 	OutTurn.Geometry = Region.Geometry;
 	OutTurn.Build = Region.Build;
 	return true;
@@ -77,6 +80,7 @@ void FCustomNavRuntimeState::EndBuildTurn(const FCustomNavBuildTurn& Turn)
 	{
 		return;
 	}
+	Region->PreparationCancellation.Reset();
 	Region->RunningBake = FCustomNavRunningBake();
 	const bool bIsWaiting = BuildOrder.Contains(Turn.Request.Key);
 	if (Region->BuildId != FCustomNavRequestHandle::InvalidId && !bIsWaiting)
@@ -89,8 +93,27 @@ void FCustomNavRuntimeState::CollectBuilds(
 	TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavBuildCompletion>& OutCompletions)
 {
 	int32 NumPending = 0;
+	TArray<FCustomNavBuildCompletion> Block;
+	Block.Reserve(FMath::Min(CollectBlockSize, InOutHandles.Num()));
+	for (int32 First = 0; First < InOutHandles.Num();)
+	{
+		const int32 End = First + FMath::Min(CollectBlockSize, InOutHandles.Num() - First);
+		CollectBuildBlock(InOutHandles, First, End, NumPending, Block);
+		for (FCustomNavBuildCompletion& Completion : Block)
+		{
+			OutCompletions.Add(MoveTemp(Completion));
+		}
+		Block.Reset();
+		First = End;
+	}
+	InOutHandles.SetNum(NumPending, EAllowShrinking::No);
+}
+
+void FCustomNavRuntimeState::CollectBuildBlock(TArray<FCustomNavRequestHandle>& InOutHandles, const int32 First,
+	const int32 End, int32& InOutNumPending, TArray<FCustomNavBuildCompletion>& OutCompletions)
+{
 	const FScopeLock ScopeLock(&Lock);
-	for (int32 Index = 0; Index < InOutHandles.Num(); ++Index)
+	for (int32 Index = First; Index < End; ++Index)
 	{
 		const FCustomNavRequestHandle Handle = InOutHandles[Index];
 		const FCustomNavBuildRecord* const Record = Builds.Find(Handle.Id);
@@ -103,10 +126,9 @@ void FCustomNavRuntimeState::CollectBuilds(
 			OutCompletions.Add(TakeBuild(Handle));
 			continue;
 		}
-		InOutHandles[NumPending] = Handle;
-		++NumPending;
+		InOutHandles[InOutNumPending] = Handle;
+		++InOutNumPending;
 	}
-	InOutHandles.SetNum(NumPending, EAllowShrinking::No);
 }
 
 FCustomNavRuntimeRegion* FCustomNavRuntimeState::FindTurnRegion(const FCustomNavBuildTurn& Turn)
@@ -117,13 +139,13 @@ FCustomNavRuntimeRegion* FCustomNavRuntimeState::FindTurnRegion(const FCustomNav
 
 FCustomNavBuildCompletion FCustomNavRuntimeState::TakeBuild(const FCustomNavRequestHandle& Handle)
 {
-	const FCustomNavBuildRecord Record = Builds.Take(Handle.Id);
+	FCustomNavBuildRecord Record = Builds.Take(Handle.Id);
 	FCustomNavBuildCompletion Completion;
 	Completion.Handle = Handle;
 	Completion.Key = Record.Key;
 	Completion.Status = Record.Status;
 	Completion.Revision = Record.Revision;
-	Completion.Diagnostics = Record.Diagnostics;
+	Completion.Diagnostics = MoveTemp(Record.Diagnostics);
 	Completion.bIsCurrent = IsCurrent(Record.Key, Record.RegionInstanceId, Record.Revision);
 	return Completion;
 }

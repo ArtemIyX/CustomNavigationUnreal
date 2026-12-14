@@ -25,7 +25,12 @@ bool FCustomNavQueryWork::RunNext()
 	{
 		Probe->OnQueryStarting(FCustomNavRequestHandle{Job.Id});
 	}
-	State.FinishPath(Job.Id, FindPath(Job));
+	FCustomNavPathResult Result;
+	if (!State.IsRunningPathCancelled())
+	{
+		Result = FindPath(Job);
+	}
+	State.FinishPath(Job.Id, MoveTemp(Result));
 	return true;
 }
 

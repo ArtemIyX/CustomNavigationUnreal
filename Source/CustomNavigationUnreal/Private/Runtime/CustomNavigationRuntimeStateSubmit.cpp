@@ -10,6 +10,11 @@
 FCustomNavSubmitResult FCustomNavRuntimeState::SubmitRegion(const FCustomNavRegionBuildRequest& Request)
 {
 	FCustomNavSubmitResult Result;
+	if (IsClosed())
+	{
+		Result.Status = ECustomNavSubmitStatus::ShutDown;
+		return Result;
+	}
 	Result.Status = ECustomNavSubmitStatus::InvalidInput;
 	FCustomNavTileGrid Grid;
 	if (!FCustomNavBuildRequestValidator::ValidateRegion(Request, Grid, Result.Diagnostics))
@@ -36,12 +41,18 @@ FCustomNavSubmitResult FCustomNavRuntimeState::SubmitRegion(const FCustomNavRegi
 	Region.Pending.DirtyTiles.Empty();
 	Region.Pending.bIsReset = true;
 	Result.Handle.Id = StartBuild(Region, Geometry, Released);
+	Region.GridRevision = Region.Revision;
 	return Result;
 }
 
 FCustomNavSubmitResult FCustomNavRuntimeState::SubmitUpdate(const FCustomNavRegionUpdateRequest& Request)
 {
 	FCustomNavSubmitResult Result;
+	if (IsClosed())
+	{
+		Result.Status = ECustomNavSubmitStatus::ShutDown;
+		return Result;
+	}
 	Result.Status = ECustomNavSubmitStatus::InvalidInput;
 	if (!FCustomNavBuildRequestValidator::ValidateUpdate(Request, Result.Diagnostics))
 	{
@@ -53,39 +64,59 @@ FCustomNavSubmitResult FCustomNavRuntimeState::SubmitUpdate(const FCustomNavRegi
 		return Result;
 	}
 
-	FCustomNavReleasedData Released;
-	FCustomNavGeometryLeasePtr Geometry;
-	const FScopeLock ScopeLock(&Lock);
-	FCustomNavRuntimeRegion* const Region = Regions.Find(Request.Key);
-	if (!bIsClosed && (Region == nullptr || Region->CoordinateFrame != Request.CoordinateFrame))
+	for (;;)
 	{
-		Result.Status = ECustomNavSubmitStatus::UnknownRegion;
+		FCustomNavTileGrid Grid;
+		FRevision GridRevision = 0;
+		Result.Status = CaptureUpdateGrid(Request, Grid, GridRevision);
+		if (!Result.IsAccepted())
+		{
+			return Result;
+		}
+
+		const TSet<FIntPoint> DirtyTiles = FindDirtyTiles(Grid, Request.DirtyBounds);
+		FCustomNavReleasedData Released;
+		FCustomNavGeometryLeasePtr Geometry;
+		const FScopeLock ScopeLock(&Lock);
+		FCustomNavRuntimeRegion* const Region = FindUpdateRegion(Request);
+		const bool bIsShutDown = IsClosed();
+		if (bIsShutDown || Region == nullptr)
+		{
+			Result.Status = bIsShutDown ? ECustomNavSubmitStatus::ShutDown : ECustomNavSubmitStatus::UnknownRegion;
+			return Result;
+		}
+		if (Region->GridRevision != GridRevision)
+		{
+			continue;
+		}
+
+		Result.Status = AdmitBuild(Request.Key, Request.Geometry, GeometryBytes, Geometry);
+		if (!Result.IsAccepted())
+		{
+			return Result;
+		}
+		Region->Pending.DirtyTiles.Append(DirtyTiles);
+		const bool bIsUnchanged = Region->IsSettled() && Region->Pending.DirtyTiles.IsEmpty();
+		Result.Handle.Id = bIsUnchanged ? CompleteUnchanged(*Region) : StartBuild(*Region, Geometry, Released);
 		return Result;
 	}
-	Result.Status = AdmitBuild(Request.Key, Request.Geometry, GeometryBytes, Geometry);
-	if (!Result.IsAccepted())
-	{
-		return Result;
-	}
-	for (const FBox& Bounds : Request.DirtyBounds)
-	{
-		Region->Pending.DirtyTiles.Append(Region->Grid.FindTilesOverlapping(Bounds));
-	}
-	const bool bIsUnchanged = Region->IsSettled() && Region->Pending.DirtyTiles.IsEmpty();
-	Result.Handle.Id = bIsUnchanged ? CompleteUnchanged(*Region) : StartBuild(*Region, Geometry, Released);
-	return Result;
 }
 
 FCustomNavSubmitResult FCustomNavRuntimeState::SubmitPath(const FCustomNavPathSubmission& Submission)
 {
 	FCustomNavSubmitResult Result;
+	if (IsClosed())
+	{
+		Result.Status = ECustomNavSubmitStatus::ShutDown;
+		return Result;
+	}
 	if (!Submission.Request.IsValid() || !Paths.CanEverFit(Submission.Request))
 	{
 		Result.Status = ECustomNavSubmitStatus::InvalidInput;
 		return Result;
 	}
 	const FScopeLock ScopeLock(&Lock);
-	if (bIsClosed)
+	if (IsClosed())
 	{
 		Result.Status = ECustomNavSubmitStatus::ShutDown;
 		return Result;
@@ -103,6 +134,52 @@ FCustomNavSubmitResult FCustomNavRuntimeState::SubmitPath(const FCustomNavPathSu
 	return Result;
 }
 
+bool FCustomNavRuntimeState::IsClosed() const
+{
+	return bIsClosed.load(std::memory_order_relaxed);
+}
+
+ECustomNavSubmitStatus FCustomNavRuntimeState::CaptureUpdateGrid(
+	const FCustomNavRegionUpdateRequest& Request, FCustomNavTileGrid& OutGrid, FRevision& OutGridRevision)
+{
+	const FScopeLock ScopeLock(&Lock);
+	if (IsClosed())
+	{
+		return ECustomNavSubmitStatus::ShutDown;
+	}
+	const FCustomNavRuntimeRegion* const Region = FindUpdateRegion(Request);
+	if (Region == nullptr)
+	{
+		return ECustomNavSubmitStatus::UnknownRegion;
+	}
+	OutGrid = Region->Grid;
+	OutGridRevision = Region->GridRevision;
+	return ECustomNavSubmitStatus::Accepted;
+}
+
+TSet<FIntPoint> FCustomNavRuntimeState::FindDirtyTiles(const FCustomNavTileGrid& Grid, const TArray<FBox>& DirtyBounds)
+{
+	TSet<FIntPoint> DirtyTiles;
+	DirtyTiles.Reserve(Grid.NumTiles());
+	TArray<FIntPoint> AffectedTiles;
+	for (const FBox& Bounds : DirtyBounds)
+	{
+		Grid.FindTilesWithClippedGeometry(Bounds, AffectedTiles);
+		DirtyTiles.Append(AffectedTiles);
+		if (DirtyTiles.Num() == Grid.NumTiles())
+		{
+			break;
+		}
+	}
+	return DirtyTiles;
+}
+
+FCustomNavRuntimeRegion* FCustomNavRuntimeState::FindUpdateRegion(const FCustomNavRegionUpdateRequest& Request)
+{
+	FCustomNavRuntimeRegion* const Region = Regions.Find(Request.Key);
+	return Region != nullptr && Region->CoordinateFrame == Request.CoordinateFrame ? Region : nullptr;
+}
+
 bool FCustomNavRuntimeState::CanEverHold(const FByteCount GeometryBytes, FCustomNavDiagnostics& Diagnostics) const
 {
 	if (GeometryBudget->CanEverFit(GeometryBytes))
@@ -118,7 +195,7 @@ ECustomNavSubmitStatus FCustomNavRuntimeState::AdmitBuild(const FCustomNavRegion
 	const TArray<FCustomNavGeometryChunkPtr>& Geometry, const FByteCount GeometryBytes,
 	FCustomNavGeometryLeasePtr& OutLease)
 {
-	if (bIsClosed)
+	if (IsClosed())
 	{
 		return ECustomNavSubmitStatus::ShutDown;
 	}
@@ -155,6 +232,7 @@ FCustomNavRuntimeState::FRequestId FCustomNavRuntimeState::StartBuild(
 	FCustomNavRuntimeRegion& Region, const FCustomNavGeometryLeasePtr& Geometry, FCustomNavReleasedData& Released)
 {
 	ResolveBuild(Region, ECustomNavBuildStatus::Superseded, FCustomNavDiagnostics());
+	CancelPreparation(Region);
 	// A running bake of a tile the change does not touch stays useful for the new build.
 	if (Region.Pending.bIsReset || Region.Pending.DirtyTiles.Contains(Region.RunningBake.Coord))
 	{
@@ -173,7 +251,8 @@ FCustomNavRuntimeState::FRequestId FCustomNavRuntimeState::StartBuild(
 	Record.RegionInstanceId = Region.InstanceId;
 	Record.Revision = Region.Revision;
 	Builds.Add(Region.BuildId, Record);
-	BuildOrder.AddUnique(Region.Request.Key);
+	BuildOrder.RemoveSingle(Region.Request.Key);
+	BuildOrder.Add(Region.Request.Key);
 	return Region.BuildId;
 }
 

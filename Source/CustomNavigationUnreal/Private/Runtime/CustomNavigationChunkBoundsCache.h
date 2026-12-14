@@ -5,27 +5,34 @@
 #include "CoreMinimal.h"
 #include "Data/Struct/CustomNavigationChunkBoundsEntry.h"
 
-/**
- * Bounds of the chunks of a region's latest geometry. An update passes all geometry of its region and shares what did not
- * change, so the bounds of large chunks are remembered instead of reading every vertex again.
- */
+class FCustomNavTileGrid;
+struct FCustomNavCancellation;
+
+/** Tile source index of the latest geometry. Retains only weak references to chunks whose bounds are cached. */
 class FCustomNavChunkBoundsCache
 {
 public:
-	/** Takes over new geometry. Remembers nothing about chunks that are not part of it. */
-	void Update(const TArray<FCustomNavGeometryChunkPtr>& Chunks);
-	/** Bounds of every chunk of the latest geometry, in order. */
-	[[nodiscard]] const TArray<FBox>& GetBounds() const { return Bounds; }
+	/** Replaces the index only when all chunks were processed. */
+	[[nodiscard]] bool Update(const TArray<FCustomNavGeometryChunkPtr>& Chunks, const FCustomNavTileGrid& Grid,
+		const FCustomNavCancellation& Cancellation);
+	/** Returns sources in submission order, including conservative candidates whose exact extent is unknown. */
+	[[nodiscard]] TArray<const FCustomNavGeometryChunk*> FindSources(
+		const TArray<FCustomNavGeometryChunkPtr>& Chunks, const FCustomNavTileGrid& Grid, const FIntPoint& Coord,
+		const FCustomNavCancellation& Cancellation) const;
 
 private:
 	using FEntryMap = TMap<const FCustomNavGeometryChunk*, FCustomNavChunkBoundsEntry>;
+	using FWideChunk = TPair<int32, FBox>;
 
 	/** Reading fewer vertices than this is not slower than looking the chunk up. */
 	static constexpr int32 MinRememberedVertices = 64;
+	/** Large or malformed chunks use one bounds entry instead of making a copy of their index in every tile. */
+	static constexpr int32 MaxBucketsPerChunk = 8;
 
-	/** Bounds of a large chunk: those in OldEntries, or read from its vertices. */
-	[[nodiscard]] static FBox FindOrCompute(const FCustomNavGeometryChunkPtr& Chunk, const FEntryMap& OldEntries);
+	[[nodiscard]] bool FindOrCompute(
+		const FCustomNavGeometryChunkPtr& Chunk, const FCustomNavCancellation& Cancellation, FBox& OutBounds) const;
 
-	TArray<FBox> Bounds;
+	TArray<TArray<int32>> Buckets;
+	TArray<FWideChunk> WideChunks;
 	FEntryMap Entries;
 };

@@ -135,4 +135,47 @@ bool FCustomNavRuntimeBuildBurstTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCustomNavRuntimeCollectBuildBlocksTest, "CustomNavigation.Runtime.CollectBuildBlocks",
+	FCustomNavRuntimeTestEnv::Flags)
+
+bool FCustomNavRuntimeCollectBuildBlocksTest::RunTest(const FString& Parameters)
+{
+	constexpr int32 UnknownHandlesPerGap = 512;
+	const FCustomNavRegionKey Key(TEXT("CollectBuildBlocks"));
+	const FCustomNavRegionBuildRequest Region = FCustomNavRuntimeTestScene::MakeFloorRegion(Key, FVector::ZeroVector);
+	FCustomNavRuntimeTestEnv Env(*this);
+	if (!Env.Init())
+	{
+		return false;
+	}
+	FCustomNavRuntime& Runtime = Env.GetRuntime();
+	Env.GetGate().HoldBake(Key, FIntPoint(0, 0));
+	const FCustomNavRequestHandle First = Env.TestAccepted(TEXT("First build"), Runtime.SubmitRegion(Region));
+	const FCustomNavRequestHandle Second = Env.TestAccepted(TEXT("Second build"), Runtime.SubmitRegion(Region));
+	if (!TestTrue(TEXT("A bake is held"), Env.GetGate().WaitForHeldBake()))
+	{
+		return false;
+	}
+
+	TArray<FCustomNavRequestHandle> Pending;
+	Pending.SetNum(2 * UnknownHandlesPerGap + 2);
+	Pending[0] = Second;
+	Pending[UnknownHandlesPerGap] = First;
+	Pending.Last() = First;
+	TArray<FCustomNavBuildCompletion> Completions;
+	Runtime.CollectBuilds(Pending, Completions);
+	TestTrue(TEXT("Only the unfinished build remains"), Pending == TArray<FCustomNavRequestHandle>{Second});
+	if (TestEqual(TEXT("The finished build was collected once"), Completions.Num(), 1))
+	{
+		TestTrue(TEXT("Completion identifies the superseded build"), Completions[0].Handle == First);
+		Env.TestBuild(TEXT("First build"), Completions[0], ECustomNavBuildStatus::Superseded, false);
+	}
+
+	Env.GetGate().ReleaseBakes();
+	Env.TestBuild(
+		TEXT("Second build"), Env.WaitForBuild(TEXT("Second build"), Second), ECustomNavBuildStatus::Success, true);
+	Env.TestNothingHeld(TEXT("Both completions were collected"));
+	return true;
+}
+
 #endif

@@ -19,7 +19,9 @@ struct FCustomNavRuntimeRegion
 	FCustomNavRegionRequest Request;
 	/** Grid of Request, to find the tiles an update touches. */
 	FCustomNavTileGrid Grid;
-	/** Revision of the latest accepted submission. */
+	/** Revision assigned when the grid was last replaced by SubmitRegion. */
+	uint64 GridRevision = 0;
+	/** Revision of the latest accepted submission that changes the mesh. */
 	uint64 Revision = 0;
 	/** Handle id of the unfinished build, 0 when Outcome is final for Revision. */
 	uint64 BuildId = 0;
@@ -29,6 +31,7 @@ struct FCustomNavRuntimeRegion
 	FCustomNavGeometryLeasePtr Geometry;
 	/** Shared with the builder thread, which alone looks inside. */
 	FCustomNavRegionBuildPtr Build;
+	TSharedPtr<FCustomNavCancellation, ESPMode::ThreadSafe> PreparationCancellation;
 	FCustomNavRunningBake RunningBake;
 
 	/** The latest submission was built: the outcome is a mesh or a region without walkable ground. */

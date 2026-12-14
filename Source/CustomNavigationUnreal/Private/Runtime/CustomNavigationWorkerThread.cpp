@@ -3,6 +3,8 @@
 #include "Runtime/CustomNavigationWorkerThread.h"
 #include "Runtime/CustomNavigationWork.h"
 
+thread_local const FCustomNavWorkerThread* FCustomNavWorkerThread::CurrentWorker = nullptr;
+
 FCustomNavWorkerThread::FCustomNavWorkerThread(ICustomNavWork& InWork)
 	: Work(InWork)
 {
@@ -35,8 +37,14 @@ void FCustomNavWorkerThread::Join()
 	}
 }
 
+bool FCustomNavWorkerThread::IsCurrentThread() const
+{
+	return FCustomNavWorkerThread::CurrentWorker == this;
+}
+
 uint32 FCustomNavWorkerThread::Run()
 {
+	FCustomNavWorkerThread::CurrentWorker = this;
 	while (!bIsStopRequested.load())
 	{
 		if (!Work.RunNext())
@@ -44,6 +52,7 @@ uint32 FCustomNavWorkerThread::Run()
 			WakeEvent->Wait();
 		}
 	}
+	FCustomNavWorkerThread::CurrentWorker = nullptr;
 	return 0;
 }
 

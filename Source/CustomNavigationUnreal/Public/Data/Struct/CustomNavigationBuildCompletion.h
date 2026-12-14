@@ -24,6 +24,6 @@ struct FCustomNavBuildCompletion
 	/** Revision the submission was built for; a published mesh and the paths found on it carry the same one. */
 	uint64 Revision = 0;
 	FCustomNavDiagnostics Diagnostics;
-	/** Evaluated at collection: the region still exists and nothing was submitted for it since. */
+	/** At collection, this region instance and revision are still current. No-op updates share the existing revision. */
 	uint8 bIsCurrent : 1 = 0;
 };

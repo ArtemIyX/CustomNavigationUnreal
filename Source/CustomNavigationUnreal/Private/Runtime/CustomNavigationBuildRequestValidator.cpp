@@ -24,7 +24,9 @@ bool FCustomNavBuildRequestValidator::ValidateRegion(
 		return false;
 	}
 	OutGrid = FCustomNavTileGrid::Make(Request.Region.WorldBounds, Request.Region.Settings, Diagnostics);
-	return OutGrid.IsValid();
+	return OutGrid.IsValid()
+		&& CustomNavigation::ValidateSnapshotHeight(
+			OutGrid.GetInputBounds(FIntPoint::ZeroValue), Request.Region.Settings, Diagnostics);
 }
 
 bool FCustomNavBuildRequestValidator::ValidateUpdate(
@@ -71,5 +73,6 @@ bool FCustomNavBuildRequestValidator::ValidateDirtyBounds(
 
 bool FCustomNavBuildRequestValidator::IsUsableBox(const FBox& Box)
 {
-	return Box.IsValid && !Box.ContainsNaN() && Box.GetSize().GetMin() >= 0.0;
+	return Box.IsValid && !Box.ContainsNaN() && Box.Min.X <= Box.Max.X && Box.Min.Y <= Box.Max.Y
+		&& Box.Min.Z <= Box.Max.Z;
 }

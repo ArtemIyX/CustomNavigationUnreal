@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "HAL/Event.h"
 #include "HAL/Runnable.h"
 #include "Templates/UniquePtr.h"
 #include <atomic>
@@ -22,6 +23,7 @@ public:
 
 	[[nodiscard]] bool Start();
 	[[nodiscard]] bool HasReturned() const { return bHasReturned.load(); }
+	[[nodiscard]] bool WaitForReturn(uint32 TimeoutMs);
 	void Join();
 
 	virtual uint32 Run() override;
@@ -29,6 +31,7 @@ public:
 private:
 	FCustomNavRuntime& Runtime;
 	TUniquePtr<FRunnableThread> Thread;
+	FEventRef Returned{EEventMode::ManualReset};
 	std::atomic<bool> bHasReturned{false};
 };
 

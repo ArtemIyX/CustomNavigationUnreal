@@ -4,12 +4,12 @@
 
 #include "CoreMinimal.h"
 #include "Build/CustomNavigationTiledRegion.h"
+#include "Data/Struct/CustomNavigationBuildToken.h"
 #include "Runtime/CustomNavigationChunkBoundsCache.h"
 
 struct FCustomNavBuildOutcome;
 struct FCustomNavBuildTurn;
 struct FCustomNavCancellation;
-struct FCustomNavGeometryChunk;
 
 /**
  * Tiles of one runtime region: what is dirty, baked and published. Used by the builder thread only, so baking and
@@ -21,7 +21,7 @@ public:
 	using FRevision = FCustomNavTiledRegion::FRevision;
 
 	/** Applies what was submitted since the last turn. Tiles it touches lose their unpublished results. */
-	void Absorb(const FCustomNavBuildTurn& Turn);
+	[[nodiscard]] bool Absorb(const FCustomNavBuildTurn& Turn);
 	/** The tile to bake next; false when every dirty tile has a result and the region can be published. */
 	[[nodiscard]] bool FindNextTile(FIntPoint& OutCoord) const;
 	[[nodiscard]] static FCustomNavBuildToken MakeToken(const FCustomNavBuildTurn& Turn, const FIntPoint& Coord);
@@ -38,10 +38,6 @@ public:
 	void Discard();
 
 private:
-	/** Chunks of the turn that reach the part of the region a tile rasterizes. */
-	[[nodiscard]] TArray<const FCustomNavGeometryChunk*> FindChunks(
-		const FCustomNavBuildTurn& Turn, const FIntPoint& Coord) const;
-
 	FCustomNavTiledRegion Tiles;
 	FCustomNavChunkBoundsCache ChunkBounds;
 };

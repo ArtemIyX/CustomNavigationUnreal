@@ -6,6 +6,7 @@
 #include "Containers/Deque.h"
 #include "Data/Struct/CustomNavigationPathRecord.h"
 #include "Runtime/CustomNavigationMemoryBudget.h"
+#include <atomic>
 
 struct FCustomNavRuntimeConfig;
 
@@ -29,8 +30,12 @@ public:
 	[[nodiscard]] bool TryAdd(FRequestId Id, const FCustomNavPathRequest& Request, uint64 RegionInstanceId);
 	/** Takes the oldest query that was not cancelled meanwhile; nullptr when none waits. */
 	[[nodiscard]] const FCustomNavPathRecord* TakeNext(FRequestId& OutId);
-	/** Stores the result of a query, unless it was cancelled while it ran. */
-	void Finish(FRequestId Id, FCustomNavPathResult&& Result);
+	/** Only the query worker reads this for its current job. */
+	[[nodiscard]] bool IsRunningCancelled() const;
+	/** Stores a finished result, or returns the bytes to release after discarding a cancelled search's result. */
+	[[nodiscard]] FByteCount Finish(FRequestId Id, FCustomNavPathResult&& Result);
+	/** Thread-safe; called after the drained result's waypoint storage is freed. */
+	void ReleaseDrainedBytes(FByteCount Bytes);
 	/** Ends an unfinished query as Cancelled. Returns false if it is finished or unknown. */
 	[[nodiscard]] bool Cancel(FRequestId Id);
 	void CancelAll();
@@ -40,6 +45,9 @@ public:
 
 	[[nodiscard]] int32 Num() const { return Records.Num(); }
 	[[nodiscard]] FByteCount GetReservedBytes() const { return ResultBytes.GetReserved(); }
+#if WITH_DEV_AUTOMATION_TESTS
+	[[nodiscard]] int32 NumQueuedIdsForTesting() const { return Queue.Num(); }
+#endif
 
 private:
 	/** The queue may hold this many times the request limit before its stale ids are dropped. */
@@ -48,6 +56,7 @@ private:
 	[[nodiscard]] bool IsUnfinished(FRequestId Id) const;
 	/** Removes the ids of cancelled queries from the queue and keeps the order of the others. */
 	void DropStaleIds();
+	void CancelRecord(FRequestId Id, FCustomNavPathRecord& Record);
 	void Complete(FCustomNavPathRecord& Record, FCustomNavPathResult&& Result);
 
 	TMap<FRequestId, FCustomNavPathRecord> Records;
@@ -58,4 +67,8 @@ private:
 	TDeque<FRequestId> Queue;
 	FCustomNavMemoryBudget ResultBytes;
 	const int32 MaxRequests;
+	/** Keep the sole running search's reservation alive even if its cancelled record is collected. */
+	FRequestId RunningId = 0;
+	FByteCount RunningReservedBytes = 0;
+	std::atomic<bool> bIsRunningCancelled{false};
 };

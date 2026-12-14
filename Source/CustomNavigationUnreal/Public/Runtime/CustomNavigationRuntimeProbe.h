@@ -24,7 +24,7 @@ public:
 
 	/**
 	 * Called on the query worker after a query took the mesh it runs on and before it searches. The call may block; a
-	 * shutdown ends only after it returned.
+	 * shutdown from another thread waits for this call to return.
 	 */
 	virtual void OnQueryStarting(const FCustomNavRequestHandle& Handle) = 0;
 };

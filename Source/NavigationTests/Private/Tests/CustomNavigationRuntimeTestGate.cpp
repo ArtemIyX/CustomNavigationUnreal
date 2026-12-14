@@ -2,6 +2,7 @@
 
 #include "Tests/CustomNavigationRuntimeTestGate.h"
 #include "Data/Struct/CustomNavigationCancellation.h"
+#include "Runtime/CustomNavigationRuntime.h"
 #include "Misc/ScopeLock.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -44,6 +45,13 @@ void FCustomNavRuntimeTestGate::ReleaseAll()
 	ReleaseQueries();
 }
 
+void FCustomNavRuntimeTestGate::StopRuntimeOnNextQuery(FCustomNavRuntime& Runtime)
+{
+	const FScopeLock ScopeLock(&Lock);
+	RuntimeToStopOnQuery = &Runtime;
+	QueryShutdownReturned->Reset();
+}
+
 bool FCustomNavRuntimeTestGate::WaitForHeldBake()
 {
 	return BakeHeld->Wait(TimeoutMs);
@@ -52,6 +60,11 @@ bool FCustomNavRuntimeTestGate::WaitForHeldBake()
 bool FCustomNavRuntimeTestGate::WaitForHeldQuery()
 {
 	return QueryHeld->Wait(TimeoutMs);
+}
+
+bool FCustomNavRuntimeTestGate::WaitForQueryShutdown()
+{
+	return QueryShutdownReturned->Wait(TimeoutMs);
 }
 
 TArray<FCustomNavBuildToken> FCustomNavRuntimeTestGate::GetBakes() const
@@ -89,12 +102,17 @@ void FCustomNavRuntimeTestGate::OnBakeStarting(
 void FCustomNavRuntimeTestGate::OnQueryStarting(const FCustomNavRequestHandle& Handle)
 {
 	RecordThread();
-	if (!RecordQuery(Handle))
+	FCustomNavRuntime* Runtime = nullptr;
+	if (RecordQuery(Handle, Runtime))
 	{
-		return;
+		QueryHeld->Trigger();
+		QueryReleased->Wait();
 	}
-	QueryHeld->Trigger();
-	QueryReleased->Wait();
+	if (Runtime != nullptr)
+	{
+		Runtime->Shutdown();
+		QueryShutdownReturned->Trigger();
+	}
 }
 
 bool FCustomNavRuntimeTestGate::RecordBake(const FCustomNavBuildToken& Token)
@@ -104,10 +122,12 @@ bool FCustomNavRuntimeTestGate::RecordBake(const FCustomNavBuildToken& Token)
 	return Token.Key == HeldKey && Token.TileCoord == HeldCoord;
 }
 
-bool FCustomNavRuntimeTestGate::RecordQuery(const FCustomNavRequestHandle& Handle)
+bool FCustomNavRuntimeTestGate::RecordQuery(const FCustomNavRequestHandle& Handle, FCustomNavRuntime*& OutRuntimeToStop)
 {
 	const FScopeLock ScopeLock(&Lock);
 	Queries.Add(Handle);
+	OutRuntimeToStop = RuntimeToStopOnQuery;
+	RuntimeToStopOnQuery = nullptr;
 	return bIsHoldingQueries != 0;
 }
 

@@ -122,13 +122,19 @@ bool FCustomNavRuntimeFailedTileTest::RunTest(const FString& Parameters)
 		FCustomNavRuntimeTestScene::MakeObstacleBounds(FCustomNavTileTestEnv::GetTileCenter(Center, FIntPoint(1, 1)));
 	Region.Geometry.Add(FCustomNavRuntimeTestScene::MakeBox(GoodBox));
 	FCustomNavRegionUpdateRequest BrokenUpdate = FCustomNavRuntimeTestScene::MakeUpdate(Key, Region.Geometry, GoodBox);
-	BrokenUpdate.Geometry.Add(FCustomNavRuntimeTestScene::MakeBrokenBox(BrokenBox));
+	const TSharedRef<FCustomNavGeometryChunk, ESPMode::ThreadSafe> BrokenChunk =
+		MakeShared<FCustomNavGeometryChunk, ESPMode::ThreadSafe>(*FCustomNavRuntimeTestScene::MakeBrokenBox(BrokenBox));
+	constexpr int32 InvalidIndexCount = 3 * FCustomNavDiagnostics::MaxEntries;
+	BrokenChunk->Indices.Init(BrokenChunk->Vertices.Num(), InvalidIndexCount);
+	BrokenUpdate.Geometry.Add(BrokenChunk);
 	BrokenUpdate.DirtyBounds.Add(BrokenBox);
 	const FCustomNavRequestHandle Broken = Env.TestAccepted(TEXT("Broken"), Runtime.SubmitUpdate(BrokenUpdate));
 	const FCustomNavBuildCompletion Failure = Env.WaitForBuild(TEXT("Broken"), Broken);
 	Env.TestBuild(TEXT("Broken"), Failure, ECustomNavBuildStatus::InvalidInput, true);
 	TestTrue(
 		TEXT("The failed tile is reported"), Failure.Diagnostics.Contains(ECustomNavDiagnosticCode::TileBuildFailed));
+	TestEqual(TEXT("Stored diagnostics are capped"), Failure.Diagnostics.Entries.Num(), FCustomNavDiagnostics::MaxEntries);
+	TestEqual(TEXT("Errors still include dropped entries"), Failure.Diagnostics.ErrorCount, InvalidIndexCount + 1);
 	TestFalse(TEXT("A failed build publishes nothing"), Runtime.GetCurrentMesh(Key).IsValid());
 	FCustomNavPathTestChecks::TestFailure(*this, TEXT("After the failure"),
 		Env.FindPath(TEXT("After the failure"), Path), ECustomNavPathStatus::MeshUnavailable);
@@ -144,6 +150,50 @@ bool FCustomNavRuntimeFailedTileTest::RunTest(const FString& Parameters)
 	Env.TestMatchesFreshBuild(TEXT("Repaired"), Region);
 	Env.TestNothingHeld(TEXT("After the repair"));
 	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCustomNavRuntimeQueuedReplacementOrderTest,
+	"CustomNavigation.Runtime.QueuedReplacementOrder", FCustomNavRuntimeTestEnv::Flags)
+
+bool FCustomNavRuntimeQueuedReplacementOrderTest::RunTest(const FString& Parameters)
+{
+	const FCustomNavRegionKey BlockerKey(TEXT("Blocker"));
+	const FCustomNavRegionKey ReplacedKey(TEXT("Replaced"));
+	const FCustomNavRegionKey WaitingKey(TEXT("Waiting"));
+	const FVector Center = FVector::ZeroVector;
+	FCustomNavRuntimeTestEnv Env(*this);
+	if (!Env.Init())
+	{
+		return false;
+	}
+	FCustomNavRuntime& Runtime = Env.GetRuntime();
+	FCustomNavRuntimeTestGate& Gate = Env.GetGate();
+	Gate.HoldBake(BlockerKey, FIntPoint::ZeroValue);
+	const FCustomNavRequestHandle Blocker = Env.TestAccepted(
+		TEXT("Blocker"), Runtime.SubmitRegion(FCustomNavRuntimeTestScene::MakeFloorRegion(BlockerKey, Center)));
+	if (!TestTrue(TEXT("The builder is holding the blocker"), Gate.WaitForHeldBake()))
+	{
+		Gate.ReleaseBakes();
+		return false;
+	}
+
+	const FCustomNavRegionBuildRequest Region = FCustomNavRuntimeTestScene::MakeFloorRegion(ReplacedKey, Center);
+	const FCustomNavRequestHandle Original = Env.TestAccepted(TEXT("Original"), Runtime.SubmitRegion(Region));
+	const FCustomNavRequestHandle Waiting = Env.TestAccepted(
+		TEXT("Waiting"), Runtime.SubmitRegion(FCustomNavRuntimeTestScene::MakeFloorRegion(WaitingKey, Center)));
+	const FCustomNavRequestHandle Replacement = Env.TestAccepted(TEXT("Replacement"), Runtime.SubmitRegion(Region));
+	Gate.ReleaseBakes();
+
+	const FCustomNavBuildCompletion Superseded = Env.WaitForBuild(TEXT("Original"), Original);
+	Env.TestBuild(TEXT("Original"), Superseded, ECustomNavBuildStatus::Superseded, false);
+	Env.TestBuild(TEXT("Blocker"), Env.WaitForBuild(TEXT("Blocker"), Blocker), ECustomNavBuildStatus::Success, true);
+	Env.TestBuild(TEXT("Waiting"), Env.WaitForBuild(TEXT("Waiting"), Waiting), ECustomNavBuildStatus::Success, true);
+	const FCustomNavBuildCompletion Replaced = Env.WaitForBuild(TEXT("Replacement"), Replacement);
+	Env.TestBuild(TEXT("Replacement"), Replaced, ECustomNavBuildStatus::Success, true);
+	const TArray<FCustomNavBuildToken> Bakes = Gate.GetBakes();
+	const int32 FirstQueuedBake = FCustomNavTileTestEnv::NumTiles;
+	return TestTrue(TEXT("The waiting region bakes before the replacement"),
+		Bakes.IsValidIndex(FirstQueuedBake) && Bakes[FirstQueuedBake].Key == WaitingKey);
 }
 
 #endif

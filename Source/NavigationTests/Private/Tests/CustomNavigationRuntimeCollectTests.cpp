@@ -78,8 +78,13 @@ bool FCustomNavRuntimeCancelReuseTest::RunTest(const FString& Parameters)
 	FCustomNavRuntime& Runtime = Env.GetRuntime();
 	Env.GetGate().HoldQueries();
 	TArray<FCustomNavRequestHandle> Kept = Env.SubmitPaths(TEXT("Running"), Path, 1);
-	TestTrue(TEXT("The first query is held"), Env.GetGate().WaitForHeldQuery());
-	// Every round fills the runtime and keeps one query, so more are cancelled than two queues could hold.
+	if (!TestTrue(TEXT("The first query is held"), Env.GetGate().WaitForHeldQuery()))
+	{
+		return false;
+	}
+	// Each round keeps one query and leaves the worker blocked, so only compaction can remove the cancelled IDs.
+	constexpr int32 MaxQueuesWithStaleIds = 2;
+	const int32 MaxRetainedIds = MaxQueuesWithStaleIds * Config.MaxPathRequests;
 	while (Kept.Num() < Config.MaxPathRequests)
 	{
 		TArray<FCustomNavRequestHandle> Cancelled =
@@ -93,6 +98,8 @@ bool FCustomNavRuntimeCancelReuseTest::RunTest(const FString& Parameters)
 		}
 		FCustomNavRuntimeBurst::TestOneResultEach(
 			*this, TEXT("Cancelled"), Cancelled, Env.WaitForPaths(TEXT("Cancelled"), Cancelled));
+		const int32 NumQueuedIds = Runtime.GetStats().NumQueuedPathIdsForTesting;
+		TestTrue(TEXT("The queue compacts stale IDs while the worker is blocked"), NumQueuedIds <= MaxRetainedIds);
 	}
 
 	Env.GetGate().ReleaseQueries();

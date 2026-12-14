@@ -22,10 +22,23 @@ bool FCustomNavRuntimeState::BeginPath(FCustomNavPathJob& OutJob)
 	return true;
 }
 
+bool FCustomNavRuntimeState::IsRunningPathCancelled() const
+{
+	return Paths.IsRunningCancelled();
+}
+
 void FCustomNavRuntimeState::FinishPath(const FRequestId Id, FCustomNavPathResult&& Result)
 {
-	const FScopeLock ScopeLock(&Lock);
-	Paths.Finish(Id, MoveTemp(Result));
+	FByteCount DrainedBytes = 0;
+	{
+		const FScopeLock ScopeLock(&Lock);
+		DrainedBytes = Paths.Finish(Id, MoveTemp(Result));
+	}
+	if (DrainedBytes > 0)
+	{
+		Result.Waypoints.Empty();
+		Paths.ReleaseDrainedBytes(DrainedBytes);
+	}
 }
 
 void FCustomNavRuntimeState::CollectPaths(
@@ -70,6 +83,7 @@ FCustomNavPathCompletion FCustomNavRuntimeState::TakePath(const FCustomNavReques
 	FCustomNavPathCompletion Completion;
 	Completion.Handle = Handle;
 	Completion.Result = Paths.Take(Handle.Id);
+	// Freshness is checked with extraction under this block's lock.
 	const FRevision Revision = Completion.Result.Revision;
 	if (Revision != 0 && !IsCurrent(Key, InstanceId, Revision))
 	{

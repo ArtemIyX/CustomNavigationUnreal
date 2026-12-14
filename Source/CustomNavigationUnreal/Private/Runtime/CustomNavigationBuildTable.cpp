@@ -25,8 +25,8 @@ void FCustomNavBuildTable::Finish(
 
 FCustomNavBuildRecord FCustomNavBuildTable::Take(const FRequestId Id)
 {
-	FCustomNavBuildRecord Record;
-	const bool bIsRemoved = Records.RemoveAndCopyValue(Id, Record);
-	check(bIsRemoved && Record.bIsFinished);
+	FCustomNavBuildRecord Record = MoveTemp(Records.FindChecked(Id));
+	check(Record.bIsFinished);
+	Records.Remove(Id);
 	return Record;
 }

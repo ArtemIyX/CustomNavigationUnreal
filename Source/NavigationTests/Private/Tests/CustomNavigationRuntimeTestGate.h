@@ -11,6 +11,8 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+class FCustomNavRuntime;
+
 /**
  * Holds the workers of a runtime at a chosen bake or at the next query until the test lets them go, and records every
  * bake and query. A cancelled bake is let go by itself, as the probe requires; a held query is not.
@@ -25,10 +27,12 @@ public:
 	void HoldQueries();
 	void ReleaseQueries();
 	void ReleaseAll();
+	void StopRuntimeOnNextQuery(FCustomNavRuntime& Runtime);
 
 	/** Waits until the builder stopped at the chosen tile. Every stop is reported once. Returns false on a timeout. */
 	[[nodiscard]] bool WaitForHeldBake();
 	[[nodiscard]] bool WaitForHeldQuery();
+	[[nodiscard]] bool WaitForQueryShutdown();
 
 	/** Bakes that were started so far, in order. */
 	[[nodiscard]] TArray<FCustomNavBuildToken> GetBakes() const;
@@ -48,7 +52,7 @@ private:
 	/** Records the bake and returns true when it is the one to hold. */
 	[[nodiscard]] bool RecordBake(const FCustomNavBuildToken& Token);
 	/** Records the query and returns true when queries are held. */
-	[[nodiscard]] bool RecordQuery(const FCustomNavRequestHandle& Handle);
+	[[nodiscard]] bool RecordQuery(const FCustomNavRequestHandle& Handle, FCustomNavRuntime*& OutRuntimeToStop);
 	void RecordThread();
 
 	mutable FCriticalSection Lock;
@@ -56,6 +60,7 @@ private:
 	FIntPoint HeldCoord = FIntPoint(INDEX_NONE, INDEX_NONE);
 	TArray<FCustomNavBuildToken> Bakes;
 	TArray<FCustomNavRequestHandle> Queries;
+	FCustomNavRuntime* RuntimeToStopOnQuery = nullptr;
 	uint8 bHasUsedGameThread : 1 = 0;
 	uint8 bIsHoldingQueries : 1 = 0;
 
@@ -63,6 +68,7 @@ private:
 	FEventRef QueryReleased{EEventMode::ManualReset};
 	FEventRef BakeHeld{EEventMode::AutoReset};
 	FEventRef QueryHeld{EEventMode::AutoReset};
+	FEventRef QueryShutdownReturned{EEventMode::AutoReset};
 };
 
 #endif

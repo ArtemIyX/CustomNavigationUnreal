@@ -2,6 +2,8 @@
 
 #include "Build/CustomNavigationSnapshot.h"
 #include "Build/CustomNavigationSnapshotClipper.h"
+#include "Build/CustomNavigationSnapshotSources.h"
+#include "Data/Struct/CustomNavigationCancellation.h"
 
 namespace CustomNavigationPrivate
 {
@@ -27,7 +29,18 @@ namespace CustomNavigationPrivate
 
 	static constexpr int32 MinFootprintPoints = 3;
 
-	static bool IsValidVolume(const FCustomNavSolidVolume& Volume)
+	static bool IsCancelled(const FCustomNavCancellation* Cancellation)
+	{
+		return Cancellation != nullptr && Cancellation->IsCancelled();
+	}
+
+	static ECustomNavBuildStatus CancelSnapshot(FCustomNavBuildSnapshot& Out)
+	{
+		Out = FCustomNavBuildSnapshot();
+		return ECustomNavBuildStatus::Cancelled;
+	}
+
+	static bool IsValidVolume(const FCustomNavSolidVolume& Volume, const FCustomNavCancellation* Cancellation)
 	{
 		if (Volume.Footprint.Num() < MinFootprintPoints || !FMath::IsFinite(Volume.MinZ) || !FMath::IsFinite(Volume.MaxZ) || Volume.MaxZ < Volume.MinZ)
 		{
@@ -35,14 +48,15 @@ namespace CustomNavigationPrivate
 		}
 		for (const FVector2D& Point : Volume.Footprint)
 		{
-			if (!FMath::IsFinite(Point.X) || !FMath::IsFinite(Point.Y))
+			if (IsCancelled(Cancellation) || !FMath::IsFinite(Point.X) || !FMath::IsFinite(Point.Y))
 			{
 				return false;
 			}
 		}
 		for (const FPlane& Plane : Volume.Planes)
 		{
-			if (!IsFiniteVector(Plane.GetNormal()) || !FMath::IsFinite(Plane.W) || !Plane.GetNormal().IsNormalized())
+			if (IsCancelled(Cancellation) || !IsFiniteVector(Plane.GetNormal()) || !FMath::IsFinite(Plane.W)
+				|| !Plane.GetNormal().IsNormalized())
 			{
 				return false;
 			}
@@ -101,11 +115,44 @@ namespace CustomNavigation
 			return false;
 		}
 		const FVector Size = WorldBounds.GetSize();
-		// Same rounding as rcCalcGridSize.
-		OutWidth = static_cast<int64>(Size.X / Settings.CellSize + 0.5);
-		OutDepth = static_cast<int64>(Size.Y / Settings.CellSize + 0.5);
-		OutHeightCells = static_cast<int64>(FMath::CeilToDouble(Size.Z / Settings.CellHeight));
-		return OutWidth > 0 && OutDepth > 0 && OutHeightCells > 0;
+		// Same rounding as rcCalcGridSize. Check the ratios before narrowing.
+		const double Width = Size.X / Settings.CellSize + 0.5;
+		const double Depth = Size.Y / Settings.CellSize + 0.5;
+		const double Height = FMath::CeilToDouble(Size.Z / Settings.CellHeight);
+		constexpr double ExclusiveMax = static_cast<double>(MAX_int64);
+		if (!(Width >= 1.0 && Width < ExclusiveMax && Depth >= 1.0 && Depth < ExclusiveMax
+			  && Height >= 1.0 && Height < ExclusiveMax))
+		{
+			return false;
+		}
+		OutWidth = static_cast<int64>(Width);
+		OutDepth = static_cast<int64>(Depth);
+		OutHeightCells = static_cast<int64>(Height);
+		return true;
+	}
+
+	bool ValidateSnapshotHeight(
+		const FBox& RasterBounds, const FCustomNavBuildSettings& Settings, FCustomNavDiagnostics& Diagnostics)
+	{
+		using namespace CustomNavigationPrivate;
+		const double Height = RasterBounds.GetSize().Z;
+		if (!IsFiniteBox(RasterBounds) || Height <= 0.0 || !FMath::IsFinite(Settings.CellHeight)
+			|| Settings.CellHeight <= 0.0f)
+		{
+			Diagnostics.Error(ECustomNavDiagnosticCode::InvalidBounds, StageValidate,
+				TEXT("Raster bounds and cell height must give the snapshot a positive height"));
+			return false;
+		}
+		const double HeightCells = FMath::CeilToDouble(Height / Settings.CellHeight);
+		if (!FMath::IsFinite(HeightCells) || HeightCells > MaxHeightCells)
+		{
+			Diagnostics.Error(ECustomNavDiagnosticCode::GridTooLarge, StageValidate,
+				FString::Printf(
+					TEXT("Bounds height is %.0f cells; Recast supports at most %lld. Increase CellHeight or reduce the height."),
+					HeightCells, MaxHeightCells));
+			return false;
+		}
+		return true;
 	}
 
 	bool ValidateSettings(const FCustomNavBuildSettings& S, FCustomNavDiagnostics& Diagnostics)
@@ -220,26 +267,17 @@ namespace CustomNavigation
 		return BuildSnapshot(Token, Frame, Settings, Chunks, Out, Diagnostics);
 	}
 
-	ECustomNavBuildStatus BuildSnapshot(const FCustomNavBuildToken& Token, const FCustomNavSnapshotFrame& Frame,
-		const FCustomNavBuildSettings& Settings, const TArray<FCustomNavGeometryChunk>& Chunks,
-		FCustomNavBuildSnapshot& Out, FCustomNavDiagnostics& Diagnostics)
-	{
-		TArray<const FCustomNavGeometryChunk*> Sources;
-		Sources.Reserve(Chunks.Num());
-		for (const FCustomNavGeometryChunk& Chunk : Chunks)
-		{
-			Sources.Add(&Chunk);
-		}
-		return BuildSnapshotFromSources(Token, Frame, Settings, Sources, Out, Diagnostics);
-	}
-
-	ECustomNavBuildStatus BuildSnapshotFromSources(const FCustomNavBuildToken& Token,
+	static ECustomNavBuildStatus BuildSnapshotImpl(const FCustomNavBuildToken& Token,
 		const FCustomNavSnapshotFrame& Frame, const FCustomNavBuildSettings& Settings,
-		TConstArrayView<const FCustomNavGeometryChunk*> Chunks, FCustomNavBuildSnapshot& Out,
-		FCustomNavDiagnostics& Diagnostics)
+		const FCustomNavSnapshotSources& Chunks, FCustomNavBuildSnapshot& Out,
+		FCustomNavDiagnostics& Diagnostics, const FCustomNavCancellation* Cancellation)
 	{
 		using namespace CustomNavigationPrivate;
 		Out = FCustomNavBuildSnapshot();
+		if (IsCancelled(Cancellation))
+		{
+			return ECustomNavBuildStatus::Cancelled;
+		}
 		const int32 ErrorsBefore = Diagnostics.ErrorCount;
 		const FBox& WorldBounds = Frame.RasterBounds;
 
@@ -258,7 +296,7 @@ namespace CustomNavigation
 				Diagnostics.Error(ECustomNavDiagnosticCode::InvalidBounds, StageValidate,
 				                  FString::Printf(TEXT("WorldBounds must have positive size on every axis (got %s)"), *Size.ToString()));
 			}
-			else if (bSettingsOk)
+			else if (bSettingsOk && ValidateSnapshotHeight(WorldBounds, Settings, Diagnostics))
 			{
 				int64 Width = 0, Depth = 0, HeightCells = 0;
 				if (!ComputeGridSize(WorldBounds, Settings, Width, Depth, HeightCells))
@@ -283,20 +321,19 @@ namespace CustomNavigation
 					                  FString::Printf(TEXT("Grid %lld x %lld = %lld cells exceeds MaxGridCells %lld; increase CellSize or split the region"),
 					                                  Width, Depth, Width * Depth, Settings.MaxGridCells));
 				}
-				else if (HeightCells > MaxHeightCells)
-				{
-					Diagnostics.Error(ECustomNavDiagnosticCode::GridTooLarge, StageValidate,
-					                  FString::Printf(TEXT("Bounds height is %lld cells, Recast supports at most %lld; increase CellHeight or reduce the height"),
-					                                  HeightCells, MaxHeightCells));
-				}
 			}
 		}
 
 		// --- Chunk structure (cheap checks first, so nothing is copied for broken input) ---
 		int64 TotalVertices = 0;
 		int64 TotalTriangles = 0;
-		for (const FCustomNavGeometryChunk* const ChunkPtr : Chunks)
+		for (int32 ChunkIndex = 0; ChunkIndex < Chunks.Num(); ++ChunkIndex)
 		{
+			if (IsCancelled(Cancellation))
+			{
+				return CancelSnapshot(Out);
+			}
+			const FCustomNavGeometryChunk* const ChunkPtr = Chunks[ChunkIndex];
 			check(ChunkPtr != nullptr);
 			const FCustomNavGeometryChunk& Chunk = *ChunkPtr;
 			const FString Source = Chunk.Key.ToString();
@@ -318,6 +355,10 @@ namespace CustomNavigation
 			}
 			for (int32 TriIndex = 0; TriIndex < Chunk.TriangleAreas.Num(); ++TriIndex)
 			{
+				if (IsCancelled(Cancellation))
+				{
+					return CancelSnapshot(Out);
+				}
 				if (Chunk.TriangleAreas[TriIndex] > CustomNavigation::Area::Max)
 				{
 					Diagnostics.Error(ECustomNavDiagnosticCode::InvalidAreaId, StageValidate,
@@ -326,6 +367,10 @@ namespace CustomNavigation
 			}
 			for (int32 VertIndex = 0; VertIndex < Chunk.Vertices.Num(); ++VertIndex)
 			{
+				if (IsCancelled(Cancellation))
+				{
+					return CancelSnapshot(Out);
+				}
 				if (!IsFiniteVector(Chunk.Vertices[VertIndex]))
 				{
 					Diagnostics.Error(ECustomNavDiagnosticCode::NonFiniteVertex, StageValidate,
@@ -334,14 +379,26 @@ namespace CustomNavigation
 			}
 			for (int32 VolumeIndex = 0; VolumeIndex < Chunk.SolidVolumes.Num(); ++VolumeIndex)
 			{
-				if (!IsValidVolume(Chunk.SolidVolumes[VolumeIndex]))
+				if (IsCancelled(Cancellation))
 				{
+					return CancelSnapshot(Out);
+				}
+				if (!IsValidVolume(Chunk.SolidVolumes[VolumeIndex], Cancellation))
+				{
+					if (IsCancelled(Cancellation))
+					{
+						return CancelSnapshot(Out);
+					}
 					Diagnostics.Error(ECustomNavDiagnosticCode::InvalidSolidVolume, StageValidate,
 					                  FString::Printf(TEXT("Solid volume %d is malformed"), VolumeIndex), Source);
 				}
 			}
 			for (int32 i = 0; i < Chunk.Indices.Num(); ++i)
 			{
+				if (IsCancelled(Cancellation))
+				{
+					return CancelSnapshot(Out);
+				}
 				const int32 Index = Chunk.Indices[i];
 				if (Index < 0 || Index >= Chunk.Vertices.Num())
 				{
@@ -367,6 +424,10 @@ namespace CustomNavigation
 			return ECustomNavBuildStatus::InvalidInput;
 		}
 
+		if (IsCancelled(Cancellation))
+		{
+			return CancelSnapshot(Out);
+		}
 		// --- Freeze ---
 		Out.Token = Token;
 		Out.Settings = Settings;
@@ -386,13 +447,22 @@ namespace CustomNavigation
 
 		FCustomNavSnapshotClipper Clipper(Frame.ClipBounds, Out.WorldOrigin);
 		int32 DroppedDegenerate = 0;
-		for (const FCustomNavGeometryChunk* const ChunkPtr : Chunks)
+		for (int32 ChunkIndex = 0; ChunkIndex < Chunks.Num(); ++ChunkIndex)
 		{
+			if (IsCancelled(Cancellation))
+			{
+				return CancelSnapshot(Out);
+			}
+			const FCustomNavGeometryChunk* const ChunkPtr = Chunks[ChunkIndex];
 			const FCustomNavGeometryChunk& Chunk = *ChunkPtr;
 			for (const FCustomNavSolidVolume& Volume : Chunk.SolidVolumes)
 			{
+				if (IsCancelled(Cancellation))
+				{
+					return CancelSnapshot(Out);
+				}
 				FCustomNavSnapshotVolume SnapshotVolume;
-				if (Clipper.ToSnapshotVolume(Volume, SnapshotVolume))
+				if (Clipper.ToSnapshotVolume(Volume, SnapshotVolume, Cancellation))
 				{
 					Out.SolidVolumes.Add(MoveTemp(SnapshotVolume));
 				}
@@ -405,12 +475,20 @@ namespace CustomNavigation
 			const int32 Base = Out.NumVertices();
 			for (const FVector& V : Chunk.Vertices)
 			{
+				if (IsCancelled(Cancellation))
+				{
+					return CancelSnapshot(Out);
+				}
 				Clipper.AppendVertex(V, Out);
 			}
 
 			int32 KeptInChunk = 0;
 			for (int32 TriIndex = 0; TriIndex < NumTris; ++TriIndex)
 			{
+				if (IsCancelled(Cancellation))
+				{
+					return CancelSnapshot(Out);
+				}
 				const int32 IA = Chunk.Indices[TriIndex * 3 + 0];
 				const int32 IB = Chunk.Indices[TriIndex * 3 + 1];
 				const int32 IC = Chunk.Indices[TriIndex * 3 + 2];
@@ -442,6 +520,10 @@ namespace CustomNavigation
 			}
 		}
 
+		if (IsCancelled(Cancellation))
+		{
+			return CancelSnapshot(Out);
+		}
 		if (Out.NumTriangles() == 0)
 		{
 			Diagnostics.Warning(ECustomNavDiagnosticCode::NoGeometry, StageValidate,
@@ -452,5 +534,21 @@ namespace CustomNavigation
 		}
 
 		return ECustomNavBuildStatus::Success;
+	}
+
+	ECustomNavBuildStatus BuildSnapshot(const FCustomNavBuildToken& Token, const FCustomNavSnapshotFrame& Frame,
+		const FCustomNavBuildSettings& Settings, const TArray<FCustomNavGeometryChunk>& Chunks,
+		FCustomNavBuildSnapshot& Out, FCustomNavDiagnostics& Diagnostics)
+	{
+		const FCustomNavSnapshotSources Sources{TConstArrayView<FCustomNavGeometryChunk>(Chunks)};
+		return BuildSnapshotImpl(Token, Frame, Settings, Sources, Out, Diagnostics, nullptr);
+	}
+
+	ECustomNavBuildStatus BuildSnapshotFromSources(const FCustomNavBuildToken& Token,
+		const FCustomNavSnapshotFrame& Frame, const FCustomNavBuildSettings& Settings,
+		TConstArrayView<const FCustomNavGeometryChunk*> Chunks, FCustomNavBuildSnapshot& Out,
+		FCustomNavDiagnostics& Diagnostics, const FCustomNavCancellation* Cancellation)
+	{
+		return BuildSnapshotImpl(Token, Frame, Settings, FCustomNavSnapshotSources(Chunks), Out, Diagnostics, Cancellation);
 	}
 }

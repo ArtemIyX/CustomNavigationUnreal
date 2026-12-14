@@ -1,35 +1,107 @@
 // Created by Stalker7274
 
 #include "Runtime/CustomNavigationChunkBoundsCache.h"
+#include "Build/CustomNavigationTileGrid.h"
+#include "Data/Struct/CustomNavigationCancellation.h"
 #include "Runtime/CustomNavigationChunkBounds.h"
 
-void FCustomNavChunkBoundsCache::Update(const TArray<FCustomNavGeometryChunkPtr>& Chunks)
+bool FCustomNavChunkBoundsCache::Update(const TArray<FCustomNavGeometryChunkPtr>& Chunks,
+	const FCustomNavTileGrid& Grid, const FCustomNavCancellation& Cancellation)
 {
+	TArray<TArray<int32>> NewBuckets;
+	NewBuckets.SetNum(Grid.NumTiles());
+	TArray<FWideChunk> NewWideChunks;
 	FEntryMap NewEntries;
-	NewEntries.Reserve(Entries.Num());
-	Bounds.Reset(Chunks.Num());
-	for (const FCustomNavGeometryChunkPtr& Chunk : Chunks)
+	NewEntries.Reserve(FMath::Min(Entries.Num(), Chunks.Num()));
+	TArray<FIntPoint> Overlaps;
+	for (int32 Index = 0; Index < Chunks.Num(); ++Index)
 	{
-		if (Chunk->Vertices.Num() < MinRememberedVertices)
+		const FCustomNavGeometryChunkPtr& Chunk = Chunks[Index];
+		FBox Bounds(ForceInit);
+		if (Cancellation.IsCancelled() || !FindOrCompute(Chunk, Cancellation, Bounds))
 		{
-			Bounds.Add(FCustomNavChunkBounds::Compute(*Chunk));
+			return false;
+		}
+		if (Chunk->Vertices.Num() >= MinRememberedVertices)
+		{
+			FCustomNavChunkBoundsEntry Entry;
+			Entry.Chunk = Chunk;
+			Entry.Bounds = Bounds;
+			NewEntries.Add(Chunk.Get(), MoveTemp(Entry));
+		}
+		Grid.FindTilesWithClippedGeometry(Bounds, Overlaps);
+		if (Overlaps.Num() > MaxBucketsPerChunk)
+		{
+			NewWideChunks.Emplace(Index, Bounds);
 			continue;
 		}
-		FCustomNavChunkBoundsEntry Entry;
-		Entry.Chunk = Chunk;
-		Entry.Bounds = FindOrCompute(Chunk, Entries);
-		Bounds.Add(Entry.Bounds);
-		NewEntries.Add(Chunk.Get(), MoveTemp(Entry));
+		for (const FIntPoint& Coord : Overlaps)
+		{
+			NewBuckets[Grid.GetTileIndex(Coord)].Add(Index);
+		}
 	}
+	if (Cancellation.IsCancelled())
+	{
+		return false;
+	}
+	Buckets = MoveTemp(NewBuckets);
+	WideChunks = MoveTemp(NewWideChunks);
 	Entries = MoveTemp(NewEntries);
+	return true;
 }
 
-FBox FCustomNavChunkBoundsCache::FindOrCompute(const FCustomNavGeometryChunkPtr& Chunk, const FEntryMap& OldEntries)
+TArray<const FCustomNavGeometryChunk*> FCustomNavChunkBoundsCache::FindSources(
+	const TArray<FCustomNavGeometryChunkPtr>& Chunks, const FCustomNavTileGrid& Grid, const FIntPoint& Coord,
+	const FCustomNavCancellation& Cancellation) const
 {
-	const FCustomNavChunkBoundsEntry* const Entry = OldEntries.Find(Chunk.Get());
-	if (Entry != nullptr && Entry->Chunk.IsValid())
+	const TArray<int32>& Bucket = Buckets[Grid.GetTileIndex(Coord)];
+	const FBox ClipBounds = Grid.GetClipBounds(Coord);
+	TArray<const FCustomNavGeometryChunk*> Sources;
+	Sources.Reserve(Bucket.Num());
+	int32 NextLocal = 0;
+	for (const FWideChunk& Wide : WideChunks)
 	{
-		return Entry->Bounds;
+		if (Cancellation.IsCancelled())
+		{
+			return Sources;
+		}
+		while (NextLocal < Bucket.Num() && Bucket[NextLocal] < Wide.Key)
+		{
+			if (Cancellation.IsCancelled())
+			{
+				return Sources;
+			}
+			Sources.Add(Chunks[Bucket[NextLocal]].Get());
+			++NextLocal;
+		}
+		if (Wide.Value.Intersect(ClipBounds))
+		{
+			Sources.Add(Chunks[Wide.Key].Get());
+		}
 	}
-	return FCustomNavChunkBounds::Compute(*Chunk);
+	for (; NextLocal < Bucket.Num(); ++NextLocal)
+	{
+		if (Cancellation.IsCancelled())
+		{
+			break;
+		}
+		Sources.Add(Chunks[Bucket[NextLocal]].Get());
+	}
+	return Sources;
+}
+
+bool FCustomNavChunkBoundsCache::FindOrCompute(
+	const FCustomNavGeometryChunkPtr& Chunk, const FCustomNavCancellation& Cancellation, FBox& OutBounds) const
+{
+	check(Chunk.IsValid());
+	if (Chunk->Vertices.Num() >= MinRememberedVertices)
+	{
+		const FCustomNavChunkBoundsEntry* const Entry = Entries.Find(Chunk.Get());
+		if (Entry != nullptr && Entry->Chunk.IsValid())
+		{
+			OutBounds = Entry->Bounds;
+			return true;
+		}
+	}
+	return FCustomNavChunkBounds::Compute(*Chunk, Cancellation, OutBounds);
 }

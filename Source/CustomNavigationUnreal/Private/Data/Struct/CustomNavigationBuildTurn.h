@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Data/Struct/CustomNavigationCancellation.h"
 #include "Data/Struct/CustomNavigationPendingInput.h"
 #include "Data/Struct/CustomNavigationRegionRequest.h"
 #include "Runtime/CustomNavigationGeometryLease.h"
@@ -22,6 +23,8 @@ struct FCustomNavBuildTurn
 	uint64 BuildId = 0;
 	/** Moved out of the region: merged into Build at the start of the step. */
 	FCustomNavPendingInput Pending;
+	/** Work that cannot be reused when the build is superseded. */
+	TSharedPtr<FCustomNavCancellation, ESPMode::ThreadSafe> PreparationCancellation;
 	FCustomNavGeometryLeasePtr Geometry;
 	FCustomNavRegionBuildPtr Build;
 };

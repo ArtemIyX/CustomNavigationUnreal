@@ -21,7 +21,11 @@ bool FCustomNavBuildWork::RunNext()
 	{
 		return false;
 	}
-	Turn.Build->Absorb(Turn);
+	if (!Turn.Build->Absorb(Turn))
+	{
+		State.EndBuildTurn(Turn);
+		return true;
+	}
 	FIntPoint Coord;
 	if (Turn.Build->FindNextTile(Coord))
 	{
@@ -29,7 +33,11 @@ bool FCustomNavBuildWork::RunNext()
 	}
 	else
 	{
-		Finish(Turn, Turn.Build->Assemble(Turn));
+		const FCustomNavBuildOutcome Outcome = Turn.Build->Assemble(Turn);
+		if (Outcome.Status != ECustomNavBuildStatus::Cancelled)
+		{
+			Finish(Turn, Outcome);
+		}
 	}
 	State.EndBuildTurn(Turn);
 	return true;
@@ -66,10 +74,10 @@ void FCustomNavBuildWork::FailTile(FCustomNavBuildTurn& Turn, const FCustomNavTi
 	const FString FailedStage = FirstError != nullptr ? FirstError->Stage.ToString() : FString(TEXT("unknown"));
 	FCustomNavBuildOutcome Outcome;
 	Outcome.Status = Output.Status;
-	Outcome.Diagnostics = Output.Diagnostics;
 	Outcome.Diagnostics.Error(ECustomNavDiagnosticCode::TileBuildFailed, FCustomNavTiledRegion::StageName,
 		FString::Printf(TEXT("Tile (%d, %d) failed at stage %s; the build is discarded"), Output.Coord.X,
 			Output.Coord.Y, *FailedStage));
+	Outcome.Diagnostics.Append(Output.Diagnostics);
 	Finish(Turn, Outcome);
 }
 
