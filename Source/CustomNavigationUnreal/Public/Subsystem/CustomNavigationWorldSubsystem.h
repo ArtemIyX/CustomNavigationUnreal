@@ -28,6 +28,8 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FOnCustomNavRegionMeshInvalidated, const FCu
 
 /**
  * Per-world coordinator of custom (Recast) navmesh builds. Separate from Unreal's own navigation system.
+ * Callers without a world, or outside the game thread, use FCustomNavRuntime instead. The two share the build and query
+ * code but no state: a region of one is unknown to the other.
  *
  * Threading:
  *  - Every public function must be called on the game thread (checked).

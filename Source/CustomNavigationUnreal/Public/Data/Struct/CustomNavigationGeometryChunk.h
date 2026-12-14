@@ -23,4 +23,10 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavGeometryChunk
 	int32 ProviderPriority = 0;
 	/** Debug name of the provider that produced the chunk. */
 	FString ProviderName;
+
+	/** Bytes retained by this chunk, including allocated capacity in its nested arrays. */
+	[[nodiscard]] SIZE_T GetRetainedSize() const;
 };
+
+/** A chunk whose owner promises not to change it any more, so any thread may read it. */
+using FCustomNavGeometryChunkPtr = TSharedPtr<const FCustomNavGeometryChunk, ESPMode::ThreadSafe>;

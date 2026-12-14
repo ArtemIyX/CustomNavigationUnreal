@@ -1,0 +1,27 @@
+// Created by Stalker7274
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Data/Struct/CustomNavigationPendingInput.h"
+#include "Data/Struct/CustomNavigationRegionRequest.h"
+#include "Runtime/CustomNavigationGeometryLease.h"
+#include "Runtime/CustomNavigationRegionBuild.h"
+
+/**
+ * One step of the builder for one region: a copy of everything the step needs, taken under the lock. It bakes one tile
+ * or publishes, so submissions, cancels and other regions never wait for a whole region.
+ */
+struct FCustomNavBuildTurn
+{
+	FCustomNavRegionRequest Request;
+	uint64 RegionInstanceId = 0;
+	uint64 CoordinateFrame = 0;
+	uint64 Revision = 0;
+	/** Build the step belongs to. The step's outcome counts only while the region still works on this build. */
+	uint64 BuildId = 0;
+	/** Moved out of the region: merged into Build at the start of the step. */
+	FCustomNavPendingInput Pending;
+	FCustomNavGeometryLeasePtr Geometry;
+	FCustomNavRegionBuildPtr Build;
+};

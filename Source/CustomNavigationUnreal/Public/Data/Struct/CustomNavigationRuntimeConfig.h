@@ -1,0 +1,44 @@
+// Created by Stalker7274
+
+#pragma once
+
+#include "CoreMinimal.h"
+
+class ICustomNavRuntimeProbe;
+
+/**
+ * Limits of one FCustomNavRuntime, fixed for its lifetime. A request counts from its submission until its result is
+ * collected, so a consumer that stops collecting cannot make the runtime grow past them.
+ */
+struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRuntimeConfig
+{
+	using FByteCount = int64;
+
+	static constexpr int32 DefaultMaxPathRequests = 4096;
+	static constexpr int32 DefaultMaxBuildRequests = 256;
+	static constexpr int32 DefaultMaxRegions = 64;
+	static constexpr FByteCount DefaultMaxPathResultBytes = 32ll * 1024ll * 1024ll;
+	static constexpr FByteCount DefaultMaxGeometryBytes = 256ll * 1024ll * 1024ll;
+
+	/** Path queries that are queued, running or finished and not collected. */
+	int32 MaxPathRequests = DefaultMaxPathRequests;
+	/**
+	 * Waypoint memory of those queries [bytes]. A query reserves room for its MaxWaypoints when it is submitted and gives
+	 * back what its route did not need when it finishes.
+	 */
+	FByteCount MaxPathResultBytes = DefaultMaxPathResultBytes;
+	/** Region submissions that are waiting, running or finished and not collected. */
+	int32 MaxBuildRequests = DefaultMaxBuildRequests;
+	/**
+	 * Geometry held for unfinished builds [bytes]. Every submission counts its chunks in full, also when it shares them
+	 * with another one. An update needs room next to the geometry of the build it replaces.
+	 */
+	FByteCount MaxGeometryBytes = DefaultMaxGeometryBytes;
+	/** Regions that exist at the same time. Each keeps its published mesh and the tile data needed to rebuild a part. */
+	int32 MaxRegions = DefaultMaxRegions;
+	/** Automation tests only: called on both workers, see ICustomNavRuntimeProbe. */
+	TSharedPtr<ICustomNavRuntimeProbe, ESPMode::ThreadSafe> ProbeForTesting;
+
+	/** Every limit must be positive. */
+	[[nodiscard]] bool IsValid() const;
+};

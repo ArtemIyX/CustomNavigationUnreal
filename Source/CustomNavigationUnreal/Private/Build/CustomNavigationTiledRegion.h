@@ -10,7 +10,8 @@
 #include "Build/CustomNavigationTileGrid.h"
 
 /**
- * Tile bookkeeping of one tiled region on the game thread.
+ * Tile bookkeeping of one tiled region. Not synchronized: the world subsystem uses it on the game thread, the runtime on
+ * its builder thread.
  *
  * Dirty tiles carry the desired revision of their latest change. A batch is the set of dirty tiles: each is collected
  * and baked on its own, and its result is staged. A staged result is current while no later change touched the tile; a

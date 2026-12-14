@@ -27,7 +27,7 @@ namespace CustomNavigation
 	CUSTOMNAVIGATIONUNREAL_API bool ValidateSettings(const FCustomNavBuildSettings& Settings, FCustomNavDiagnostics& Diagnostics);
 
 	/**
-	 * Validates collected chunks and freezes them into a snapshot (game thread).
+	 * Validates collected chunks and freezes them into a snapshot. Touches only its arguments, so any thread may call it.
 	 *
 	 * Rejects (returns InvalidInput): bad bounds or settings, non-finite vertices, index count not a multiple of 3,
 	 * out-of-range indices, wrong area count, area id > 63, too many vertices/triangles, too large grid, malformed solid volumes.
@@ -51,5 +51,11 @@ namespace CustomNavigation
 	CUSTOMNAVIGATIONUNREAL_API ECustomNavBuildStatus BuildSnapshot(const FCustomNavBuildToken& Token,
 		const FCustomNavSnapshotFrame& Frame, const FCustomNavBuildSettings& Settings,
 		const TArray<FCustomNavGeometryChunk>& Chunks, FCustomNavBuildSnapshot& OutSnapshot,
+		FCustomNavDiagnostics& Diagnostics);
+
+	/** Same for chunks owned elsewhere, so a tile can pick the ones it needs without copying them. None may be null. */
+	CUSTOMNAVIGATIONUNREAL_API ECustomNavBuildStatus BuildSnapshotFromSources(const FCustomNavBuildToken& Token,
+		const FCustomNavSnapshotFrame& Frame, const FCustomNavBuildSettings& Settings,
+		TConstArrayView<const FCustomNavGeometryChunk*> Chunks, FCustomNavBuildSnapshot& OutSnapshot,
 		FCustomNavDiagnostics& Diagnostics);
 }

@@ -13,7 +13,7 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavTileInfo
 	FBox CoreBounds = FBox(ForceInit);
 	/** Desired revision of the batch that baked this tile's data. */
 	uint64 SourceRevision = 0;
-	/** Game-thread collection and snapshot time of the tile when it was baked [ms]. */
+	/** Input collection and snapshot time of the tile when it was baked [ms]. */
 	double CollectMs = 0.0;
 	/** Worker build time of the tile when it was baked [ms]; 0 when collection found no geometry. */
 	double BakeMs = 0.0;

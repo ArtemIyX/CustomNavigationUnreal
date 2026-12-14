@@ -14,9 +14,10 @@ struct FCustomNavTileCandidate;
 struct FCustomNavTileOutput;
 
 /**
- * Builds the candidate navmesh of a tiled region publication on the game thread: a fresh Detour navmesh in the region's
- * shared frame with every non-empty tile installed in grid order, plus the tiles' debug geometry merged into one region
- * mesh. Each tile gets its own copy of the cached data, because Detour writes links into installed tile data.
+ * Builds the candidate navmesh of a tiled region publication on the thread that owns the region: a fresh Detour navmesh
+ * in the region's shared frame with every non-empty tile installed in grid order, plus the tiles' debug geometry merged
+ * into one region mesh. Each tile gets its own copy of the cached data, because Detour writes links into installed tile
+ * data.
  * All or nothing: when Detour rejects any tile, nothing is returned and the cache is untouched.
  */
 class FCustomNavTileAssembler
@@ -24,7 +25,7 @@ class FCustomNavTileAssembler
 public:
 	/** Stage name for timings and diagnostics. */
 	static const FName StageName;
-	/** Timing key of the game-thread collection of the tiles baked for a publication. */
+	/** Timing key of the input collection of the tiles baked for a publication. */
 	static const FName CollectStageName;
 
 	/** Returns the assembled mesh, or nullptr with a TileAssemblyFailed or AllocationFailed error. */

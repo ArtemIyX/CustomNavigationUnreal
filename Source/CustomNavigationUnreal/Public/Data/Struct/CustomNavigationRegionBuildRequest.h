@@ -1,0 +1,24 @@
+// Created by Stalker7274
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Data/Struct/CustomNavigationGeometryChunk.h"
+#include "Data/Struct/CustomNavigationRegionRequest.h"
+
+/** Input of FCustomNavRuntime::SubmitRegion: builds a region from scratch, replacing one with the same key. */
+struct FCustomNavRegionBuildRequest
+{
+	/**
+	 * Key, bounds and settings. The runtime always builds tiles and ignores bBuildTiles, so the bounds must hold a whole
+	 * number of tiles of TileSizeCells.
+	 */
+	FCustomNavRegionRequest Region;
+	/**
+	 * Names the frame the coordinates are in; the caller changes it when its world origin moves. Queries and updates must
+	 * name the same frame. A region submitted in another frame replaces the old one and ends its outstanding work.
+	 */
+	uint64 CoordinateFrame = 0;
+	/** All geometry of the region. The runtime shares the chunks, so they must not change after the submission. */
+	TArray<FCustomNavGeometryChunkPtr> Geometry;
+};

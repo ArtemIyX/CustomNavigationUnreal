@@ -1,0 +1,133 @@
+// Created by Stalker7274
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Data/Struct/CustomNavigationCancellation.h"
+#include "Data/Struct/CustomNavigationPathResult.h"
+#include "Data/Struct/CustomNavigationReleasedData.h"
+#include "Data/Struct/CustomNavigationRequestHandle.h"
+#include "Data/Struct/CustomNavigationRuntimeRegion.h"
+#include "Data/Struct/CustomNavigationRuntimeStats.h"
+#include "Data/Struct/CustomNavigationSubmitResult.h"
+#include "HAL/CriticalSection.h"
+#include "Runtime/CustomNavigationBuildTable.h"
+#include "Runtime/CustomNavigationMemoryBudget.h"
+#include "Runtime/CustomNavigationPathTable.h"
+#include <atomic>
+
+struct FCustomNavBuildCompletion;
+struct FCustomNavBuildTurn;
+struct FCustomNavPathCompletion;
+struct FCustomNavPathJob;
+struct FCustomNavPathSubmission;
+struct FCustomNavRegionBuildRequest;
+struct FCustomNavRegionUpdateRequest;
+struct FCustomNavRuntimeConfig;
+
+/**
+ * Everything the callers of FCustomNavRuntime and its two workers share, behind one lock. The lock is only held to move
+ * requests, results and pointers: validation, baking, assembly, searches and freeing large data happen outside it.
+ *
+ * A region that waits for the builder is in BuildOrder. The builder takes it out for one turn and puts it back while its
+ * build is unfinished. Submissions go to the back and the region being built to the front, so a region that is submitted
+ * again and again cannot keep the others waiting.
+ */
+class FCustomNavRuntimeState
+{
+public:
+	using FRequestId = FCustomNavRequestHandle::FId;
+	using FInstanceId = uint64;
+	using FRevision = uint64;
+	using FByteCount = FCustomNavMemoryBudget::FByteCount;
+
+	explicit FCustomNavRuntimeState(const FCustomNavRuntimeConfig& Config);
+
+	FCustomNavRuntimeState(const FCustomNavRuntimeState&) = delete;
+	FCustomNavRuntimeState& operator=(const FCustomNavRuntimeState&) = delete;
+
+	// Callers of the runtime, any thread. FCustomNavRuntime documents them.
+	[[nodiscard]] FCustomNavSubmitResult SubmitRegion(const FCustomNavRegionBuildRequest& Request);
+	[[nodiscard]] FCustomNavSubmitResult SubmitUpdate(const FCustomNavRegionUpdateRequest& Request);
+	[[nodiscard]] FCustomNavSubmitResult SubmitPath(const FCustomNavPathSubmission& Submission);
+	bool RemoveRegion(const FCustomNavRegionKey& Key);
+	bool Cancel(const FCustomNavRequestHandle& Handle);
+	void CollectBuilds(
+		TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavBuildCompletion>& OutCompletions);
+	void CollectPaths(TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavPathCompletion>& OutCompletions);
+	[[nodiscard]] FCustomNavRegionMeshPtr GetCurrentMesh(const FCustomNavRegionKey& Key) const;
+	[[nodiscard]] FCustomNavRuntimeStats GetStats() const;
+	/** Ends every unfinished request as Cancelled, removes the regions and refuses later submissions. */
+	void Close();
+
+	// Builder thread
+	/** Takes the next region that waits for the builder. Returns false when there is none. */
+	[[nodiscard]] bool BeginBuildTurn(FCustomNavBuildTurn& OutTurn);
+	/**
+	 * Announces the bake of a tile, so a change of the tile can cancel it. Returns nullptr when the turn's build was
+	 * replaced, cancelled or removed meanwhile.
+	 */
+	[[nodiscard]] TSharedPtr<FCustomNavCancellation, ESPMode::ThreadSafe> BeginBake(
+		const FCustomNavBuildTurn& Turn, const FIntPoint& Coord);
+	/** Gives up the geometry of a turn whose build is about to finish, so its memory is free when the caller hears of it. */
+	void ReleaseGeometry(FCustomNavBuildTurn& Turn);
+	/**
+	 * Publishes the outcome of the turn's build and ends its request. Returns false, changing nothing, when the build was
+	 * replaced, cancelled or removed meanwhile.
+	 */
+	[[nodiscard]] bool FinishBuild(const FCustomNavBuildTurn& Turn, const FCustomNavBuildOutcome& Outcome);
+	void EndBuildTurn(const FCustomNavBuildTurn& Turn);
+
+	// Query worker
+	/** Takes the next path query together with the mesh that is current now. Returns false when none waits. */
+	[[nodiscard]] bool BeginPath(FCustomNavPathJob& OutJob);
+	void FinishPath(FRequestId Id, FCustomNavPathResult&& Result);
+
+private:
+	[[nodiscard]] static FRequestId MakeRequestId();
+
+	/** Adds a diagnostic and returns false when the geometry would not fit even into an empty budget. */
+	[[nodiscard]] bool CanEverHold(FByteCount GeometryBytes, FCustomNavDiagnostics& Diagnostics) const;
+
+	// The lock must be held for everything below.
+	[[nodiscard]] FCustomNavRuntimeRegion* FindInstance(const FCustomNavRegionKey& Key, FInstanceId InstanceId);
+	/** The region of the turn, or nullptr when it does not work on the turn's build any more. */
+	[[nodiscard]] FCustomNavRuntimeRegion* FindTurnRegion(const FCustomNavBuildTurn& Turn);
+	[[nodiscard]] bool IsCurrent(const FCustomNavRegionKey& Key, FInstanceId InstanceId, FRevision Revision) const;
+	/** Checks the limits of a region submission and, when it is accepted, takes its share of the geometry budget. */
+	[[nodiscard]] ECustomNavSubmitStatus AdmitBuild(const FCustomNavRegionKey& Key,
+		const TArray<FCustomNavGeometryChunkPtr>& Geometry, FByteCount GeometryBytes,
+		FCustomNavGeometryLeasePtr& OutLease);
+	/** The region a submission builds: the existing one, or a new one when there is none in its coordinate frame. */
+	[[nodiscard]] FCustomNavRuntimeRegion& PrepareRegion(
+		const FCustomNavRegionBuildRequest& Request, FCustomNavReleasedData& Released);
+	/** Replaces the region's unfinished build by a new one for its changed input and returns the id of its request. */
+	FRequestId StartBuild(
+		FCustomNavRuntimeRegion& Region, const FCustomNavGeometryLeasePtr& Geometry, FCustomNavReleasedData& Released);
+	/** Accepts an update that changes no tile: it is finished at once and the mesh stays current. */
+	FRequestId CompleteUnchanged(const FCustomNavRuntimeRegion& Region);
+	/** Ends the request of the region's unfinished build, if there is one. */
+	void ResolveBuild(
+		FCustomNavRuntimeRegion& Region, ECustomNavBuildStatus Status, const FCustomNavDiagnostics& Diagnostics);
+	static void CancelBake(const FCustomNavRuntimeRegion& Region);
+	void CancelBuild(FCustomNavRuntimeRegion& Region, FCustomNavReleasedData& Released);
+	/** Removes a region. Its unfinished build ends with Status. */
+	void DetachRegion(const FCustomNavRegionKey& Key, ECustomNavBuildStatus Status, FCustomNavReleasedData& Released);
+	[[nodiscard]] FCustomNavBuildCompletion TakeBuild(const FCustomNavRequestHandle& Handle);
+	[[nodiscard]] FCustomNavPathCompletion TakePath(const FCustomNavRequestHandle& Handle);
+
+	/** Shared by every runtime, so a handle of one means nothing to another. */
+	static std::atomic<FRequestId> LastRequestId;
+
+	mutable FCriticalSection Lock;
+	TMap<FCustomNavRegionKey, FCustomNavRuntimeRegion> Regions;
+	TArray<FCustomNavRegionKey> BuildOrder;
+	FCustomNavBuildTable Builds;
+	FCustomNavPathTable Paths;
+	const FCustomNavMemoryBudgetRef GeometryBudget;
+	const int32 MaxRegions;
+	FInstanceId LastInstanceId = 0;
+	/** One counter for all regions, so a region that is removed and submitted again never repeats a revision. */
+	FRevision LastRevision = 0;
+	uint8 bIsClosed : 1 = 0;
+};

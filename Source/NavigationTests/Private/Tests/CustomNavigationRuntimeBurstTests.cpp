@@ -1,0 +1,138 @@
+// Created by Stalker7274
+
+#include "Tests/CustomNavigationRuntimeBurst.h"
+#include "Tests/CustomNavigationRuntimeTestEnv.h"
+#include "Tests/CustomNavigationRuntimeTestGate.h"
+#include "Tests/CustomNavigationRuntimeTestScene.h"
+#include "Misc/AutomationTest.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 10,000 queries that nobody collects stop at the request limit, and every accepted one yields one result
+// ---------------------------------------------------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavRuntimePathBurstTest, "CustomNavigation.Runtime.PathBurst", FCustomNavRuntimeTestEnv::Flags)
+
+bool FCustomNavRuntimePathBurstTest::RunTest(const FString& Parameters)
+{
+	const FVector Center(0.0, 0.0, 0.0);
+	const FCustomNavRegionKey Key(TEXT("PathBurst"));
+	const FCustomNavPathSubmission Path = FCustomNavRuntimeTestScene::MakeCrossTilePath(Key, Center);
+	FCustomNavRuntimeConfig Config;
+	Config.MaxPathRequests = 1000;
+	FCustomNavRuntimeTestEnv Env(*this);
+	if (!Env.Init(Config) || !Env.BuildRegion(FCustomNavRuntimeTestScene::MakeFloorRegion(Key, Center)).IsValid())
+	{
+		return false;
+	}
+	FCustomNavRuntime& Runtime = Env.GetRuntime();
+
+	// The worker is stopped, so the burst could not end if a full queue made a submission wait for it.
+	Env.GetGate().HoldQueries();
+	FCustomNavRuntimeBurst Burst(Runtime, Config);
+	for (int32 Index = 0; Index < FCustomNavRuntimeBurst::NumSubmissions; ++Index)
+	{
+		Burst.Add(Runtime.SubmitPath(Path));
+	}
+	Burst.TestAnswers(*this, TEXT("Burst"));
+	TestEqual(TEXT("Accepted up to the limit"), Burst.GetAccepted().Num(), Config.MaxPathRequests);
+
+	Env.GetGate().ReleaseQueries();
+	const TArray<FCustomNavPathCompletion> Completions = Env.WaitForPaths(TEXT("Burst"), Burst.GetAccepted());
+	FCustomNavRuntimeBurst::TestOneResultEach(*this, TEXT("Burst"), Burst.GetAccepted(), Completions);
+	int32 NumComplete = 0;
+	for (const FCustomNavPathCompletion& Completion : Completions)
+	{
+		NumComplete += Completion.Result.Status == ECustomNavPathStatus::Complete ? 1 : 0;
+	}
+	TestEqual(TEXT("Every accepted query found its route"), NumComplete, Completions.Num());
+	TArray<FCustomNavRequestHandle> Collected = Burst.GetAccepted();
+	TArray<FCustomNavPathCompletion> Repeated;
+	Runtime.CollectPaths(Collected, Repeated);
+	TestTrue(TEXT("A collected handle yields nothing more"), Repeated.IsEmpty() && Collected.IsEmpty());
+	Env.TestNothingHeld(TEXT("After the burst"));
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The same burst against the memory limit, while the worker runs and finished routes wait for the consumer
+// ---------------------------------------------------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavRuntimePathMemoryTest, "CustomNavigation.Runtime.PathMemory", FCustomNavRuntimeTestEnv::Flags)
+
+bool FCustomNavRuntimePathMemoryTest::RunTest(const FString& Parameters)
+{
+	const FVector Center(0.0, 0.0, 0.0);
+	const FCustomNavRegionKey Key(TEXT("PathMemory"));
+	const FCustomNavPathSubmission Path = FCustomNavRuntimeTestScene::MakeCrossTilePath(Key, Center);
+	FCustomNavRuntimeConfig Config;
+	Config.MaxPathRequests = FCustomNavRuntimeBurst::NumSubmissions;
+	Config.MaxPathResultBytes = 64 * 1024;
+	FCustomNavRuntimeTestEnv Env(*this);
+	if (!Env.Init(Config) || !Env.BuildRegion(FCustomNavRuntimeTestScene::MakeFloorRegion(Key, Center)).IsValid())
+	{
+		return false;
+	}
+	FCustomNavRuntime& Runtime = Env.GetRuntime();
+	FCustomNavRuntimeBurst Burst(Runtime, Config);
+	for (int32 Index = 0; Index < FCustomNavRuntimeBurst::NumSubmissions; ++Index)
+	{
+		Burst.Add(Runtime.SubmitPath(Path));
+	}
+	Burst.TestAnswers(*this, TEXT("Burst"));
+	const TArray<FCustomNavPathCompletion> Completions = Env.WaitForPaths(TEXT("Burst"), Burst.GetAccepted());
+	FCustomNavRuntimeBurst::TestOneResultEach(*this, TEXT("Burst"), Burst.GetAccepted(), Completions);
+	Env.TestNothingHeld(TEXT("After the burst"));
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 10,000 region updates that nobody collects stop at the build limit; the last accepted one is published
+// ---------------------------------------------------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavRuntimeBuildBurstTest, "CustomNavigation.Runtime.BuildBurst", FCustomNavRuntimeTestEnv::Flags)
+
+bool FCustomNavRuntimeBuildBurstTest::RunTest(const FString& Parameters)
+{
+	const FVector Center(0.0, 0.0, 0.0);
+	const FCustomNavRegionKey Key(TEXT("BuildBurst"));
+	FCustomNavRuntimeConfig Config;
+	Config.MaxBuildRequests = 32;
+	FCustomNavRuntimeTestEnv Env(*this);
+	if (!Env.Init(Config))
+	{
+		return false;
+	}
+	FCustomNavRuntime& Runtime = Env.GetRuntime();
+	const FCustomNavRegionBuildRequest Region = FCustomNavRuntimeTestScene::MakeFloorRegion(Key, Center);
+	Env.GetGate().HoldBake(Key, FIntPoint(1, 1));
+	FCustomNavRuntimeBurst Burst(Runtime, Config);
+	Burst.Add(Runtime.SubmitRegion(Region));
+	const FCustomNavRegionUpdateRequest Update = FCustomNavRuntimeTestScene::MakeUpdate(
+		Key, Region.Geometry, FCustomNavRuntimeTestScene::MakeRouteObstacle(Center));
+	for (int32 Index = 1; Index < FCustomNavRuntimeBurst::NumSubmissions; ++Index)
+	{
+		Burst.Add(Runtime.SubmitUpdate(Update));
+	}
+	Burst.TestAnswers(*this, TEXT("Burst"));
+	TestEqual(TEXT("Accepted up to the limit"), Burst.GetAccepted().Num(), Config.MaxBuildRequests);
+
+	Env.GetGate().ReleaseBakes();
+	const TArray<FCustomNavBuildCompletion> Completions = Env.WaitForBuilds(TEXT("Burst"), Burst.GetAccepted());
+	FCustomNavRuntimeBurst::TestOneResultEach(*this, TEXT("Burst"), Burst.GetAccepted(), Completions);
+	int32 NumSuperseded = 0;
+	for (const FCustomNavBuildCompletion& Completion : Completions)
+	{
+		NumSuperseded += Completion.Status == ECustomNavBuildStatus::Superseded ? 1 : 0;
+		if (Completion.Handle == Burst.GetAccepted().Last())
+		{
+			Env.TestBuild(TEXT("Last accepted"), Completion, ECustomNavBuildStatus::Success, true);
+		}
+	}
+	TestEqual(TEXT("The others were superseded"), NumSuperseded, Config.MaxBuildRequests - 1);
+	Env.TestNothingHeld(TEXT("After the burst"));
+	return true;
+}
+
+#endif

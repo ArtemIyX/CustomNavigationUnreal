@@ -1,0 +1,62 @@
+// Created by Stalker7274
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Data/Struct/CustomNavigationBuildToken.h"
+#include "HAL/CriticalSection.h"
+#include "HAL/Event.h"
+#include "Runtime/CustomNavigationRuntimeProbe.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+/**
+ * Holds the workers of a runtime at a chosen bake or at the next query until the test lets them go, and records every
+ * bake. A cancelled bake is let go by itself, as the probe requires; a held query is not.
+ */
+class FCustomNavRuntimeTestGate final : public ICustomNavRuntimeProbe
+{
+public:
+	/** From now on the builder stops before it bakes this tile. Replaces the tile chosen before. */
+	void HoldBake(const FCustomNavRegionKey& Key, const FIntPoint& Coord);
+	void ReleaseBakes();
+	/** From now on the query worker stops before every query. */
+	void HoldQueries();
+	void ReleaseQueries();
+	void ReleaseAll();
+
+	/** Waits until the builder stopped at the chosen tile. Every stop is reported once. Returns false on a timeout. */
+	[[nodiscard]] bool WaitForHeldBake();
+	[[nodiscard]] bool WaitForHeldQuery();
+
+	/** Bakes that were started so far, in order. */
+	[[nodiscard]] TArray<FCustomNavBuildToken> GetBakes() const;
+	/** True when a worker called from the game thread. */
+	[[nodiscard]] bool HasUsedGameThread() const;
+
+	virtual void OnBakeStarting(const FCustomNavBuildToken& Token, const FCustomNavCancellation& Cancellation) override;
+	virtual void OnQueryStarting(const FCustomNavRequestHandle& Handle) override;
+
+private:
+	static constexpr uint32 TimeoutMs = 30000;
+	/** How soon a held bake notices its cancellation. */
+	static constexpr uint32 CancellationPollMs = 1;
+
+	/** Records the bake and returns true when it is the one to hold. */
+	[[nodiscard]] bool RecordBake(const FCustomNavBuildToken& Token);
+	void RecordThread();
+
+	mutable FCriticalSection Lock;
+	FCustomNavRegionKey HeldKey;
+	FIntPoint HeldCoord = FIntPoint(INDEX_NONE, INDEX_NONE);
+	TArray<FCustomNavBuildToken> Bakes;
+	uint8 bHasUsedGameThread : 1 = 0;
+	uint8 bIsHoldingQueries : 1 = 0;
+
+	FEventRef BakeReleased{EEventMode::ManualReset};
+	FEventRef QueryReleased{EEventMode::ManualReset};
+	FEventRef BakeHeld{EEventMode::AutoReset};
+	FEventRef QueryHeld{EEventMode::AutoReset};
+};
+
+#endif

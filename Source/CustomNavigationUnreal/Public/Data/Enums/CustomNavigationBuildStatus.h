@@ -24,4 +24,6 @@ enum class ECustomNavBuildStatus : uint8
 	BuildFailed,
 	/** The build was cancelled cooperatively. */
 	Cancelled,
+	/** FCustomNavRuntime only: a later submission of the same region replaced this one before it finished. */
+	Superseded,
 };

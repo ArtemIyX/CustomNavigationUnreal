@@ -1,0 +1,29 @@
+// Created by Stalker7274
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Data/Struct/CustomNavigationBuildRecord.h"
+
+/** Accepted region submissions whose result was not collected. Guarded by the lock of FCustomNavRuntimeState. */
+class FCustomNavBuildTable
+{
+public:
+	using FRequestId = uint64;
+
+	explicit FCustomNavBuildTable(int32 InMaxRequests);
+
+	[[nodiscard]] bool IsFull() const { return Records.Num() >= MaxRequests; }
+	[[nodiscard]] int32 Num() const { return Records.Num(); }
+	[[nodiscard]] const FCustomNavBuildRecord* Find(FRequestId Id) const { return Records.Find(Id); }
+	/** The table must not be full. */
+	void Add(FRequestId Id, const FCustomNavBuildRecord& Record);
+	/** Sets the terminal result. Every record is finished exactly once. */
+	void Finish(FRequestId Id, ECustomNavBuildStatus Status, const FCustomNavDiagnostics& Diagnostics);
+	/** Removes a finished record. */
+	[[nodiscard]] FCustomNavBuildRecord Take(FRequestId Id);
+
+private:
+	TMap<FRequestId, FCustomNavBuildRecord> Records;
+	const int32 MaxRequests;
+};

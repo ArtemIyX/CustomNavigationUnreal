@@ -6,7 +6,7 @@
 #include "Data/Struct/CustomNavigationPathLimits.h"
 #include "Data/CustomNavigationTypes.h"
 
-/** Input of UCustomNavigationWorldSubsystem::FindPath. */
+/** Input of a path query: UCustomNavigationWorldSubsystem::FindPath or FCustomNavRuntime::SubmitPath. */
 struct CUSTOMNAVIGATIONUNREAL_API FCustomNavPathRequest
 {
 	/** Half size of the box searched around an endpoint for the navmesh [cm]: tight horizontally, tall vertically. */

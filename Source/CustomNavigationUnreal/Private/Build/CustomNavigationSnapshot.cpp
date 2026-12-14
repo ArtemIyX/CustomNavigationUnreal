@@ -224,6 +224,20 @@ namespace CustomNavigation
 		const FCustomNavBuildSettings& Settings, const TArray<FCustomNavGeometryChunk>& Chunks,
 		FCustomNavBuildSnapshot& Out, FCustomNavDiagnostics& Diagnostics)
 	{
+		TArray<const FCustomNavGeometryChunk*> Sources;
+		Sources.Reserve(Chunks.Num());
+		for (const FCustomNavGeometryChunk& Chunk : Chunks)
+		{
+			Sources.Add(&Chunk);
+		}
+		return BuildSnapshotFromSources(Token, Frame, Settings, Sources, Out, Diagnostics);
+	}
+
+	ECustomNavBuildStatus BuildSnapshotFromSources(const FCustomNavBuildToken& Token,
+		const FCustomNavSnapshotFrame& Frame, const FCustomNavBuildSettings& Settings,
+		TConstArrayView<const FCustomNavGeometryChunk*> Chunks, FCustomNavBuildSnapshot& Out,
+		FCustomNavDiagnostics& Diagnostics)
+	{
 		using namespace CustomNavigationPrivate;
 		Out = FCustomNavBuildSnapshot();
 		const int32 ErrorsBefore = Diagnostics.ErrorCount;
@@ -281,8 +295,10 @@ namespace CustomNavigation
 		// --- Chunk structure (cheap checks first, so nothing is copied for broken input) ---
 		int64 TotalVertices = 0;
 		int64 TotalTriangles = 0;
-		for (const FCustomNavGeometryChunk& Chunk : Chunks)
+		for (const FCustomNavGeometryChunk* const ChunkPtr : Chunks)
 		{
+			check(ChunkPtr != nullptr);
+			const FCustomNavGeometryChunk& Chunk = *ChunkPtr;
 			const FString Source = Chunk.Key.ToString();
 			TotalVertices += Chunk.Vertices.Num();
 
@@ -370,8 +386,9 @@ namespace CustomNavigation
 
 		FCustomNavSnapshotClipper Clipper(Frame.ClipBounds, Out.WorldOrigin);
 		int32 DroppedDegenerate = 0;
-		for (const FCustomNavGeometryChunk& Chunk : Chunks)
+		for (const FCustomNavGeometryChunk* const ChunkPtr : Chunks)
 		{
+			const FCustomNavGeometryChunk& Chunk = *ChunkPtr;
 			for (const FCustomNavSolidVolume& Volume : Chunk.SolidVolumes)
 			{
 				FCustomNavSnapshotVolume SnapshotVolume;

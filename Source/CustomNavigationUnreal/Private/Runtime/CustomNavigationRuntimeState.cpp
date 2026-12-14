@@ -1,0 +1,138 @@
+// Created by Stalker7274
+
+#include "Runtime/CustomNavigationRuntimeState.h"
+#include "Data/Struct/CustomNavigationRuntimeConfig.h"
+#include "Misc/ScopeLock.h"
+
+std::atomic<FCustomNavRuntimeState::FRequestId> FCustomNavRuntimeState::LastRequestId{
+	FCustomNavRequestHandle::InvalidId};
+
+FCustomNavRuntimeState::FCustomNavRuntimeState(const FCustomNavRuntimeConfig& Config)
+	: Builds(Config.MaxBuildRequests)
+	, Paths(Config)
+	, GeometryBudget(MakeShared<FCustomNavMemoryBudget, ESPMode::ThreadSafe>(Config.MaxGeometryBytes))
+	, MaxRegions(Config.MaxRegions)
+{
+}
+
+bool FCustomNavRuntimeState::RemoveRegion(const FCustomNavRegionKey& Key)
+{
+	FCustomNavReleasedData Released;
+	const FScopeLock ScopeLock(&Lock);
+	if (!Regions.Contains(Key))
+	{
+		return false;
+	}
+	DetachRegion(Key, ECustomNavBuildStatus::Cancelled, Released);
+	return true;
+}
+
+bool FCustomNavRuntimeState::Cancel(const FCustomNavRequestHandle& Handle)
+{
+	FCustomNavReleasedData Released;
+	const FScopeLock ScopeLock(&Lock);
+	if (Paths.Cancel(Handle.Id))
+	{
+		return true;
+	}
+	const FCustomNavBuildRecord* const Record = Builds.Find(Handle.Id);
+	if (Record == nullptr || Record->bIsFinished)
+	{
+		return false;
+	}
+	FCustomNavRuntimeRegion* const Region = FindInstance(Record->Key, Record->RegionInstanceId);
+	check(Region != nullptr && Region->BuildId == Handle.Id);
+	CancelBuild(*Region, Released);
+	return true;
+}
+
+FCustomNavRegionMeshPtr FCustomNavRuntimeState::GetCurrentMesh(const FCustomNavRegionKey& Key) const
+{
+	const FScopeLock ScopeLock(&Lock);
+	const FCustomNavRuntimeRegion* const Region = Regions.Find(Key);
+	return Region != nullptr ? Region->Outcome.Mesh : nullptr;
+}
+
+FCustomNavRuntimeStats FCustomNavRuntimeState::GetStats() const
+{
+	const FScopeLock ScopeLock(&Lock);
+	FCustomNavRuntimeStats Stats;
+	Stats.NumPathRequests = Paths.Num();
+	Stats.PathResultBytes = Paths.GetReservedBytes();
+	Stats.NumBuildRequests = Builds.Num();
+	Stats.GeometryBytes = GeometryBudget->GetReserved();
+	Stats.NumRegions = Regions.Num();
+	return Stats;
+}
+
+void FCustomNavRuntimeState::Close()
+{
+	FCustomNavReleasedData Released;
+	const FScopeLock ScopeLock(&Lock);
+	bIsClosed = true;
+	TArray<FCustomNavRegionKey> Keys;
+	Regions.GenerateKeyArray(Keys);
+	for (const FCustomNavRegionKey& Key : Keys)
+	{
+		DetachRegion(Key, ECustomNavBuildStatus::Cancelled, Released);
+	}
+	Paths.CancelAll();
+}
+
+FCustomNavRuntimeState::FRequestId FCustomNavRuntimeState::MakeRequestId()
+{
+	return LastRequestId.fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
+FCustomNavRuntimeRegion* FCustomNavRuntimeState::FindInstance(
+	const FCustomNavRegionKey& Key, const FInstanceId InstanceId)
+{
+	FCustomNavRuntimeRegion* const Region = Regions.Find(Key);
+	return Region != nullptr && Region->InstanceId == InstanceId ? Region : nullptr;
+}
+
+bool FCustomNavRuntimeState::IsCurrent(
+	const FCustomNavRegionKey& Key, const FInstanceId InstanceId, const FRevision Revision) const
+{
+	const FCustomNavRuntimeRegion* const Region = Regions.Find(Key);
+	return Region != nullptr && Region->InstanceId == InstanceId && Region->Revision == Revision;
+}
+
+void FCustomNavRuntimeState::ResolveBuild(
+	FCustomNavRuntimeRegion& Region, const ECustomNavBuildStatus Status, const FCustomNavDiagnostics& Diagnostics)
+{
+	if (Region.BuildId != FCustomNavRequestHandle::InvalidId)
+	{
+		Builds.Finish(Region.BuildId, Status, Diagnostics);
+		Region.BuildId = FCustomNavRequestHandle::InvalidId;
+	}
+}
+
+void FCustomNavRuntimeState::CancelBake(const FCustomNavRuntimeRegion& Region)
+{
+	if (Region.RunningBake.Cancellation.IsValid())
+	{
+		Region.RunningBake.Cancellation->Cancel();
+	}
+}
+
+void FCustomNavRuntimeState::CancelBuild(FCustomNavRuntimeRegion& Region, FCustomNavReleasedData& Released)
+{
+	ResolveBuild(Region, ECustomNavBuildStatus::Cancelled, FCustomNavDiagnostics());
+	CancelBake(Region);
+	// Pending stays: the tiles it names were never rebuilt, so the next submission of the region has to bake them.
+	Region.Outcome.Status = ECustomNavBuildStatus::Cancelled;
+	Released.Geometry.Add(MoveTemp(Region.Geometry));
+	BuildOrder.Remove(Region.Request.Key);
+}
+
+void FCustomNavRuntimeState::DetachRegion(
+	const FCustomNavRegionKey& Key, const ECustomNavBuildStatus Status, FCustomNavReleasedData& Released)
+{
+	FCustomNavRuntimeRegion& Region = Regions.FindChecked(Key);
+	ResolveBuild(Region, Status, FCustomNavDiagnostics());
+	CancelBake(Region);
+	BuildOrder.Remove(Key);
+	Released.Regions.Add(MoveTemp(Region));
+	Regions.Remove(Key);
+}

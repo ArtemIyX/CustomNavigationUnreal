@@ -1,0 +1,40 @@
+// Created by Stalker7274
+
+#include "Runtime/CustomNavigationGeometryLease.h"
+
+FCustomNavGeometryLease::FByteCount FCustomNavGeometryLease::ComputeBytes(
+	const TArray<FCustomNavGeometryChunkPtr>& Chunks)
+{
+	FByteCount Bytes = Chunks.Num() * static_cast<FByteCount>(sizeof(FCustomNavGeometryChunkPtr));
+	for (const FCustomNavGeometryChunkPtr& Chunk : Chunks)
+	{
+		check(Chunk.IsValid());
+		Bytes += static_cast<FByteCount>(Chunk->GetRetainedSize());
+	}
+	return Bytes;
+}
+
+FCustomNavGeometryLeasePtr FCustomNavGeometryLease::TryMake(
+	const TArray<FCustomNavGeometryChunkPtr>& Chunks, const FByteCount Bytes, const FCustomNavMemoryBudgetRef& Budget)
+{
+	if (!Budget->TryReserve(Bytes))
+	{
+		return nullptr;
+	}
+	return MakeShareable(new FCustomNavGeometryLease(Chunks, Bytes, Budget));
+}
+
+FCustomNavGeometryLease::FCustomNavGeometryLease(const TArray<FCustomNavGeometryChunkPtr>& InChunks,
+	const FByteCount InBytes, const FCustomNavMemoryBudgetRef& InBudget)
+	: Chunks(InChunks)
+	, Bytes(InBytes)
+	, Budget(InBudget)
+{
+}
+
+FCustomNavGeometryLease::~FCustomNavGeometryLease()
+{
+	// The chunks go first, so the budget never reports memory as free while this lease still holds it.
+	Chunks.Empty();
+	Budget->Release(Bytes);
+}

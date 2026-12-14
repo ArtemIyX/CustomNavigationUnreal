@@ -1,0 +1,30 @@
+// Created by Stalker7274
+
+#pragma once
+
+/**
+ * INTERNAL: for automation tests only. Not a stable API.
+ */
+
+struct FCustomNavBuildToken;
+struct FCustomNavCancellation;
+struct FCustomNavRequestHandle;
+
+/** Lets a test hold the workers of FCustomNavRuntime at a known point instead of relying on timing. */
+class ICustomNavRuntimeProbe
+{
+public:
+	virtual ~ICustomNavRuntimeProbe() = default;
+
+	/**
+	 * Called on the builder thread right before a tile is baked. The call may block; it must return once Cancellation is
+	 * cancelled, because a shutdown waits for it.
+	 */
+	virtual void OnBakeStarting(const FCustomNavBuildToken& Token, const FCustomNavCancellation& Cancellation) = 0;
+
+	/**
+	 * Called on the query worker after a query took the mesh it runs on and before it searches. The call may block; a
+	 * shutdown ends only after it returned.
+	 */
+	virtual void OnQueryStarting(const FCustomNavRequestHandle& Handle) = 0;
+};

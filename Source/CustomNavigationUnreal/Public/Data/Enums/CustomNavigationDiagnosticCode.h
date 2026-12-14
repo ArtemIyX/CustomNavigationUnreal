@@ -58,4 +58,9 @@ enum class ECustomNavDiagnosticCode : uint8
 	TileAssemblyFailed,
 	/** Tiled build: a tile ran out of links to its neighbours, so some crossings are missing from the published mesh. */
 	TileLinksMissing,
+	// Asynchronous runtime
+	/** FCustomNavRuntime: the submission is incomplete: no region id, a null geometry chunk or no finite dirty bounds. */
+	InvalidSubmission,
+	/** FCustomNavRuntime: the submission alone needs more memory than the runtime may hold. */
+	SubmissionTooLarge,
 };

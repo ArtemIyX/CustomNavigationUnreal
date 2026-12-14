@@ -1,0 +1,71 @@
+// Created by Stalker7274
+
+#include "Runtime/CustomNavigationBuildRequestValidator.h"
+#include "Build/CustomNavigationSnapshot.h"
+#include "Data/Struct/CustomNavigationRegionBuildRequest.h"
+#include "Data/Struct/CustomNavigationRegionUpdateRequest.h"
+
+const FName FCustomNavBuildRequestValidator::StageName(TEXT("Submit"));
+
+bool FCustomNavBuildRequestValidator::ValidateRegion(
+	const FCustomNavRegionBuildRequest& Request, FCustomNavTileGrid& OutGrid, FCustomNavDiagnostics& Diagnostics)
+{
+	if (Request.Region.Key.RegionId.IsNone())
+	{
+		Diagnostics.Error(ECustomNavDiagnosticCode::InvalidSubmission, StageName, TEXT("The region has no id"));
+		return false;
+	}
+	if (!ValidateGeometry(Request.Geometry, Diagnostics))
+	{
+		return false;
+	}
+	if (!CustomNavigation::ValidateSettings(Request.Region.Settings, Diagnostics))
+	{
+		return false;
+	}
+	OutGrid = FCustomNavTileGrid::Make(Request.Region.WorldBounds, Request.Region.Settings, Diagnostics);
+	return OutGrid.IsValid();
+}
+
+bool FCustomNavBuildRequestValidator::ValidateUpdate(
+	const FCustomNavRegionUpdateRequest& Request, FCustomNavDiagnostics& Diagnostics)
+{
+	return ValidateGeometry(Request.Geometry, Diagnostics) && ValidateDirtyBounds(Request.DirtyBounds, Diagnostics);
+}
+
+bool FCustomNavBuildRequestValidator::ValidateGeometry(
+	const TArray<FCustomNavGeometryChunkPtr>& Geometry, FCustomNavDiagnostics& Diagnostics)
+{
+	for (int32 Index = 0; Index < Geometry.Num(); ++Index)
+	{
+		if (!Geometry[Index].IsValid())
+		{
+			Diagnostics.Error(ECustomNavDiagnosticCode::InvalidSubmission, StageName,
+				FString::Printf(TEXT("Geometry chunk %d is null"), Index));
+			return false;
+		}
+	}
+	return true;
+}
+
+bool FCustomNavBuildRequestValidator::ValidateDirtyBounds(
+	const TArray<FBox>& DirtyBounds, FCustomNavDiagnostics& Diagnostics)
+{
+	if (DirtyBounds.IsEmpty())
+	{
+		Diagnostics.Error(
+			ECustomNavDiagnosticCode::InvalidSubmission, StageName, TEXT("The update has no dirty bounds"));
+		return false;
+	}
+	for (int32 Index = 0; Index < DirtyBounds.Num(); ++Index)
+	{
+		const FBox& Bounds = DirtyBounds[Index];
+		if (!Bounds.IsValid || Bounds.ContainsNaN())
+		{
+			Diagnostics.Error(ECustomNavDiagnosticCode::InvalidSubmission, StageName,
+				FString::Printf(TEXT("Dirty bounds %d are unset or not finite"), Index));
+			return false;
+		}
+	}
+	return true;
+}

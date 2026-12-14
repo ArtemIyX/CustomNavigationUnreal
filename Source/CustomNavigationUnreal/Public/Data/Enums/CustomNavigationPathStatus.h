@@ -5,7 +5,7 @@
 #include "CoreMinimal.h"
 #include "CustomNavigationPathStatus.generated.h"
 
-/** Outcome of UCustomNavigationWorldSubsystem::FindPath. Only Complete and Partial come with waypoints. */
+/** Outcome of a path query, synchronous or through FCustomNavRuntime. Only Complete and Partial come with waypoints. */
 UENUM(BlueprintType)
 enum class ECustomNavPathStatus : uint8
 {
@@ -26,5 +26,7 @@ enum class ECustomNavPathStatus : uint8
 	/** The search ran out of nodes or the corridor or waypoint buffers were too small for the route. */
 	QueryLimitExceeded,
 	/** Detour reported an unexpected failure. */
-	QueryFailed
+	QueryFailed,
+	/** FCustomNavRuntime only: the query was cancelled, or the runtime shut down before it finished. */
+	Cancelled
 };
