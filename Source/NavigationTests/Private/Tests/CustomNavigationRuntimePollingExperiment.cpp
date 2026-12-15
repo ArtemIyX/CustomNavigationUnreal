@@ -168,7 +168,10 @@ bool FCustomNavRuntimePollingExperiment::Run()
 	for (const int32 Side : Sides)
 	{
 		const FCustomNavRegionBuildRequest Region = MakeScene(Side);
-		const TUniquePtr<FCustomNavRuntime> Runtime = FCustomNavRuntime::Create(FCustomNavRuntimeConfig());
+		// Keep the one-worker baseline comparable with the reported timings.
+		FCustomNavRuntimeConfig Config;
+		Config.NumQueryWorkers = 1;
+		const TUniquePtr<FCustomNavRuntime> Runtime = FCustomNavRuntime::Create(Config);
 		if (!Test.TestNotNull(TEXT("Polling experiment runtime created"), Runtime.Get())
 			|| !WaitForBuild(*Runtime, Region))
 		{

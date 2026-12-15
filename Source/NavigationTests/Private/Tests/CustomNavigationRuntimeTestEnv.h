@@ -28,6 +28,8 @@ public:
 	FCustomNavRuntimeTestEnv& operator=(const FCustomNavRuntimeTestEnv&) = delete;
 
 	[[nodiscard]] bool Init(const FCustomNavRuntimeConfig& Config = FCustomNavRuntimeConfig());
+	/** Runs with one query worker so tests can hold a search and leave later requests queued. */
+	[[nodiscard]] bool InitSerial();
 
 	[[nodiscard]] FCustomNavRuntime& GetRuntime() const { return *Runtime; }
 	[[nodiscard]] FCustomNavRuntimeTestGate& GetGate() const { return *Gate; }

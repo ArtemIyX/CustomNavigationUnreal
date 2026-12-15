@@ -83,7 +83,7 @@ bool FCustomNavRuntimeRunningQueryTest::RunTest(const FString& Parameters)
 	const FCustomNavRegionKey Key(TEXT("RunningQuery"));
 	const FCustomNavPathSubmission Path = FCustomNavRuntimeTestScene::MakeCrossTilePath(Key, Center);
 	FCustomNavRuntimeTestEnv Env(*this);
-	if (!Env.Init())
+	if (!Env.InitSerial())
 	{
 		return false;
 	}

@@ -314,7 +314,7 @@ const FCustomNavSubmitResult Query = Runtime->SubmitPath(Path);
 
 | Limit | Default | Counts |
 |---|---|---|
-| `NumQueryWorkers` | 1 | Independent path search workers. Set to 2–4 to run searches concurrently when callers can handle out-of-order completion. |
+| `NumQueryWorkers` | 4 | Independent path search workers. Set to 1 for serial completion or 2–3 to limit query threads. |
 | `MaxPathRequests` | 4096 | Queries that are queued, running or finished and not collected |
 | `MaxPathResultBytes` | 32 MiB | Waypoints. A submitted query reserves room for its `MaxWaypoints` and gives back unused bytes when it finishes. If cancelled while running, it keeps its reservation until the worker has finished with it, even if the cancellation result has already been collected. |
 | `MaxBuildRequests` | 256 | Region submissions that are waiting, running or finished and not collected |

@@ -30,7 +30,9 @@ bool FCustomNavRuntimeConfigTest::RunTest(const FString& Parameters)
 	{
 		TestFalse(TEXT("A limit that is not positive is refused"), FCustomNavRuntime::Create(Config).IsValid());
 	}
-	TestTrue(TEXT("The defaults work"), FCustomNavRuntime::Create(FCustomNavRuntimeConfig()).IsValid());
+	const FCustomNavRuntimeConfig Defaults;
+	TestEqual(TEXT("Four query workers by default"), Defaults.NumQueryWorkers, 4);
+	TestTrue(TEXT("The defaults work"), FCustomNavRuntime::Create(Defaults).IsValid());
 	return true;
 }
 

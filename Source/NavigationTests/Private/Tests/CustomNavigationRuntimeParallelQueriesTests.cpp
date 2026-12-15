@@ -9,11 +9,10 @@
 class FCustomNavParallelQueryFixture
 {
 public:
-	static bool HoldTwo(FAutomationTestBase& Test, FCustomNavRuntimeTestEnv& Env, const FCustomNavPathSubmission& Path,
-		TArray<FCustomNavRequestHandle>& OutHandles)
+	static bool HoldWorkers(FAutomationTestBase& Test, FCustomNavRuntimeTestEnv& Env,
+		const FCustomNavPathSubmission& Path, int32 NumHeld, TArray<FCustomNavRequestHandle>& OutHandles)
 	{
 		Env.GetGate().HoldQueries();
-		constexpr int32 NumHeld = 2;
 		for (int32 Index = 0; Index < NumHeld; ++Index)
 		{
 			const FCustomNavSubmitResult Result = Env.GetRuntime().SubmitPath(Path);
@@ -22,7 +21,7 @@ public:
 				return false;
 			}
 			OutHandles.Add(Result.Handle);
-			// Submit the second only after the first arrives so the two auto-reset notifications cannot coalesce.
+			// Wait for each worker before submitting again so auto-reset notifications cannot coalesce.
 			if (!Test.TestTrue(TEXT("Another worker reached the query gate"), Env.GetGate().WaitForHeldQuery()))
 			{
 				return false;
@@ -42,7 +41,7 @@ bool FCustomNavParallelQueryAccountingTest::RunTest(const FString& Parameters)
 	const FCustomNavRegionBuildRequest Region = FCustomNavRuntimeTestScene::MakeFloorRegion(Key, Center);
 	const FCustomNavPathSubmission Path = FCustomNavRuntimeTestScene::MakeCrossTilePath(Key, Center);
 	FCustomNavRuntimeTestEnv Serial(*this);
-	if (!Serial.Init() || !Serial.BuildRegion(Region).IsValid())
+	if (!Serial.InitSerial() || !Serial.BuildRegion(Region).IsValid())
 	{
 		return false;
 	}
@@ -63,7 +62,7 @@ bool FCustomNavParallelQueryAccountingTest::RunTest(const FString& Parameters)
 	}
 	FCustomNavRuntime& Runtime = Env.GetRuntime();
 	TArray<FCustomNavRequestHandle> Held;
-	if (!FCustomNavParallelQueryFixture::HoldTwo(*this, Env, Path, Held))
+	if (!FCustomNavParallelQueryFixture::HoldWorkers(*this, Env, Path, Config.NumQueryWorkers, Held))
 	{
 		return false;
 	}
@@ -102,8 +101,7 @@ bool FCustomNavParallelQueryShutdownTest::RunTest(const FString& Parameters)
 
 	const FCustomNavRegionKey Key(TEXT("ParallelShutdown"));
 	const FVector Center = FVector::ZeroVector;
-	FCustomNavRuntimeConfig Config;
-	Config.NumQueryWorkers = 2;
+	const FCustomNavRuntimeConfig Config;
 	FCustomNavRuntimeTestEnv Env(*this);
 	if (!Env.Init(Config) || !Env.BuildRegion(FCustomNavRuntimeTestScene::MakeFloorRegion(Key, Center)).IsValid())
 	{
@@ -111,7 +109,7 @@ bool FCustomNavParallelQueryShutdownTest::RunTest(const FString& Parameters)
 	}
 	const FCustomNavPathSubmission Path = FCustomNavRuntimeTestScene::MakeCrossTilePath(Key, Center);
 	TArray<FCustomNavRequestHandle> Held;
-	if (!FCustomNavParallelQueryFixture::HoldTwo(*this, Env, Path, Held))
+	if (!FCustomNavParallelQueryFixture::HoldWorkers(*this, Env, Path, Config.NumQueryWorkers, Held))
 	{
 		return FCustomNavRuntimeTestProcess::FinishChild(*this, false);
 	}

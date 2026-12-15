@@ -21,7 +21,7 @@ This benchmark uses synthetic geometry, one submitter/collector, long routes bet
 
 ## Runtime behavior
 
-Set `FCustomNavRuntimeConfig::NumQueryWorkers = 2` to opt in. The default is one, with four as the maximum. Workers take requests from the same FIFO queue and use separate mutable Detour query state. A worker captures the published mesh at dequeue. Completions can overtake earlier requests when using multiple workers. Consume results by handle. [Runtime API](../Source/CustomNavigationUnreal/Public/Runtime/CustomNavigationRuntime.h) · [Configuration](../Source/CustomNavigationUnreal/Public/Data/Struct/CustomNavigationRuntimeConfig.h)
+The default is four query workers. Set `FCustomNavRuntimeConfig::NumQueryWorkers = 2` to use two workers, or set it to one for serial completion. Workers take requests from the same FIFO queue and use separate mutable Detour query state. A worker captures the published mesh at dequeue. Completions can overtake earlier requests when using multiple workers. Consume results by handle. [Runtime API](../Source/CustomNavigationUnreal/Public/Runtime/CustomNavigationRuntime.h) · [Configuration](../Source/CustomNavigationUnreal/Public/Data/Struct/CustomNavigationRuntimeConfig.h)
 
 The runtime wakes query workers when the live queue first gains work. Each running path has its own cancellation flag and waypoint reservation; a collected cancellation keeps the associated reservation until its worker drains it. Result collection still checks revision freshness. External shutdown joins every worker. [Queue and reservation logic](../Source/CustomNavigationUnreal/Private/Runtime/CustomNavigationPathTable.cpp)
 
@@ -37,4 +37,4 @@ Search the editor log for `NAVPOOL`. The two local comparison logs are in the ho
 
 Run a separate pass with `-trace=cpu,bookmark -tracefile=<absolute-path>.utrace` to collect the Insights timing scopes. In Timing Insights, inspect `CustomNav_SubmitPath`, `CustomNav_DequeuePath`, `CustomNav_SolvePath`, `CustomNav_FinishPath`, and `CustomNav_CollectPaths`. The worker threads appear as `CustomNavQuery1` through `CustomNavQuery4`. Compare the untraced runs for throughput. The recorded trace is under the host project at `Saved/NavigationBenchmarks/re7-query-workers/trace-1/query-workers.utrace`.
 
-Verification also covered all 147 `CustomNavigation` automation tests. There were zero failures and six tests with warnings. The suite exercised concurrent submissions during rebuilds, a cancelled result collected while its worker still held a reservation, stale results across mesh replacement, and shutdown while two query workers were active.
+Verification also covered all 147 `CustomNavigation` automation tests. There were zero failures and six tests with warnings. The suite exercised concurrent submissions during rebuilds, a cancelled result collected while its worker still held a reservation, stale results across mesh replacement, and shutdown while all default query workers were active.

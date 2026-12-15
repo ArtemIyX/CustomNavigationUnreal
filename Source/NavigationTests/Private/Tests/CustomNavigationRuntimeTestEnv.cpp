@@ -26,6 +26,13 @@ bool FCustomNavRuntimeTestEnv::Init(const FCustomNavRuntimeConfig& Config)
 	return Test.TestTrue(TEXT("Runtime created"), Runtime.IsValid());
 }
 
+bool FCustomNavRuntimeTestEnv::InitSerial()
+{
+	FCustomNavRuntimeConfig Config;
+	Config.NumQueryWorkers = 1;
+	return Init(Config);
+}
+
 FCustomNavRegionMeshPtr FCustomNavRuntimeTestEnv::BuildRegion(const FCustomNavRegionBuildRequest& Request) const
 {
 	const FString What = Request.Region.Key.ToString();

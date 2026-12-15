@@ -20,7 +20,7 @@ bool FCustomNavRuntimeCancelPathTest::RunTest(const FString& Parameters)
 	const FCustomNavRegionKey Key(TEXT("CancelPath"));
 	const FCustomNavPathSubmission Path = FCustomNavRuntimeTestScene::MakeCrossTilePath(Key, Center);
 	FCustomNavRuntimeTestEnv Env(*this);
-	if (!Env.Init() || !Env.BuildRegion(FCustomNavRuntimeTestScene::MakeFloorRegion(Key, Center)).IsValid())
+	if (!Env.InitSerial() || !Env.BuildRegion(FCustomNavRuntimeTestScene::MakeFloorRegion(Key, Center)).IsValid())
 	{
 		return false;
 	}
@@ -62,6 +62,7 @@ bool FCustomNavRuntimeCancelledPathBudgetTest::RunTest(const FString& Parameters
 	const int64 SmallBytes = FCustomNavRuntimeConfig::EstimatePathResultBytes(Small.Request.Limits.MaxWaypoints);
 	FCustomNavRuntimeConfig Config;
 	Config.MaxPathResultBytes = LargeBytes + SmallBytes;
+	Config.NumQueryWorkers = 1;
 	FCustomNavRuntimeTestEnv Env(*this);
 	if (!Env.Init(Config) || !Env.BuildRegion(FCustomNavRuntimeTestScene::MakeFloorRegion(Key, Center)).IsValid())
 	{

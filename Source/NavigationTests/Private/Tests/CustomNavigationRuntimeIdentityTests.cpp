@@ -20,7 +20,7 @@ bool FCustomNavRuntimeRemoveRegionTest::RunTest(const FString& Parameters)
 	const FCustomNavRegionKey Key(TEXT("Removed"));
 	const FCustomNavPathSubmission Path = FCustomNavRuntimeTestScene::MakeCrossTilePath(Key, Center);
 	FCustomNavRuntimeTestEnv Env(*this);
-	if (!Env.Init())
+	if (!Env.InitSerial())
 	{
 		return false;
 	}

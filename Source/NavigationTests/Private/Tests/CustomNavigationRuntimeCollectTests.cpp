@@ -70,6 +70,7 @@ bool FCustomNavRuntimeCancelReuseTest::RunTest(const FString& Parameters)
 	const FCustomNavPathSubmission Path = FCustomNavRuntimeTestScene::MakeCrossTilePath(Key, Center);
 	FCustomNavRuntimeConfig Config;
 	Config.MaxPathRequests = 8;
+	Config.NumQueryWorkers = 1;
 	FCustomNavRuntimeTestEnv Env(*this);
 	if (!Env.Init(Config) || !Env.BuildRegion(FCustomNavRuntimeTestScene::MakeFloorRegion(Key, Center)).IsValid())
 	{
