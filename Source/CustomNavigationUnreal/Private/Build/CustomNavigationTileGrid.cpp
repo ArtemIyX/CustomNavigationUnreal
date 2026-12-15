@@ -200,22 +200,29 @@ TArray<FIntPoint> FCustomNavTileGrid::FindTilesOverlapping(const FBox& Bounds) c
 
 void FCustomNavTileGrid::FindTilesWithClippedGeometry(const FBox& Bounds, TArray<FIntPoint>& OutTiles) const
 {
+	static_cast<void>(FindTilesWithClippedGeometry(Bounds, MaxTiles, OutTiles));
+}
+
+int32 FCustomNavTileGrid::FindTilesWithClippedGeometry(
+	const FBox& Bounds, const int32 MaxToEmit, TArray<FIntPoint>& OutTiles) const
+{
 	OutTiles.Reset();
 	if (!IsValid() || !Bounds.IsValid || !RegionClipBounds.Intersect(Bounds))
 	{
-		return;
+		return 0;
 	}
 
 	const int32 FirstX = FindClippedAxisLimit(Bounds.Min.X, 0, false);
 	const int32 FirstY = FindClippedAxisLimit(Bounds.Min.Y, 1, false);
 	const int32 EndX = FindClippedAxisLimit(Bounds.Max.X, 0, true);
 	const int32 EndY = FindClippedAxisLimit(Bounds.Max.Y, 1, true);
-	if (FirstX >= EndX || FirstY >= EndY)
+	const int32 NumMatches = FMath::Max(0, EndX - FirstX) * FMath::Max(0, EndY - FirstY);
+	if (NumMatches == 0 || NumMatches > MaxToEmit)
 	{
-		return;
+		return NumMatches;
 	}
 
-	OutTiles.Reserve((EndX - FirstX) * (EndY - FirstY));
+	OutTiles.Reserve(NumMatches);
 	for (int32 TileY = FirstY; TileY < EndY; ++TileY)
 	{
 		for (int32 TileX = FirstX; TileX < EndX; ++TileX)
@@ -223,6 +230,7 @@ void FCustomNavTileGrid::FindTilesWithClippedGeometry(const FBox& Bounds, TArray
 			OutTiles.Emplace(TileX, TileY);
 		}
 	}
+	return NumMatches;
 }
 
 int32 FCustomNavTileGrid::FindClippedAxisLimit(const double Bound, const int32 Axis, const bool bIsUpperBound) const

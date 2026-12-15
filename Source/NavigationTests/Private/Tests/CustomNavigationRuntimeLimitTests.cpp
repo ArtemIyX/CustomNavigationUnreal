@@ -126,6 +126,17 @@ bool FCustomNavRuntimeNoOpBudgetTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	TestEqual(TEXT("The full budget is reserved"), Runtime.GetStats().GeometryBytes, Config.MaxGeometryBytes);
+	const int32 PreparedBefore = Env.GetGate().GetNumPreparedGeometry();
+	FCustomNavRegionBuildRequest Another = Stable;
+	Another.Region.Key = FCustomNavRegionKey(TEXT("BudgetOverflow"));
+	Env.TestRefused(TEXT("A full region cannot prepare geometry"), Runtime.SubmitRegion(Another),
+		ECustomNavSubmitStatus::QueueFull);
+	const FBox InRegion = FCustomNavRuntimeTestScene::MakeRouteObstacle(Center);
+	Env.TestRefused(TEXT("A dirty update cannot prepare geometry"),
+		Runtime.SubmitUpdate(FCustomNavRuntimeTestScene::MakeUpdate(StableKey, Stable.Geometry, InRegion)),
+		ECustomNavSubmitStatus::QueueFull);
+	TestEqual(
+		TEXT("Rejected submissions skip the chunk array copy"), Env.GetGate().GetNumPreparedGeometry(), PreparedBefore);
 	const FVector FarAway = Center + FVector(FCustomNavTileTestEnv::TileSize * 3.0, 0.0, 0.0);
 	const FBox Outside = FCustomNavRuntimeTestScene::MakeObstacleBounds(FarAway);
 	const FCustomNavRequestHandle NoOp = Env.TestAccepted(TEXT("No-op while geometry budget is full"),
@@ -133,6 +144,7 @@ bool FCustomNavRuntimeNoOpBudgetTest::RunTest(const FString& Parameters)
 	Env.TestBuild(TEXT("The update completes without baking"), Env.WaitForBuild(TEXT("No-op"), NoOp),
 		ECustomNavBuildStatus::Success, true);
 	TestTrue(TEXT("The stable mesh is preserved"), Runtime.GetCurrentMesh(StableKey) == StableMesh);
+	TestEqual(TEXT("The no-op skips the chunk array copy"), Env.GetGate().GetNumPreparedGeometry(), PreparedBefore);
 	Env.GetGate().ReleaseBakes();
 	Env.TestBuild(
 		TEXT("Busy region"), Env.WaitForBuild(TEXT("Busy region"), BusyBuild), ECustomNavBuildStatus::Success, true);

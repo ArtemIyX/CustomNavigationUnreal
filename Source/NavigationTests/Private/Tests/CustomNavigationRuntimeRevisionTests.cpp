@@ -57,6 +57,52 @@ bool FCustomNavRuntimeSupersededTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavRuntimeSameGridRevisionTest, "CustomNavigation.Runtime.SameGridRevision", FCustomNavRuntimeTestEnv::Flags)
+
+bool FCustomNavRuntimeSameGridRevisionTest::RunTest(const FString& Parameters)
+{
+	const FCustomNavRegionKey Key(TEXT("SameGridRevision"));
+	const FVector Center = FVector::ZeroVector;
+	FCustomNavRuntimeTestEnv Env(*this);
+	if (!Env.Init())
+	{
+		return false;
+	}
+	FCustomNavRuntime& Runtime = Env.GetRuntime();
+	const FCustomNavRegionBuildRequest Base = FCustomNavRuntimeTestScene::MakeFloorRegion(Key, Center);
+	const FCustomNavSubmitResult Initial = Runtime.SubmitRegion(Base);
+	const FCustomNavBuildCompletion Built =
+		Env.WaitForBuild(TEXT("Initial"), Env.TestAccepted(TEXT("Initial"), Initial));
+	Env.TestBuild(TEXT("Initial"), Built, ECustomNavBuildStatus::Success, true);
+	TestEqual(TEXT("Submission exposes its revision"), Initial.Revision, Built.Revision);
+
+	const double HalfTile = FCustomNavTileTestEnv::TileSize / 2.0;
+	const FBox Left = FCustomNavRuntimeTestScene::MakeObstacleBounds(Center - FVector(HalfTile, HalfTile, 0.0));
+	const FBox Right = FCustomNavRuntimeTestScene::MakeObstacleBounds(Center + FVector(HalfTile, HalfTile, 0.0));
+	FCustomNavRegionBuildRequest Winner = Base;
+	Winner.Geometry.Add(FCustomNavRuntimeTestScene::MakeBox(Right));
+	FCustomNavRegionUpdateRequest First = FCustomNavRuntimeTestScene::MakeUpdate(Key, Base.Geometry, Left);
+	First.Geometry.Add(FCustomNavRuntimeTestScene::MakeBox(Left));
+	FCustomNavRegionUpdateRequest Second = FCustomNavRuntimeTestScene::MakeUpdate(Key, Winner.Geometry, Right);
+	Second.ExpectedRevision = Initial.Revision;
+
+	Env.GetGate().UpdateRegionOnNextGridCapture(Runtime, Second);
+	Env.TestRefused(TEXT("An update that lost admission on the same grid"), Runtime.SubmitUpdate(First),
+		ECustomNavSubmitStatus::StaleRevision);
+	const FCustomNavBuildCompletion WinningBuild =
+		Env.WaitForBuild(TEXT("Winning update"), Env.GetGate().GetReplacementHandle());
+	Env.TestBuild(TEXT("The winning update"), WinningBuild, ECustomNavBuildStatus::Success, true);
+	Env.TestMatchesFreshBuild(TEXT("Winning snapshot is intact"), Winner);
+
+	First.ExpectedRevision = Initial.Revision;
+	Env.TestRefused(
+		TEXT("An update stale before entry"), Runtime.SubmitUpdate(First), ECustomNavSubmitStatus::StaleRevision);
+	const FCustomNavRegionMeshPtr Current = Runtime.GetCurrentMesh(Key);
+	return TestTrue(TEXT("The stale snapshot leaves the winning revision current"),
+		Current.IsValid() && Current->Revision == WinningBuild.Revision);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // A change of the tile that is being baked cuts the bake short and bakes the tile again
 // ---------------------------------------------------------------------------------------------------------------------

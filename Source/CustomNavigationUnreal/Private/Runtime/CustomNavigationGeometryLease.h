@@ -17,7 +17,7 @@ public:
 	[[nodiscard]] static FByteCount ComputeBytes(const TArray<FCustomNavGeometryChunkPtr>& Chunks);
 	/** Returns nullptr when the geometry does not fit into what is left of the budget. */
 	[[nodiscard]] static TSharedPtr<const FCustomNavGeometryLease, ESPMode::ThreadSafe> TryMake(
-		TArray<FCustomNavGeometryChunkPtr>&& Chunks, FByteCount Bytes, const FCustomNavMemoryBudgetRef& Budget);
+		const TArray<FCustomNavGeometryChunkPtr>& Chunks, FByteCount Bytes, const FCustomNavMemoryBudgetRef& Budget);
 
 	~FCustomNavGeometryLease();
 
@@ -31,8 +31,8 @@ public:
 
 private:
 	/** Takes over Bytes already reserved in InBudget. */
-	FCustomNavGeometryLease(
-		TArray<FCustomNavGeometryChunkPtr>&& InChunks, FByteCount InBytes, const FCustomNavMemoryBudgetRef& InBudget);
+	FCustomNavGeometryLease(const TArray<FCustomNavGeometryChunkPtr>& InChunks, FByteCount InBytes,
+		const FCustomNavMemoryBudgetRef& InBudget);
 
 	TArray<FCustomNavGeometryChunkPtr> Chunks;
 	mutable TUniquePtr<FCustomNavChunkSourceIndex> SourceIndex;

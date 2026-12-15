@@ -150,6 +150,50 @@ bool FCustomNavRuntimeFootprintTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCustomNavRuntimeSolidPlanesTest, "CustomNavigation.Runtime.SolidPlaneIntersection",
+	FCustomNavRuntimeTestEnv::Flags)
+
+bool FCustomNavRuntimeSolidPlanesTest::RunTest(const FString& Parameters)
+{
+	FCustomNavRuntimeTestEnv Env(*this);
+	if (!Env.Init())
+	{
+		return false;
+	}
+	const FVector Center(750000.0, -250000.0, 12000.0);
+	const FBox Bounds = FCustomNavRuntimeTestScene::MakeRouteObstacle(Center);
+	const double Lower = FMath::Lerp(Bounds.Min.Z, Bounds.Max.Z, 0.25);
+	const double Upper = FMath::Lerp(Bounds.Min.Z, Bounds.Max.Z, 0.75);
+	const FVector SlopeNormal = FVector(0.125, 0.0, 1.0).GetSafeNormal();
+	const TArray<TArray<FPlane>> Cases = {{FPlane(FVector::UpVector, Lower), FPlane(FVector::DownVector, -Upper)},
+		{FPlane(FVector::ForwardVector, Bounds.Min.X - 10.0)},
+		{FPlane(FVector::DownVector, -Lower), FPlane(FVector(Bounds.GetCenter().X, Center.Y, Upper), SlopeNormal)}};
+	const FCustomNavRegionKey Key(TEXT("SolidPlaneIntersection"));
+	for (int32 Index = 0; Index < Cases.Num(); ++Index)
+	{
+		FCustomNavRegionBuildRequest Region = FCustomNavRuntimeTestScene::MakeFloorRegion(Key, Center);
+		const TSharedRef<FCustomNavGeometryChunk, ESPMode::ThreadSafe> Chunk = MakeShared<FCustomNavGeometryChunk>();
+		FCustomNavSolidVolume& Solid = Chunk->SolidVolumes.AddDefaulted_GetRef();
+		Solid.MinZ = Bounds.Min.Z;
+		Solid.MaxZ = Bounds.Max.Z;
+		Solid.bSolidTop = true;
+		Solid.Footprint = {{Bounds.Min.X, Bounds.Min.Y}, {Bounds.Max.X, Bounds.Min.Y}, {Bounds.Max.X, Bounds.Max.Y},
+			{Bounds.Min.X, Bounds.Max.Y}};
+		Solid.Planes = Cases[Index];
+		Region.Geometry.Add(Chunk);
+
+		const FString What = FString::Printf(TEXT("Plane set %d"), Index);
+		const FCustomNavRequestHandle Handle = Env.TestAccepted(What, Env.GetRuntime().SubmitRegion(Region));
+		const FCustomNavBuildCompletion Completion = Env.WaitForBuild(What, Handle);
+		const bool bIsInvalid = Index != Cases.Num() - 1;
+		Env.TestBuild(
+			What, Completion, bIsInvalid ? ECustomNavBuildStatus::InvalidInput : ECustomNavBuildStatus::Success, true);
+		TestEqual(TEXT("Only infeasible plane sets are diagnosed"),
+			Completion.Diagnostics.Contains(ECustomNavDiagnosticCode::InvalidSolidVolume), bIsInvalid);
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCustomNavRuntimeLargeEdgeLimitTest, "CustomNavigation.Runtime.LargeEdgeLimit", FCustomNavRuntimeTestEnv::Flags)
 

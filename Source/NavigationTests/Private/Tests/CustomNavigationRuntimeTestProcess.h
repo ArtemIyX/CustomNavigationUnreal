@@ -10,29 +10,29 @@
 class FCustomNavRuntimeTestProcess final : public IAutomationLatentCommand
 {
 public:
-	explicit FCustomNavRuntimeTestProcess(FAutomationTestBase& InTest);
+	FCustomNavRuntimeTestProcess(FAutomationTestBase& InTest, const FString& InExpectedError);
 	~FCustomNavRuntimeTestProcess() override;
 
 	[[nodiscard]] static bool IsChild(const FAutomationTestBase& Test);
-	[[nodiscard]] static bool Start(FAutomationTestBase& Test);
-	[[nodiscard]] static bool FinishChild(const FAutomationTestBase& Test, bool bIsCompleted);
+	[[nodiscard]] static bool Start(FAutomationTestBase& Test, const FString& ExpectedError = FString());
+	[[nodiscard]] static bool FinishChild(FAutomationTestBase& Test, bool bIsCompleted);
 
 	bool Update() override final;
 
 private:
 	static constexpr double TimeoutSeconds = 180.0;
-	static constexpr const TCHAR* PassedResult = TEXT("Passed");
-	static constexpr const TCHAR* FailedResult = TEXT("Failed");
-
 	[[nodiscard]] bool Launch();
+	[[nodiscard]] FString ReadChildResult() const;
 	static void AppendPluginOverrides(FString& Arguments);
 	[[nodiscard]] static FString GetModuleFingerprint();
 	void StopProcess();
 
 	FAutomationTestBase& Test;
+	FString ExpectedError;
 	FProcHandle Process;
+	FString ChildRoot;
 	FString LogPath;
-	FString ResultPath;
+	FString ReportPath;
 	double Deadline = 0.0;
 };
 

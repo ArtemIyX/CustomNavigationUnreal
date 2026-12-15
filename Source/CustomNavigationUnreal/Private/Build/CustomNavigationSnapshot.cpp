@@ -3,6 +3,7 @@
 #include "Build/CustomNavigationSnapshot.h"
 #include "Build/CustomNavigationSnapshotClipper.h"
 #include "Build/CustomNavigationSnapshotSources.h"
+#include "Build/CustomNavigationSolidPlaneIntersection.h"
 #include "Data/Struct/CustomNavigationCancellation.h"
 
 namespace CustomNavigationPrivate
@@ -60,7 +61,8 @@ namespace CustomNavigationPrivate
 		return ECustomNavBuildStatus::Cancelled;
 	}
 
-	static bool IsConvexFootprint(const TArray<FVector2D>& Points, const FCustomNavCancellation* Cancellation)
+	static bool IsConvexFootprint(
+		const TArray<FVector2D>& Points, const FCustomNavCancellation* Cancellation, double& OutWinding)
 	{
 		double TotalTurn = 0.0;
 		double Winding = 0.0;
@@ -95,6 +97,7 @@ namespace CustomNavigationPrivate
 		}
 		// A convex boundary turns exactly once, including when straight edges contain extra vertices.
 		constexpr double TurnTolerance = 1.e-6;
+		OutWinding = Winding > 0.0 ? 1.0 : -1.0;
 		return FMath::IsNearlyEqual(FMath::Abs(TotalTurn), 2.0 * UE_DOUBLE_PI, TurnTolerance);
 	}
 
@@ -112,7 +115,8 @@ namespace CustomNavigationPrivate
 				return false;
 			}
 		}
-		if (!IsConvexFootprint(Volume.Footprint, Cancellation))
+		double Winding = 0.0;
+		if (!IsConvexFootprint(Volume.Footprint, Cancellation, Winding))
 		{
 			return false;
 		}
@@ -124,7 +128,7 @@ namespace CustomNavigationPrivate
 				return false;
 			}
 		}
-		return true;
+		return FCustomNavSolidPlaneIntersection::IsFeasible(Volume, Winding, Cancellation);
 	}
 }
 

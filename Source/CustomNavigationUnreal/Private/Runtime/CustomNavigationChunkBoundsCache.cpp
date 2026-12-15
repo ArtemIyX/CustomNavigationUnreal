@@ -29,8 +29,8 @@ bool FCustomNavChunkBoundsCache::Update(const TArray<FCustomNavGeometryChunkPtr>
 			Entry.Bounds = Bounds;
 			NewEntries.Add(Chunk.Get(), MoveTemp(Entry));
 		}
-		Grid.FindTilesWithClippedGeometry(Bounds, Overlaps);
-		if (Overlaps.Num() > MaxBucketsPerChunk)
+		const int32 NumOverlaps = Grid.FindTilesWithClippedGeometry(Bounds, MaxBucketsPerChunk, Overlaps);
+		if (NumOverlaps > MaxBucketsPerChunk)
 		{
 			NewIndex.WideChunks.Emplace(Index, Bounds);
 			continue;

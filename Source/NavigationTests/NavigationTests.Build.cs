@@ -22,6 +22,7 @@ public class NavigationTests : ModuleRules
             {
                 "CoreUObject",
                 "Engine",
+                "Json",
                 "Slate",
                 "SlateCore", 
                 "RecastThirdParty",

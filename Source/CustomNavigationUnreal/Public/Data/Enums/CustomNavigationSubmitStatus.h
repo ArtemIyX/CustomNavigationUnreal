@@ -20,5 +20,7 @@ enum class ECustomNavSubmitStatus : uint8
 	/** The update's captured region was replaced, or its key and frame do not identify a region. */
 	UnknownRegion,
 	/** The runtime is shut down. */
-	ShutDown
+	ShutDown,
+	/** Another update changed the region revision. Rebase the geometry and dirty bounds before retrying. */
+	StaleRevision
 };

@@ -68,13 +68,36 @@ void FCustomNavRuntimeTestGate::ReplaceRegionOnNextGridCapture(
 	const FScopeLock ScopeLock(&Lock);
 	RuntimeToReplaceOnUpdate = &Runtime;
 	ReplacementRequest = Replacement;
+	InterleavedUpdate.Reset();
 	ReplacementHandle = FCustomNavRequestHandle();
+}
+
+void FCustomNavRuntimeTestGate::UpdateRegionOnNextGridCapture(
+	FCustomNavRuntime& Runtime, const FCustomNavRegionUpdateRequest& Update)
+{
+	const FScopeLock ScopeLock(&Lock);
+	RuntimeToReplaceOnUpdate = &Runtime;
+	InterleavedUpdate = Update;
+	ReplacementHandle = FCustomNavRequestHandle();
+}
+
+int32 FCustomNavRuntimeTestGate::GetNumPreparedGeometry() const
+{
+	const FScopeLock ScopeLock(&Lock);
+	return NumPreparedGeometry;
+}
+
+void FCustomNavRuntimeTestGate::OnGeometryPrepared()
+{
+	const FScopeLock ScopeLock(&Lock);
+	++NumPreparedGeometry;
 }
 
 void FCustomNavRuntimeTestGate::OnUpdateGridCaptured()
 {
 	FCustomNavRuntime* Runtime = nullptr;
 	FCustomNavRegionBuildRequest Request;
+	TOptional<FCustomNavRegionUpdateRequest> Update;
 	{
 		const FScopeLock ScopeLock(&Lock);
 		Runtime = RuntimeToReplaceOnUpdate;
@@ -84,8 +107,11 @@ void FCustomNavRuntimeTestGate::OnUpdateGridCaptured()
 		}
 		RuntimeToReplaceOnUpdate = nullptr;
 		Request = MoveTemp(ReplacementRequest);
+		Update = MoveTemp(InterleavedUpdate);
+		InterleavedUpdate.Reset();
 	}
-	ReplacementHandle = Runtime->SubmitRegion(Request).Handle;
+	ReplacementHandle =
+		Update.IsSet() ? Runtime->SubmitUpdate(Update.GetValue()).Handle : Runtime->SubmitRegion(Request).Handle;
 }
 
 void FCustomNavRuntimeTestGate::CancelOnNextCollectionBlock(

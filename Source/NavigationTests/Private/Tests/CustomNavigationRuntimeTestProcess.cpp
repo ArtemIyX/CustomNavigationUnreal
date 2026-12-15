@@ -1,6 +1,7 @@
 #include "Tests/CustomNavigationRuntimeTestProcess.h"
+#include "NavigationTests.h"
+#include "Dom/JsonObject.h"
 #include "HAL/FileManager.h"
-#include "HAL/PlatformMisc.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
@@ -10,14 +11,13 @@
 #include "Misc/SecureHash.h"
 #include "Modules/ModuleManager.h"
 
-#if PLATFORM_WINDOWS && WITH_EDITOR
-#include "ILiveCodingModule.h"
-#endif
+#include "Serialization/JsonSerializer.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-FCustomNavRuntimeTestProcess::FCustomNavRuntimeTestProcess(FAutomationTestBase& InTest)
+FCustomNavRuntimeTestProcess::FCustomNavRuntimeTestProcess(FAutomationTestBase& InTest, const FString& InExpectedError)
 	: Test(InTest)
+	, ExpectedError(InExpectedError)
 {
 }
 
@@ -33,9 +33,10 @@ bool FCustomNavRuntimeTestProcess::IsChild(const FAutomationTestBase& Test)
 		&& SelectedTest == Test.GetBeautifiedTestName();
 }
 
-bool FCustomNavRuntimeTestProcess::Start(FAutomationTestBase& Test)
+bool FCustomNavRuntimeTestProcess::Start(FAutomationTestBase& Test, const FString& ExpectedError)
 {
-	const TSharedRef<FCustomNavRuntimeTestProcess> Child = MakeShared<FCustomNavRuntimeTestProcess>(Test);
+	const TSharedRef<FCustomNavRuntimeTestProcess> Child =
+		MakeShared<FCustomNavRuntimeTestProcess>(Test, ExpectedError);
 	if (!Child->Launch())
 	{
 		return false;
@@ -44,20 +45,14 @@ bool FCustomNavRuntimeTestProcess::Start(FAutomationTestBase& Test)
 	return true;
 }
 
-bool FCustomNavRuntimeTestProcess::FinishChild(const FAutomationTestBase& Test, bool bIsCompleted)
+bool FCustomNavRuntimeTestProcess::FinishChild(FAutomationTestBase& Test, bool bIsCompleted)
 {
 	FString ExpectedFingerprint;
 	const bool bHasMatchingModules =
 		FParse::Value(FCommandLine::Get(), TEXT("CustomNavRuntimeModules="), ExpectedFingerprint)
 		&& !ExpectedFingerprint.IsEmpty() && ExpectedFingerprint == GetModuleFingerprint();
-	const bool bIsPassed = bIsCompleted && !Test.HasAnyErrors() && bHasMatchingModules;
-	UE_CLOG(!bHasMatchingModules, LogTemp, Error, TEXT("Isolated navigation test loaded different module binaries."));
-	FString ChildResultPath;
-	const bool bDidReport = FParse::Value(FCommandLine::Get(), TEXT("CustomNavRuntimeResult="), ChildResultPath, false)
-						 && FFileHelper::SaveStringToFile(bIsPassed ? PassedResult : FailedResult, *ChildResultPath);
-	UE_CLOG(!bDidReport, LogTemp, Error, TEXT("Could not write isolated navigation test result."));
-	FPlatformMisc::RequestExit(false, TEXT("CustomNavigation automation"));
-	return bIsPassed && bDidReport;
+	return Test.TestTrue(TEXT("Isolated navigation test loaded matching module binaries"), bHasMatchingModules)
+		&& bIsCompleted;
 }
 
 FString FCustomNavRuntimeTestProcess::GetModuleFingerprint()
@@ -89,11 +84,11 @@ FString FCustomNavRuntimeTestProcess::GetModuleFingerprint()
 bool FCustomNavRuntimeTestProcess::Launch()
 {
 #if PLATFORM_WINDOWS && WITH_EDITOR
-	const ILiveCodingModule* const LiveCoding =
-		FModuleManager::GetModulePtr<ILiveCodingModule>(FName(TEXT("LiveCoding")));
-	if (LiveCoding != nullptr && LiveCoding->HasStarted())
+	const FNavigationTestsModule& Module =
+		FModuleManager::GetModuleChecked<FNavigationTestsModule>(TEXT("NavigationTests"));
+	if (Module.HasLiveCodingChanges())
 	{
-		Test.AddError(TEXT("Restart the editor without Live Coding before running isolated navigation tests."));
+		Test.AddError(TEXT("Restart the editor after Live Coding changes before running isolated navigation tests."));
 		return false;
 	}
 #endif
@@ -111,17 +106,24 @@ bool FCustomNavRuntimeTestProcess::Launch()
 		return false;
 	}
 
-	const FString LogName =
-		FString::Printf(TEXT("CustomNavRuntime-%s.log"), *FGuid::NewGuid().ToString(EGuidFormats::Digits));
-	LogPath = FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectLogDir(), LogName));
-	ResultPath = FPaths::ChangeExtension(LogPath, TEXT("result"));
+	const FString RunId = FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	ChildRoot =
+		FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("CustomNavChildren"), RunId));
+	LogPath = FPaths::Combine(ChildRoot, TEXT("Child.log"));
+	ReportPath = FPaths::Combine(ChildRoot, TEXT("Report"));
+	if (!IFileManager::Get().MakeDirectory(*ChildRoot, true))
+	{
+		Test.AddError(FString::Printf(TEXT("Could not create isolated navigation test directory %s"), *ChildRoot));
+		return false;
+	}
 	const FString TestPath = Test.GetBeautifiedTestName();
 	FString Arguments =
 		FString::Printf(TEXT("\"%s\" -unattended -nullrhi -nosound -nosplash -nopause -NoCrashDialog -abslog=\"%s\""),
 			*FPaths::ConvertRelativePathToFull(Project), *LogPath);
 	Arguments.Appendf(TEXT(" -CustomNavRuntimeChild=%s -ExecCmds=\"Automation RunTests %s\""), *TestPath, *TestPath);
-	Arguments.Appendf(
-		TEXT(" -NoLiveCoding -CustomNavRuntimeModules=%s -CustomNavRuntimeResult=\"%s\""), *Fingerprint, *ResultPath);
+	Arguments.Appendf(TEXT(" -NoLiveCoding -CustomNavRuntimeModules=%s -UserDir=\"%s\" -ReportOutputPath=\"%s\""),
+		*Fingerprint, *ChildRoot, *ReportPath);
+	Arguments.Append(TEXT(" -TestExit=\"Automation Test Queue Empty\""));
 	AppendPluginOverrides(Arguments);
 	Process = FPlatformProcess::CreateProc(
 		FPlatformProcess::ExecutablePath(), *Arguments, false, true, true, nullptr, 0, nullptr, nullptr);
@@ -159,22 +161,49 @@ bool FCustomNavRuntimeTestProcess::Update()
 	int32 ExitCode = INDEX_NONE;
 	const bool bHasExitCode = FPlatformProcess::GetProcReturnCode(Process, &ExitCode);
 	StopProcess();
-	FString ChildResult;
-	const bool bHasResult = FFileHelper::LoadFileToString(ChildResult, *ResultPath);
-	if (!bHasExitCode || ExitCode != 0 || !bHasResult || ChildResult != PassedResult)
+	const FString ChildResult = ReadChildResult();
+	const bool bIsExpected =
+		ExpectedError.IsEmpty() ? ExitCode == 0 && ChildResult == TEXT("Success") : ChildResult == TEXT("Fail");
+	if (!bHasExitCode || !bIsExpected)
 	{
 		Test.AddError(FString::Printf(TEXT("Isolated navigation test failed (exit %d, result %s). Child log: %s"),
-			ExitCode, bHasResult ? *ChildResult : TEXT("missing"), *LogPath));
+			ExitCode, ChildResult.IsEmpty() ? TEXT("missing or unexpected") : *ChildResult, *LogPath));
 		return true;
 	}
 
-	const bool bRemovedLog = IFileManager::Get().Delete(*LogPath);
-	const bool bRemovedResult = IFileManager::Get().Delete(*ResultPath);
-	if (!bRemovedLog || !bRemovedResult)
+	if (!IFileManager::Get().DeleteDirectory(*ChildRoot, false, true))
 	{
-		Test.AddInfo(FString::Printf(TEXT("Could not remove all isolated navigation test artifacts at %s"), *LogPath));
+		Test.AddInfo(
+			FString::Printf(TEXT("Could not remove all isolated navigation test artifacts at %s"), *ChildRoot));
 	}
 	return true;
+}
+
+FString FCustomNavRuntimeTestProcess::ReadChildResult() const
+{
+	FString Json;
+	if (!FFileHelper::LoadFileToString(Json, *FPaths::Combine(ReportPath, TEXT("index.json")))
+		|| (!ExpectedError.IsEmpty() && !Json.Contains(ExpectedError, ESearchCase::CaseSensitive)))
+	{
+		return FString();
+	}
+	TSharedPtr<FJsonObject> Report;
+	const TArray<TSharedPtr<FJsonValue>>* Tests = nullptr;
+	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Report) || !Report.IsValid()
+		|| !Report->TryGetArrayField(TEXT("tests"), Tests) || Tests->Num() != 1)
+	{
+		return FString();
+	}
+	const TSharedPtr<FJsonObject>* Entry = nullptr;
+	FString TestPath;
+	FString State;
+	if (!(*Tests)[0]->TryGetObject(Entry) || !Entry->IsValid()
+		|| !(*Entry)->TryGetStringField(TEXT("fullTestPath"), TestPath) || TestPath != Test.GetBeautifiedTestName()
+		|| !(*Entry)->TryGetStringField(TEXT("state"), State))
+	{
+		return FString();
+	}
+	return State;
 }
 
 void FCustomNavRuntimeTestProcess::StopProcess()

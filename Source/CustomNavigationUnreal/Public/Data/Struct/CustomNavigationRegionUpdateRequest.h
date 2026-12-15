@@ -23,4 +23,9 @@ struct FCustomNavRegionUpdateRequest
 	 * be finite with Min <= Max. A change outside these boxes stays out of the mesh until something else dirties its tile.
 	 */
 	TArray<FBox> DirtyBounds;
+	/**
+	 * Revision of the accepted submission this snapshot was based on. Supply it when snapshots can outlive another
+	 * update's submission. If unset, the runtime still rejects changes that occur while preparing this update.
+	 */
+	TOptional<uint64> ExpectedRevision;
 };

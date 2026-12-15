@@ -68,6 +68,9 @@ public:
 	[[nodiscard]] TArray<FIntPoint> FindTilesOverlapping(const FBox& Bounds) const;
 	/** Replaces OutTiles with tiles whose clip bounds intersect Bounds, in stable order. */
 	void FindTilesWithClippedGeometry(const FBox& Bounds, TArray<FIntPoint>& OutTiles) const;
+	/** Counts matches and emits coordinates only when that count fits in MaxToEmit. */
+	[[nodiscard]] int32 FindTilesWithClippedGeometry(
+		const FBox& Bounds, int32 MaxToEmit, TArray<FIntPoint>& OutTiles) const;
 	/** True if Bounds reaches geometry a tile keeps: the region plus the clip slack its outer tiles rasterize. */
 	[[nodiscard]] bool IsAffectedBy(const FBox& Bounds) const;
 	[[nodiscard]] TArray<FIntPoint> GetAllTiles() const;

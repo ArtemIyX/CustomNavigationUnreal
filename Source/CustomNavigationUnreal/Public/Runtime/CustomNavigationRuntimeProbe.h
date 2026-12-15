@@ -31,6 +31,8 @@ public:
 #if WITH_DEV_AUTOMATION_TESTS
 	/** Runs on the submitting thread, after grid capture and before admission. */
 	virtual void OnUpdateGridCaptured() {}
+	/** Runs after the chunk array is copied and its budget is held, before final admission. */
+	virtual void OnGeometryPrepared() {}
 	/** Runs after a collection block releases the lock. */
 	virtual void OnCollectionBlockFinished() {}
 #endif

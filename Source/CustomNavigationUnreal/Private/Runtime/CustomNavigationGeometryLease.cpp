@@ -16,18 +16,18 @@ FCustomNavGeometryLease::FByteCount FCustomNavGeometryLease::ComputeBytes(
 }
 
 FCustomNavGeometryLeasePtr FCustomNavGeometryLease::TryMake(
-	TArray<FCustomNavGeometryChunkPtr>&& Chunks, const FByteCount Bytes, const FCustomNavMemoryBudgetRef& Budget)
+	const TArray<FCustomNavGeometryChunkPtr>& Chunks, const FByteCount Bytes, const FCustomNavMemoryBudgetRef& Budget)
 {
 	if (!Budget->TryReserve(Bytes))
 	{
 		return nullptr;
 	}
-	return MakeShareable(new FCustomNavGeometryLease(MoveTemp(Chunks), Bytes, Budget));
+	return MakeShareable(new FCustomNavGeometryLease(Chunks, Bytes, Budget));
 }
 
-FCustomNavGeometryLease::FCustomNavGeometryLease(
-	TArray<FCustomNavGeometryChunkPtr>&& InChunks, const FByteCount InBytes, const FCustomNavMemoryBudgetRef& InBudget)
-	: Chunks(MoveTemp(InChunks))
+FCustomNavGeometryLease::FCustomNavGeometryLease(const TArray<FCustomNavGeometryChunkPtr>& InChunks,
+	const FByteCount InBytes, const FCustomNavMemoryBudgetRef& InBudget)
+	: Chunks(InChunks)
 	, Bytes(InBytes)
 	, Budget(InBudget)
 {

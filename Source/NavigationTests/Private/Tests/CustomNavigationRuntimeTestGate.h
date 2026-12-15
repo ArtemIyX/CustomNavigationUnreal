@@ -6,6 +6,7 @@
 #include "Data/Struct/CustomNavigationBuildToken.h"
 #include "Data/Struct/CustomNavigationRequestHandle.h"
 #include "Data/Struct/CustomNavigationRegionBuildRequest.h"
+#include "Data/Struct/CustomNavigationRegionUpdateRequest.h"
 #include "HAL/CriticalSection.h"
 #include "HAL/Event.h"
 #include "Runtime/CustomNavigationRuntimeProbe.h"
@@ -31,6 +32,8 @@ public:
 	void StopRuntimeOnNextQuery(FCustomNavRuntime& Runtime);
 	void FailDetourAllocationOnNextQuery(int32 NumAllocationsBeforeFailure);
 	void ReplaceRegionOnNextGridCapture(FCustomNavRuntime& Runtime, const FCustomNavRegionBuildRequest& Replacement);
+	void UpdateRegionOnNextGridCapture(FCustomNavRuntime& Runtime, const FCustomNavRegionUpdateRequest& Update);
+	[[nodiscard]] int32 GetNumPreparedGeometry() const;
 	void CancelOnNextCollectionBlock(FCustomNavRuntime& Runtime, const FCustomNavRequestHandle& Handle);
 	[[nodiscard]] FCustomNavRequestHandle GetReplacementHandle() const { return ReplacementHandle; }
 
@@ -49,6 +52,7 @@ public:
 	virtual void OnBakeStarting(const FCustomNavBuildToken& Token, const FCustomNavCancellation& Cancellation) override;
 	virtual void OnQueryStarting(const FCustomNavRequestHandle& Handle) override;
 	virtual void OnUpdateGridCaptured() override;
+	virtual void OnGeometryPrepared() override;
 	virtual void OnCollectionBlockFinished() override;
 
 private:
@@ -73,6 +77,8 @@ private:
 	// These hooks are set and called by the test's submitting or collecting thread.
 	FCustomNavRuntime* RuntimeToReplaceOnUpdate = nullptr;
 	FCustomNavRegionBuildRequest ReplacementRequest;
+	TOptional<FCustomNavRegionUpdateRequest> InterleavedUpdate;
+	int32 NumPreparedGeometry = 0;
 	FCustomNavRequestHandle ReplacementHandle;
 	FCustomNavRuntime* RuntimeToCancelOnCollect = nullptr;
 	FCustomNavRequestHandle HandleToCancelOnCollect;

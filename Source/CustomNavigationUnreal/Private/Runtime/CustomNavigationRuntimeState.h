@@ -95,8 +95,10 @@ private:
 
 	[[nodiscard]] static FRequestId MakeRequestId();
 	[[nodiscard]] bool IsClosed() const;
-	[[nodiscard]] ECustomNavSubmitStatus CaptureUpdateGrid(
-		const FCustomNavRegionUpdateRequest& Request, FCustomNavTileGrid& OutGrid, FRevision& OutGridRevision);
+	[[nodiscard]] ECustomNavSubmitStatus CaptureUpdateGrid(const FCustomNavRegionUpdateRequest& Request,
+		FCustomNavTileGrid& OutGrid, FRevision& OutGridRevision, FRevision& OutRevision);
+	[[nodiscard]] FCustomNavGeometryLeasePtr PrepareGeometry(
+		const TArray<FCustomNavGeometryChunkPtr>& Chunks, FByteCount Bytes) const;
 	[[nodiscard]] static TSet<FIntPoint> FindDirtyTiles(
 		const FCustomNavTileGrid& Grid, const TArray<FBox>& DirtyBounds);
 
