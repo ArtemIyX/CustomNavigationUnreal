@@ -51,7 +51,7 @@ public:
 	// Callers of the runtime, any thread. FCustomNavRuntime documents them.
 	[[nodiscard]] FCustomNavSubmitResult SubmitRegion(const FCustomNavRegionBuildRequest& Request);
 	[[nodiscard]] FCustomNavSubmitResult SubmitUpdate(const FCustomNavRegionUpdateRequest& Request);
-	[[nodiscard]] FCustomNavSubmitResult SubmitPath(const FCustomNavPathSubmission& Submission);
+	[[nodiscard]] FCustomNavSubmitResult SubmitPath(const FCustomNavPathSubmission& Submission, bool& bOutNeedsWake);
 	bool RemoveRegion(const FCustomNavRegionKey& Key);
 	bool Cancel(const FCustomNavRequestHandle& Handle);
 	void CollectBuilds(
@@ -85,9 +85,9 @@ public:
 
 	// Query worker
 	/** Takes the next path query together with the mesh that is current now. Returns false when none waits. */
-	[[nodiscard]] bool BeginPath(FCustomNavPathJob& OutJob);
-	[[nodiscard]] bool IsRunningPathCancelled() const;
-	void FinishPath(FRequestId Id, FCustomNavPathResult&& Result);
+	[[nodiscard]] bool BeginPath(int32 WorkerIndex, FCustomNavPathJob& OutJob);
+	[[nodiscard]] bool IsRunningPathCancelled(int32 WorkerIndex) const;
+	void FinishPath(int32 WorkerIndex, FRequestId Id, FCustomNavPathResult&& Result);
 
 private:
 	/** Handles that a collector looks up before it lets the workers take the lock. */

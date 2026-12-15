@@ -23,7 +23,9 @@ bool FCustomNavRuntimeConcurrencyTest::RunTest(const FString& Parameters)
 	const FCustomNavPathSubmission ChangingPath = FCustomNavRuntimeTestScene::MakeCrossTilePath(ChangingKey, Center);
 	const FCustomNavPathSubmission StablePath = FCustomNavRuntimeTestScene::MakeCrossTilePath(StableKey, Center);
 	FCustomNavRuntimeTestEnv Env(*this);
-	if (!Env.Init() || !Env.BuildRegion(Region).IsValid()
+	FCustomNavRuntimeConfig Config;
+	Config.NumQueryWorkers = 2;
+	if (!Env.Init(Config) || !Env.BuildRegion(Region).IsValid()
 		|| !Env.BuildRegion(FCustomNavRuntimeTestScene::MakeFloorRegion(StableKey, Center)).IsValid())
 	{
 		return false;

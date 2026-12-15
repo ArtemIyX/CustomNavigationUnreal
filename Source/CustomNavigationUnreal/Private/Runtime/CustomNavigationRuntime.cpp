@@ -2,7 +2,7 @@
 
 #include "Runtime/CustomNavigationRuntime.h"
 #include "Runtime/CustomNavigationBuildWork.h"
-#include "Runtime/CustomNavigationQueryWork.h"
+#include "Runtime/CustomNavigationQueryWorker.h"
 #include "Runtime/CustomNavigationRuntimeState.h"
 #include "Runtime/CustomNavigationWorkerThread.h"
 #include "HAL/PlatformProcess.h"
@@ -26,10 +26,13 @@ TUniquePtr<FCustomNavRuntime> FCustomNavRuntime::Create(const FCustomNavRuntimeC
 FCustomNavRuntime::FCustomNavRuntime(const FCustomNavRuntimeConfig& Config)
 	: State(MakeUnique<FCustomNavRuntimeState>(Config))
 	, BuildWork(MakeUnique<FCustomNavBuildWork>(*State, Config.ProbeForTesting))
-	, QueryWork(MakeUnique<FCustomNavQueryWork>(*State, Config.ProbeForTesting))
 	, BuildThread(MakeUnique<FCustomNavWorkerThread>(*BuildWork))
-	, QueryThread(MakeUnique<FCustomNavWorkerThread>(*QueryWork))
 {
+	QueryWorkers.Reserve(Config.NumQueryWorkers);
+	for (int32 Index = 0; Index < Config.NumQueryWorkers; ++Index)
+	{
+		QueryWorkers.Add(MakeUnique<FCustomNavQueryWorker>(*State, Config.ProbeForTesting, Index));
+	}
 }
 
 FCustomNavRuntime::~FCustomNavRuntime()
@@ -58,8 +61,15 @@ bool FCustomNavRuntime::RemoveRegion(const FCustomNavRegionKey& Key)
 
 FCustomNavSubmitResult FCustomNavRuntime::SubmitPath(const FCustomNavPathSubmission& Submission)
 {
-	const FCustomNavSubmitResult Result = State->SubmitPath(Submission);
-	WakeIfAccepted(Result, *QueryThread);
+	bool bNeedsWake = false;
+	const FCustomNavSubmitResult Result = State->SubmitPath(Submission, bNeedsWake);
+	if (bNeedsWake)
+	{
+		for (const TUniquePtr<FCustomNavQueryWorker>& Worker : QueryWorkers)
+		{
+			Worker->Thread.Wake();
+		}
+	}
 	return Result;
 }
 
@@ -101,7 +111,10 @@ void FCustomNavRuntime::Shutdown()
 {
 	State->Close();
 	BuildThread->Stop();
-	QueryThread->Stop();
+	for (const TUniquePtr<FCustomNavQueryWorker>& Worker : QueryWorkers)
+	{
+		Worker->Thread.Stop();
+	}
 	if (FCustomNavWorkerThread::IsNavigationWorkerThread())
 	{
 		return;
@@ -109,13 +122,27 @@ void FCustomNavRuntime::Shutdown()
 
 	const FScopeLock ScopeLock(&ShutdownLock);
 	BuildThread->Join();
-	QueryThread->Join();
+	for (const TUniquePtr<FCustomNavQueryWorker>& Worker : QueryWorkers)
+	{
+		Worker->Thread.Join();
+	}
 }
 
 bool FCustomNavRuntime::StartThreads()
 {
-	return BuildThread->Start(TEXT("CustomNavBuilder"), TPri_BelowNormal)
-		&& QueryThread->Start(TEXT("CustomNavQuery"), TPri_Normal);
+	if (!BuildThread->Start(TEXT("CustomNavBuilder"), TPri_BelowNormal))
+	{
+		return false;
+	}
+	for (int32 Index = 0; Index < QueryWorkers.Num(); ++Index)
+	{
+		const FString Name = FString::Printf(TEXT("CustomNavQuery%d"), Index + 1);
+		if (!QueryWorkers[Index]->Thread.Start(*Name, TPri_Normal))
+		{
+			return false;
+		}
+	}
+	return true;
 }
 
 void FCustomNavRuntime::WakeIfAccepted(const FCustomNavSubmitResult& Result, FCustomNavWorkerThread& Thread)

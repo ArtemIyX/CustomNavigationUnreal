@@ -7,6 +7,7 @@
 #include "Runtime/CustomNavigationRuntimeProbe.h"
 #include "Runtime/CustomNavigationRuntimeState.h"
 #include "Misc/ScopeLock.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 
 FCustomNavSubmitResult FCustomNavRuntimeState::SubmitRegion(const FCustomNavRegionBuildRequest& Request)
 {
@@ -147,8 +148,13 @@ FCustomNavSubmitResult FCustomNavRuntimeState::SubmitUpdate(const FCustomNavRegi
 	}
 }
 
-FCustomNavSubmitResult FCustomNavRuntimeState::SubmitPath(const FCustomNavPathSubmission& Submission)
+FCustomNavSubmitResult FCustomNavRuntimeState::SubmitPath(
+	const FCustomNavPathSubmission& Submission, bool& bOutNeedsWake)
 {
+#if CPUPROFILERTRACE_ENABLED
+	TRACE_CPUPROFILER_EVENT_SCOPE(CustomNav_SubmitPath);
+#endif
+	bOutNeedsWake = false;
 	FCustomNavSubmitResult Result;
 	if (IsClosed())
 	{
@@ -169,6 +175,7 @@ FCustomNavSubmitResult FCustomNavRuntimeState::SubmitPath(const FCustomNavPathSu
 	const FCustomNavRuntimeRegion* const Region = Regions.Find(Submission.Request.Key);
 	const bool bHasRegion = Region != nullptr && Region->CoordinateFrame == Submission.CoordinateFrame;
 	const FRequestId Id = MakeRequestId();
+	const bool bWasIdle = !Paths.HasWaiting();
 	if (!Paths.TryAdd(Id, Submission.Request, bHasRegion ? Region->InstanceId : 0))
 	{
 		Result.Status = ECustomNavSubmitStatus::QueueFull;
@@ -176,6 +183,7 @@ FCustomNavSubmitResult FCustomNavRuntimeState::SubmitPath(const FCustomNavPathSu
 	}
 	Result.Status = ECustomNavSubmitStatus::Accepted;
 	Result.Handle.Id = Id;
+	bOutNeedsWake = bWasIdle;
 	return Result;
 }
 

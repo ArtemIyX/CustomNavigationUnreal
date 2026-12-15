@@ -17,6 +17,7 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRuntimeConfig
 	static constexpr int32 DefaultMaxPathRequests = 4096;
 	static constexpr int32 DefaultMaxBuildRequests = 256;
 	static constexpr int32 DefaultMaxRegions = 64;
+	static constexpr int32 MaxQueryWorkers = 4;
 	static constexpr FByteCount DefaultMaxPathResultBytes = 32ll * 1024ll * 1024ll;
 	static constexpr FByteCount DefaultMaxGeometryBytes = 256ll * 1024ll * 1024ll;
 
@@ -38,8 +39,10 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRuntimeConfig
 	FByteCount MaxGeometryBytes = DefaultMaxGeometryBytes;
 	/** Regions that exist at the same time. Each keeps its published mesh and the tile data needed to rebuild a part. */
 	int32 MaxRegions = DefaultMaxRegions;
-	/** Automation tests only: called on both workers, see ICustomNavRuntimeProbe. */
+	/** Automation tests only: called on navigation workers, see ICustomNavRuntimeProbe. */
 	TSharedPtr<ICustomNavRuntimeProbe, ESPMode::ThreadSafe> ProbeForTesting;
+	/** Independent query workers. Opt in to multiple workers when completion may overtake earlier requests. */
+	int32 NumQueryWorkers = 1;
 
 	/** Conservative waypoint allocation charge for a query with this waypoint limit. */
 	[[nodiscard]] static FByteCount EstimatePathResultBytes(int32 MaxWaypoints);

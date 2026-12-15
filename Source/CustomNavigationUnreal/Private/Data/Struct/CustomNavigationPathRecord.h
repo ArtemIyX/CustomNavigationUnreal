@@ -14,6 +14,7 @@ struct FCustomNavPathRecord
 	uint64 RegionInstanceId = 0;
 	/** Worst-case bytes while queued, or retained waypoint bytes when done. A running search owns its own reservation. */
 	int64 ReservedBytes = 0;
+	int32 WorkerIndex = INDEX_NONE;
 	/** Set once Result is final. */
 	uint8 bIsFinished : 1 = 0;
 	FCustomNavPathResult Result;

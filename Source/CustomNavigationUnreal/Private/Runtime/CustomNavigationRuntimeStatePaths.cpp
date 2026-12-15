@@ -5,6 +5,7 @@
 #include "Runtime/CustomNavigationRuntimeProbe.h"
 #include "Runtime/CustomNavigationRuntimeState.h"
 #include "Misc/ScopeLock.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 bool FCustomNavRuntimeState::IsPathFinishedForTesting(const FCustomNavRequestHandle& Handle) const
@@ -15,10 +16,13 @@ bool FCustomNavRuntimeState::IsPathFinishedForTesting(const FCustomNavRequestHan
 }
 #endif
 
-bool FCustomNavRuntimeState::BeginPath(FCustomNavPathJob& OutJob)
+bool FCustomNavRuntimeState::BeginPath(const int32 WorkerIndex, FCustomNavPathJob& OutJob)
 {
+#if CPUPROFILERTRACE_ENABLED
+	TRACE_CPUPROFILER_EVENT_SCOPE(CustomNav_DequeuePath);
+#endif
 	const FScopeLock ScopeLock(&Lock);
-	const FCustomNavPathRecord* const Record = Paths.TakeNext(OutJob.Id);
+	const FCustomNavPathRecord* const Record = Paths.TakeNext(WorkerIndex, OutJob.Id);
 	if (Record == nullptr)
 	{
 		return false;
@@ -32,17 +36,20 @@ bool FCustomNavRuntimeState::BeginPath(FCustomNavPathJob& OutJob)
 	return true;
 }
 
-bool FCustomNavRuntimeState::IsRunningPathCancelled() const
+bool FCustomNavRuntimeState::IsRunningPathCancelled(const int32 WorkerIndex) const
 {
-	return Paths.IsRunningCancelled();
+	return Paths.IsRunningCancelled(WorkerIndex);
 }
 
-void FCustomNavRuntimeState::FinishPath(const FRequestId Id, FCustomNavPathResult&& Result)
+void FCustomNavRuntimeState::FinishPath(const int32 WorkerIndex, const FRequestId Id, FCustomNavPathResult&& Result)
 {
+#if CPUPROFILERTRACE_ENABLED
+	TRACE_CPUPROFILER_EVENT_SCOPE(CustomNav_FinishPath);
+#endif
 	FByteCount DrainedBytes = 0;
 	{
 		const FScopeLock ScopeLock(&Lock);
-		DrainedBytes = Paths.Finish(Id, MoveTemp(Result));
+		DrainedBytes = Paths.Finish(WorkerIndex, Id, MoveTemp(Result));
 	}
 	if (DrainedBytes > 0)
 	{
@@ -54,6 +61,9 @@ void FCustomNavRuntimeState::FinishPath(const FRequestId Id, FCustomNavPathResul
 void FCustomNavRuntimeState::CollectPaths(
 	TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavPathCompletion>& OutCompletions)
 {
+#if CPUPROFILERTRACE_ENABLED
+	TRACE_CPUPROFILER_EVENT_SCOPE(CustomNav_CollectPaths);
+#endif
 	int32 NumPending = 0;
 	TArray<FCustomNavPathCompletion> Block;
 	Block.Reserve(FMath::Min(CollectBlockSize, InOutHandles.Num()));

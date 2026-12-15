@@ -23,8 +23,8 @@ public:
 	virtual void OnBakeStarting(const FCustomNavBuildToken& Token, const FCustomNavCancellation& Cancellation) = 0;
 
 	/**
-	 * Called on the query worker after a query took the mesh it runs on and before it searches. The call may block; a
-	 * shutdown from another thread waits for this call to return.
+	 * Called after a query took the mesh it runs on and before it searches. Calls can overlap with multiple query workers.
+	 * The call may block; shutdown from another thread waits for it to return.
 	 */
 	virtual void OnQueryStarting(const FCustomNavRequestHandle& Handle) = 0;
 

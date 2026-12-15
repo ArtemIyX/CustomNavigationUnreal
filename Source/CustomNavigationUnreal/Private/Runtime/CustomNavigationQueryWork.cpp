@@ -7,17 +7,20 @@
 #include "Query/CustomNavigationDetourMesh.h"
 #include "Runtime/CustomNavigationRuntimeProbe.h"
 #include "Runtime/CustomNavigationRuntimeState.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 
-FCustomNavQueryWork::FCustomNavQueryWork(FCustomNavRuntimeState& InState, const FProbePtr& InProbe)
+FCustomNavQueryWork::FCustomNavQueryWork(
+	FCustomNavRuntimeState& InState, const FProbePtr& InProbe, const int32 InWorkerIndex)
 	: State(InState)
 	, Probe(InProbe)
+	, WorkerIndex(InWorkerIndex)
 {
 }
 
 bool FCustomNavQueryWork::RunNext()
 {
 	FCustomNavPathJob Job;
-	if (!State.BeginPath(Job))
+	if (!State.BeginPath(WorkerIndex, Job))
 	{
 		return false;
 	}
@@ -26,11 +29,11 @@ bool FCustomNavQueryWork::RunNext()
 		Probe->OnQueryStarting(FCustomNavRequestHandle{Job.Id});
 	}
 	FCustomNavPathResult Result;
-	if (!State.IsRunningPathCancelled())
+	if (!State.IsRunningPathCancelled(WorkerIndex))
 	{
 		Result = FindPath(Job);
 	}
-	State.FinishPath(Job.Id, MoveTemp(Result));
+	State.FinishPath(WorkerIndex, Job.Id, MoveTemp(Result));
 	return true;
 }
 
@@ -43,6 +46,9 @@ FCustomNavPathResult FCustomNavQueryWork::FindPath(const FCustomNavPathJob& Job)
 		return Result;
 	}
 	check(Job.Mesh->DetourMesh.IsValid());
+#if CPUPROFILERTRACE_ENABLED
+	TRACE_CPUPROFILER_EVENT_SCOPE(CustomNav_SolvePath);
+#endif
 	Result = Query.FindPath(*Job.Mesh->DetourMesh, Job.Request);
 	if (Result.Status != ECustomNavPathStatus::InvalidInput)
 	{

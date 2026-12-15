@@ -253,13 +253,13 @@ The scene is small, so the times are noisy and only their ratio matters: the edi
 
 ## Data-only runtime
 
-`FCustomNavRuntime` builds tiled regions and answers path queries without a `UWorld`, a tick or a callback. The caller supplies the geometry as immutable chunks, submits work from any thread and polls the results by handle. Two threads do the work and sleep while there is none: the builder bakes tiles and publishes meshes, the query worker searches the published ones. The runtime does not use the world subsystem, and the subsystem does not use the runtime; both build tiles with the same code. Chaos, Box3D and ECS code stay in the calling project.
+`FCustomNavRuntime` builds tiled regions and answers path queries without a `UWorld`, a tick or a callback. The caller supplies the geometry as immutable chunks, submits work from any thread and polls the results by handle. One builder bakes tiles and publishes meshes. A configurable set of query workers searches the published meshes. All workers sleep while idle. The runtime does not use the world subsystem, and the subsystem does not use the runtime; both build tiles with the same code. Chaos, Box3D and ECS code stay in the calling project.
 
 ```cpp
 #include "Runtime/CustomNavigationRuntime.h"
 
 FCustomNavRuntimeConfig Config;                  // limits, see below
-const TUniquePtr<FCustomNavRuntime> Runtime = FCustomNavRuntime::Create(Config);   // nullptr if a limit is not positive
+const TUniquePtr<FCustomNavRuntime> Runtime = FCustomNavRuntime::Create(Config);   // nullptr for an invalid configuration or failed worker startup
 
 // Geometry: shared, so a submitted chunk must never change; changed geometry needs a new chunk.
 // One chunk per source and per tile-sized piece keeps rebuilds cheap.
@@ -314,6 +314,7 @@ const FCustomNavSubmitResult Query = Runtime->SubmitPath(Path);
 
 | Limit | Default | Counts |
 |---|---|---|
+| `NumQueryWorkers` | 1 | Independent path search workers. Set to 2–4 to run searches concurrently when callers can handle out-of-order completion. |
 | `MaxPathRequests` | 4096 | Queries that are queued, running or finished and not collected |
 | `MaxPathResultBytes` | 32 MiB | Waypoints. A submitted query reserves room for its `MaxWaypoints` and gives back unused bytes when it finishes. If cancelled while running, it keeps its reservation until the worker has finished with it, even if the cancellation result has already been collected. |
 | `MaxBuildRequests` | 256 | Region submissions that are waiting, running or finished and not collected |
@@ -329,9 +330,19 @@ Rules:
 - **Updates** pass all geometry of the region, not only what changed, and the bounds of everything that changed since the last accepted submission. Share the unchanged chunks and pass a new chunk for what changed: the runtime remembers the bounds of a chunk it has seen. Use the last accepted build submission's `Revision` as `ExpectedRevision` when preparing an update across calls or threads. The runtime checks that revision at entry and rejects another update that wins admission during preparation. A dirty box with `Min > Max` is `InvalidInput`. An update refused with `QueueFull` changed nothing, so its bounds belong in the next one. An update that touches no tile of a finished region completes at once and the mesh stays current.
 - **Coordinate frame.** `CoordinateFrame` is a number the caller changes when its world origin moves. Updates and queries must name the frame of the region. Submitting a region in another frame replaces it and ends its outstanding work, like removing it first.
 - **Cancellation.** `Cancel(Handle)` ends a queued or running request at once as `Cancelled`. The result still has to be collected. A cancelled build stops at its next cancellation check. Cancellation skips a path search that has yet to start; a search already running finishes and its result is dropped.
-- **Shutdown.** `Shutdown` ends every unfinished request as `Cancelled`, removes all regions and tells both workers to stop. Calls from any navigation worker request the stop and return. A call to `Shutdown` or destruction from outside the navigation workers also joins both workers. Finished results can still be collected and previously found routes come back as `MeshUnavailable` because their region is gone.
-- **Order.** Queries run in submission order. Regions are built one at a time; one that is submitted again goes behind the others that wait, so constant changes to one region do not hold up the rest. There is no debounce and no stale publication: a region that changes faster than it builds has no mesh until the changes pause.
+- **Shutdown.** `Shutdown` ends every unfinished request as `Cancelled`, removes all regions and tells all workers to stop. Calls from any navigation worker request the stop and return. A call to `Shutdown` or destruction from outside the navigation workers also joins all workers. Finished results can still be collected and previously found routes come back as `MeshUnavailable` because their region is gone.
+- **Order.** Queries take work from the queue in submission order. With multiple query workers, later requests can finish sooner. Match results by handle. Regions are built one at a time; one that is submitted again goes behind the others that wait, so constant changes to one region do not hold up the rest. There is no debounce and no stale publication: a region that changes faster than it builds has no mesh until the changes pause.
 - `GetCurrentMesh(Key)` returns the published `FCustomNavRegionMeshPtr`, for example to draw it. It stays alive as long as you hold it.
+
+### Headless runtime benchmark
+
+`NavigationBenchmarks.Runtime` measures full builds, one-tile edits, single paths and bursts of 1,024 paths through the public runtime API. It uses synthetic geometry with real worker threads. After building the host project's Development Editor target with this plugin enabled, run:
+
+```powershell
+.\Scripts\Run-RuntimeBenchmark.ps1 -EditorExe 'C:\UE\Engine\Binaries\Win64\UnrealEditor-Cmd.exe' -Project 'C:\Projects\Example\Example.uproject'
+```
+
+The runner writes per-run logs, Unreal automation reports and a percentile CSV under the project's `Saved/NavigationBenchmarks` directory. See [runtime benchmark results and methodology](Scripts/RuntimeBenchmark.md). The separate `NavigationBenchmarks.ParallelQueries` test compares one, two, and four query workers with and without a concurrent rebuild. See [parallel query results and Insights capture instructions](Scripts/ParallelQueryBenchmark.md).
 
 ## Writing a provider
 

@@ -17,7 +17,7 @@
 #include "Templates/UniquePtr.h"
 
 class FCustomNavBuildWork;
-class FCustomNavQueryWork;
+class FCustomNavQueryWorker;
 class FCustomNavRuntimeState;
 class FCustomNavWorkerThread;
 
@@ -25,8 +25,8 @@ class FCustomNavWorkerThread;
  * Tiled navigation without a world: takes immutable geometry and path requests from any thread and returns results through
  * handles the caller polls. It needs no UWorld, no tick and no callback, and never touches the game thread.
  *
- * Two threads do the work and sleep while there is none. The builder bakes tiles and publishes meshes, the query worker
- * searches the published ones.
+ * The builder bakes tiles and publishes meshes. Configured query workers search the published meshes. All workers
+ * sleep while there is no work.
  *
  * Every accepted submission yields exactly one terminal result, which waits until it is collected. Until then it counts
  * against the limits of FCustomNavRuntimeConfig, and a submission over a limit is refused at once with QueueFull.
@@ -66,7 +66,10 @@ public:
 	 */
 	bool RemoveRegion(const FCustomNavRegionKey& Key);
 
-	/** Queues a path query. It runs on the mesh that is current when the query worker reaches it. */
+	/**
+	 * Queues a path query. Dequeue order is FIFO and each query takes the mesh current at dequeue.
+	 * With multiple query workers, a later query can finish before an earlier one.
+	 */
 	[[nodiscard]] FCustomNavSubmitResult SubmitPath(const FCustomNavPathSubmission& Submission);
 
 	/**
@@ -96,8 +99,8 @@ public:
 #endif
 
 	/**
-	 * Ends every unfinished request as Cancelled, removes the regions and asks both workers to stop. A running bake or
-	 * search is cut short or finishes unpublished. Calls from outside navigation worker threads also wait for both workers to end.
+	 * Ends every unfinished request as Cancelled, removes the regions and asks all workers to stop. A running bake or
+	 * search is cut short or finishes unpublished. Calls from outside navigation worker threads wait for all workers.
 	 * Results can still be collected afterwards; submissions yield ShutDown.
 	 */
 	void Shutdown();
@@ -112,9 +115,8 @@ private:
 	// Destroyed in reverse order: the threads end before the work they run and the state it uses.
 	TUniquePtr<FCustomNavRuntimeState> State;
 	TUniquePtr<FCustomNavBuildWork> BuildWork;
-	TUniquePtr<FCustomNavQueryWork> QueryWork;
 	TUniquePtr<FCustomNavWorkerThread> BuildThread;
-	TUniquePtr<FCustomNavWorkerThread> QueryThread;
+	TArray<TUniquePtr<FCustomNavQueryWorker>> QueryWorkers;
 	/** Only one thread may join the workers. */
 	FCriticalSection ShutdownLock;
 };

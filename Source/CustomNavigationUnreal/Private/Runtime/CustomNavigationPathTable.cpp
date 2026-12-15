@@ -1,7 +1,6 @@
 // Created by Stalker7274
 
 #include "Runtime/CustomNavigationPathTable.h"
-#include "Data/Struct/CustomNavigationRuntimeConfig.h"
 #include "HAL/UnrealMemory.h"
 
 FCustomNavPathTable::FCustomNavPathTable(const FCustomNavRuntimeConfig& Config)
@@ -36,12 +35,14 @@ bool FCustomNavPathTable::TryAdd(
 		DropStaleIds();
 	}
 	Queue.PushLast(Id);
+	++NumWaiting;
 	return true;
 }
 
-const FCustomNavPathRecord* FCustomNavPathTable::TakeNext(FRequestId& OutId)
+const FCustomNavPathRecord* FCustomNavPathTable::TakeNext(const int32 WorkerIndex, FRequestId& OutId)
 {
-	check(RunningId == 0 && RunningReservedBytes == 0);
+	FCustomNavRunningPath& RunningPath = Running[WorkerIndex];
+	check(RunningPath.Id == 0 && RunningPath.ReservedBytes == 0);
 	while (!Queue.IsEmpty())
 	{
 		OutId = Queue.First();
@@ -49,32 +50,38 @@ const FCustomNavPathRecord* FCustomNavPathTable::TakeNext(FRequestId& OutId)
 		FCustomNavPathRecord* const Record = Records.Find(OutId);
 		if (Record != nullptr && !Record->bIsFinished)
 		{
-			RunningId = OutId;
-			RunningReservedBytes = Record->ReservedBytes;
+			--NumWaiting;
+			RunningPath.Id = OutId;
+			RunningPath.ReservedBytes = Record->ReservedBytes;
+			RunningPath.bIsCancelled.store(false, std::memory_order_relaxed);
 			Record->ReservedBytes = 0;
-			bIsRunningCancelled.store(false, std::memory_order_relaxed);
+			Record->WorkerIndex = WorkerIndex;
 			return Record;
 		}
 	}
+	check(NumWaiting == 0);
 	return nullptr;
 }
 
-bool FCustomNavPathTable::IsRunningCancelled() const
+bool FCustomNavPathTable::IsRunningCancelled(const int32 WorkerIndex) const
 {
-	return bIsRunningCancelled.load(std::memory_order_relaxed);
+	return Running[WorkerIndex].bIsCancelled.load(std::memory_order_relaxed);
 }
 
-FCustomNavPathTable::FByteCount FCustomNavPathTable::Finish(const FRequestId Id, FCustomNavPathResult&& Result)
+FCustomNavPathTable::FByteCount FCustomNavPathTable::Finish(
+	const int32 WorkerIndex, const FRequestId Id, FCustomNavPathResult&& Result)
 {
-	check(RunningId == Id);
-	const FByteCount Bytes = RunningReservedBytes;
-	RunningId = 0;
-	RunningReservedBytes = 0;
+	FCustomNavRunningPath& RunningPath = Running[WorkerIndex];
+	check(RunningPath.Id == Id);
+	const FByteCount Bytes = RunningPath.ReservedBytes;
+	RunningPath.Id = 0;
+	RunningPath.ReservedBytes = 0;
 	FCustomNavPathRecord* const Record = Records.Find(Id);
 	if (Record == nullptr || Record->bIsFinished)
 	{
 		return Bytes;
 	}
+	Record->WorkerIndex = INDEX_NONE;
 	Record->ReservedBytes = Bytes;
 	Complete(*Record, MoveTemp(Result));
 	return 0;
@@ -92,15 +99,19 @@ bool FCustomNavPathTable::Cancel(const FRequestId Id)
 	{
 		return false;
 	}
-	CancelRecord(Id, *Record);
+	CancelRecord(*Record);
 	return true;
 }
 
-void FCustomNavPathTable::CancelRecord(const FRequestId Id, FCustomNavPathRecord& Record)
+void FCustomNavPathTable::CancelRecord(FCustomNavPathRecord& Record)
 {
-	if (RunningId == Id)
+	if (Record.WorkerIndex != INDEX_NONE)
 	{
-		bIsRunningCancelled.store(true, std::memory_order_relaxed);
+		Running[Record.WorkerIndex].bIsCancelled.store(true, std::memory_order_relaxed);
+	}
+	else
+	{
+		--NumWaiting;
 	}
 	FCustomNavPathResult Result;
 	Result.Status = ECustomNavPathStatus::Cancelled;
@@ -114,7 +125,7 @@ void FCustomNavPathTable::CancelAll()
 	{
 		if (!Pair.Value.bIsFinished)
 		{
-			CancelRecord(Pair.Key, Pair.Value);
+			CancelRecord(Pair.Value);
 		}
 	}
 }

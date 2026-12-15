@@ -18,7 +18,7 @@ public:
 	using FProbePtr = TSharedPtr<ICustomNavRuntimeProbe, ESPMode::ThreadSafe>;
 
 	/** @param InState Must outlive this object. */
-	FCustomNavQueryWork(FCustomNavRuntimeState& InState, const FProbePtr& InProbe);
+	FCustomNavQueryWork(FCustomNavRuntimeState& InState, const FProbePtr& InProbe, int32 InWorkerIndex);
 
 	virtual bool RunNext() override;
 
@@ -27,6 +27,7 @@ private:
 
 	FCustomNavRuntimeState& State;
 	const FProbePtr Probe;
+	const int32 WorkerIndex;
 	/** Keeps its search buffers from query to query. */
 	FCustomNavPathQuery Query;
 };
