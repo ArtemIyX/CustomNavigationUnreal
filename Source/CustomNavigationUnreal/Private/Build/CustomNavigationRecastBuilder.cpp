@@ -338,7 +338,8 @@ FCustomNavBuildResult FCustomNavRecastBuilder::Build(const FCustomNavBuildSnapsh
 	const int32 WalkableHeight = FMath::CeilToInt(S.AgentHeight / Ch);
 	const int32 WalkableClimb = FMath::FloorToInt(S.AgentMaxClimb / Ch);
 	const int32 WalkableRadius = FMath::CeilToInt(S.AgentRadius / Cs);
-	const int32 MaxEdgeLen = FMath::FloorToInt(S.MaxEdgeLength / Cs);
+	const double EdgeCells = static_cast<double>(S.MaxEdgeLength) / Cs;
+	const int32 MaxEdgeLen = FMath::FloorToInt(FMath::Min(EdgeCells, static_cast<double>(MAX_int32)));
 	if (WalkableRadius > CustomNavigation::MaxErosionRadiusCells)
 	{
 		// Validation rejects this; never let Recast narrow it to a byte and erode nothing.

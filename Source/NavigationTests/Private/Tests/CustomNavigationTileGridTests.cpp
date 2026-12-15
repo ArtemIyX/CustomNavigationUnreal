@@ -13,6 +13,40 @@
 // ---------------------------------------------------------------------------------------------------------------------
 // The grid derives core and padded input bounds for every tile and refuses regions it cannot address
 // ---------------------------------------------------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavTileGridBoundedOverlapTest, "CustomNavigation.Tiles.BoundedOverlap", FCustomNavTileTestEnv::Flags)
+
+bool FCustomNavTileGridBoundedOverlapTest::RunTest(const FString& Parameters)
+{
+	constexpr int32 TilesPerAxis = 16;
+	constexpr int32 BucketLimit = 8;
+	const FBox SmallRegion = FCustomNavTileTestEnv::MakeRegionBounds(FVector::ZeroVector);
+	const double Side = TilesPerAxis * FCustomNavTileTestEnv::TileSize;
+	const FBox Region(FVector(0, 0, SmallRegion.Min.Z), FVector(Side, Side, SmallRegion.Max.Z));
+	FCustomNavDiagnostics Diagnostics;
+	const FCustomNavTileGrid Grid =
+		FCustomNavTileGrid::Make(Region, FCustomNavTileTestEnv::MakeSettings(true), Diagnostics);
+	if (!TestTrue(TEXT("Maximum tile grid fits"), Grid.IsValid()))
+	{
+		return false;
+	}
+	TArray<FIntPoint> Matches;
+	const FVector First = Grid.GetCoreBounds(FIntPoint::ZeroValue).GetCenter();
+	const FVector Eighth = Grid.GetCoreBounds(FIntPoint(BucketLimit - 1, 0)).GetCenter();
+	const FVector Ninth = Grid.GetCoreBounds(FIntPoint(BucketLimit, 0)).GetCenter();
+	TestEqual(TEXT("Eight tiles fit in the buckets"),
+		Grid.FindTilesWithClippedGeometry(FBox(First, Eighth), BucketLimit, Matches), BucketLimit);
+	TestEqual(TEXT("Every coordinate is emitted at the limit"), Matches.Num(), BucketLimit);
+	TestEqual(TEXT("Nine tiles select the wide entry"),
+		Grid.FindTilesWithClippedGeometry(FBox(First, Ninth), BucketLimit, Matches), BucketLimit + 1);
+	TestTrue(TEXT("Wide bounds leave no coordinates"), Matches.IsEmpty());
+	const SIZE_T AllocatedBefore = Matches.GetAllocatedSize();
+	TestEqual(TEXT("Full-grid bounds count every tile"),
+		Grid.FindTilesWithClippedGeometry(Region, BucketLimit, Matches), FCustomNavTileGrid::MaxTiles);
+	TestEqual(TEXT("Wide bounds allocate no larger buffer"), Matches.GetAllocatedSize(), AllocatedBefore);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCustomNavTileGridTest, "CustomNavigation.Tiles.Grid", FCustomNavTileTestEnv::Flags)
 
 bool FCustomNavTileGridTest::RunTest(const FString& Parameters)

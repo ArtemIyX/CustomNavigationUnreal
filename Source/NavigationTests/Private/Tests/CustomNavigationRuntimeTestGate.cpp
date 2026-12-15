@@ -1,0 +1,233 @@
+// Created by Stalker7274
+
+#include "Tests/CustomNavigationRuntimeTestGate.h"
+#include "Data/Struct/CustomNavigationCancellation.h"
+#include "Runtime/CustomNavigationRuntime.h"
+#include "Misc/ScopeLock.h"
+
+THIRD_PARTY_INCLUDES_START
+#include "Detour/DetourAlloc.h"
+THIRD_PARTY_INCLUDES_END
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+void FCustomNavRuntimeTestGate::HoldBake(const FCustomNavRegionKey& Key, const FIntPoint& Coord)
+{
+	const FScopeLock ScopeLock(&Lock);
+	BakeReleased->Reset();
+	BakeHeld->Reset();
+	HeldKey = Key;
+	HeldCoord = Coord;
+}
+
+void FCustomNavRuntimeTestGate::ReleaseBakes()
+{
+	const FScopeLock ScopeLock(&Lock);
+	HeldKey = FCustomNavRegionKey();
+	HeldCoord = FIntPoint(INDEX_NONE, INDEX_NONE);
+	BakeReleased->Trigger();
+}
+
+void FCustomNavRuntimeTestGate::HoldQueries()
+{
+	const FScopeLock ScopeLock(&Lock);
+	QueryReleased->Reset();
+	QueryHeld->Reset();
+	bIsHoldingQueries = true;
+}
+
+void FCustomNavRuntimeTestGate::ReleaseQueries()
+{
+	const FScopeLock ScopeLock(&Lock);
+	bIsHoldingQueries = false;
+	QueryReleased->Trigger();
+}
+
+void FCustomNavRuntimeTestGate::ReleaseAll()
+{
+	ReleaseBakes();
+	ReleaseQueries();
+}
+
+void FCustomNavRuntimeTestGate::StopRuntimeOnNextQuery(FCustomNavRuntime& Runtime)
+{
+	const FScopeLock ScopeLock(&Lock);
+	RuntimeToStopOnQuery = &Runtime;
+	QueryShutdownReturned->Reset();
+}
+
+void FCustomNavRuntimeTestGate::FailDetourAllocationOnNextQuery(const int32 NumAllocationsBeforeFailure)
+{
+	const FScopeLock ScopeLock(&Lock);
+	AllocationsBeforeQueryFailure = NumAllocationsBeforeFailure;
+}
+
+void FCustomNavRuntimeTestGate::ReplaceRegionOnNextGridCapture(
+	FCustomNavRuntime& Runtime, const FCustomNavRegionBuildRequest& Replacement)
+{
+	const FScopeLock ScopeLock(&Lock);
+	RuntimeToReplaceOnUpdate = &Runtime;
+	ReplacementRequest = Replacement;
+	InterleavedUpdate.Reset();
+	ReplacementHandle = FCustomNavRequestHandle();
+}
+
+void FCustomNavRuntimeTestGate::UpdateRegionOnNextGridCapture(
+	FCustomNavRuntime& Runtime, const FCustomNavRegionUpdateRequest& Update)
+{
+	const FScopeLock ScopeLock(&Lock);
+	RuntimeToReplaceOnUpdate = &Runtime;
+	InterleavedUpdate = Update;
+	ReplacementHandle = FCustomNavRequestHandle();
+}
+
+int32 FCustomNavRuntimeTestGate::GetNumPreparedGeometry() const
+{
+	const FScopeLock ScopeLock(&Lock);
+	return NumPreparedGeometry;
+}
+
+void FCustomNavRuntimeTestGate::OnGeometryPrepared()
+{
+	const FScopeLock ScopeLock(&Lock);
+	++NumPreparedGeometry;
+}
+
+void FCustomNavRuntimeTestGate::OnUpdateGridCaptured()
+{
+	FCustomNavRuntime* Runtime = nullptr;
+	FCustomNavRegionBuildRequest Request;
+	TOptional<FCustomNavRegionUpdateRequest> Update;
+	{
+		const FScopeLock ScopeLock(&Lock);
+		Runtime = RuntimeToReplaceOnUpdate;
+		if (Runtime == nullptr)
+		{
+			return;
+		}
+		RuntimeToReplaceOnUpdate = nullptr;
+		Request = MoveTemp(ReplacementRequest);
+		Update = MoveTemp(InterleavedUpdate);
+		InterleavedUpdate.Reset();
+	}
+	ReplacementHandle =
+		Update.IsSet() ? Runtime->SubmitUpdate(Update.GetValue()).Handle : Runtime->SubmitRegion(Request).Handle;
+}
+
+void FCustomNavRuntimeTestGate::CancelOnNextCollectionBlock(
+	FCustomNavRuntime& Runtime, const FCustomNavRequestHandle& Handle)
+{
+	const FScopeLock ScopeLock(&Lock);
+	RuntimeToCancelOnCollect = &Runtime;
+	HandleToCancelOnCollect = Handle;
+}
+
+void FCustomNavRuntimeTestGate::OnCollectionBlockFinished()
+{
+	FCustomNavRuntime* Runtime = nullptr;
+	FCustomNavRequestHandle Handle;
+	{
+		const FScopeLock ScopeLock(&Lock);
+		Runtime = RuntimeToCancelOnCollect;
+		if (Runtime == nullptr)
+		{
+			return;
+		}
+		RuntimeToCancelOnCollect = nullptr;
+		Handle = HandleToCancelOnCollect;
+	}
+	const bool bWasCancelled = Runtime->Cancel(Handle);
+	ensure(bWasCancelled);
+}
+
+bool FCustomNavRuntimeTestGate::WaitForHeldBake()
+{
+	return BakeHeld->Wait(TimeoutMs);
+}
+
+bool FCustomNavRuntimeTestGate::WaitForHeldQuery()
+{
+	return QueryHeld->Wait(TimeoutMs);
+}
+
+bool FCustomNavRuntimeTestGate::WaitForQueryShutdown()
+{
+	return QueryShutdownReturned->Wait(TimeoutMs);
+}
+
+TArray<FCustomNavBuildToken> FCustomNavRuntimeTestGate::GetBakes() const
+{
+	const FScopeLock ScopeLock(&Lock);
+	return Bakes;
+}
+
+TArray<FCustomNavRequestHandle> FCustomNavRuntimeTestGate::GetQueries() const
+{
+	const FScopeLock ScopeLock(&Lock);
+	return Queries;
+}
+
+bool FCustomNavRuntimeTestGate::HasUsedGameThread() const
+{
+	const FScopeLock ScopeLock(&Lock);
+	return bHasUsedGameThread;
+}
+
+void FCustomNavRuntimeTestGate::OnBakeStarting(
+	const FCustomNavBuildToken& Token, const FCustomNavCancellation& Cancellation)
+{
+	RecordThread();
+	if (!RecordBake(Token))
+	{
+		return;
+	}
+	BakeHeld->Trigger();
+	while (!Cancellation.IsCancelled() && !BakeReleased->Wait(CancellationPollMs))
+	{
+	}
+}
+
+void FCustomNavRuntimeTestGate::OnQueryStarting(const FCustomNavRequestHandle& Handle)
+{
+	RecordThread();
+	FCustomNavRuntime* Runtime = nullptr;
+	int32 NumAllocationsBeforeFailure = INDEX_NONE;
+	if (RecordQuery(Handle, Runtime, NumAllocationsBeforeFailure))
+	{
+		QueryHeld->Trigger();
+		QueryReleased->Wait();
+	}
+	if (Runtime != nullptr)
+	{
+		Runtime->Shutdown();
+		QueryShutdownReturned->Trigger();
+	}
+	CustomNavRecast::dtFailAllocationAfterForTesting(NumAllocationsBeforeFailure);
+}
+
+bool FCustomNavRuntimeTestGate::RecordBake(const FCustomNavBuildToken& Token)
+{
+	const FScopeLock ScopeLock(&Lock);
+	Bakes.Add(Token);
+	return Token.Key == HeldKey && Token.TileCoord == HeldCoord;
+}
+
+bool FCustomNavRuntimeTestGate::RecordQuery(
+	const FCustomNavRequestHandle& Handle, FCustomNavRuntime*& OutRuntimeToStop, int32& OutAllocationsBeforeFailure)
+{
+	const FScopeLock ScopeLock(&Lock);
+	Queries.Add(Handle);
+	OutRuntimeToStop = RuntimeToStopOnQuery;
+	RuntimeToStopOnQuery = nullptr;
+	OutAllocationsBeforeFailure = AllocationsBeforeQueryFailure;
+	AllocationsBeforeQueryFailure = INDEX_NONE;
+	return bIsHoldingQueries != 0;
+}
+
+void FCustomNavRuntimeTestGate::RecordThread()
+{
+	const FScopeLock ScopeLock(&Lock);
+	bHasUsedGameThread = bHasUsedGameThread || IsInGameThread();
+}
+
+#endif

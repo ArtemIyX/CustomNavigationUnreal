@@ -66,6 +66,11 @@ public:
 	[[nodiscard]] FBox GetClipBounds(const FIntPoint& Coord) const;
 	/** Tiles whose input bounds intersect Bounds, in stable order. */
 	[[nodiscard]] TArray<FIntPoint> FindTilesOverlapping(const FBox& Bounds) const;
+	/** Replaces OutTiles with tiles whose clip bounds intersect Bounds, in stable order. */
+	void FindTilesWithClippedGeometry(const FBox& Bounds, TArray<FIntPoint>& OutTiles) const;
+	/** Counts matches and emits coordinates only when that count fits in MaxToEmit. */
+	[[nodiscard]] int32 FindTilesWithClippedGeometry(
+		const FBox& Bounds, int32 MaxToEmit, TArray<FIntPoint>& OutTiles) const;
 	/** True if Bounds reaches geometry a tile keeps: the region plus the clip slack its outer tiles rasterize. */
 	[[nodiscard]] bool IsAffectedBy(const FBox& Bounds) const;
 	[[nodiscard]] TArray<FIntPoint> GetAllTiles() const;
@@ -87,6 +92,8 @@ private:
 	/** Whole tiles along one axis, or 0 (with an error) when the size is not a whole number of tiles. */
 	[[nodiscard]] int32 CountTiles(double Size, const TCHAR* AxisName, FCustomNavDiagnostics& Diagnostics) const;
 	[[nodiscard]] bool ValidateCapacity(const FCustomNavBuildSettings& Settings, FCustomNavDiagnostics& Diagnostics);
+	/** Finds the first tile whose clipped max reaches a lower bound, or whose clipped min exceeds an upper bound. */
+	[[nodiscard]] int32 FindClippedAxisLimit(double Bound, int32 Axis, bool bIsUpperBound) const;
 	[[nodiscard]] static FBox ExpandHorizontally(const FBox& Box, double Distance);
 
 	FBox RegionBounds = FBox(ForceInit);

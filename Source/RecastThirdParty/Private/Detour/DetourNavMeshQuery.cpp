@@ -168,7 +168,25 @@ dtNavMeshQuery::~dtNavMeshQuery()
 	dtFree(m_openList);
 }
 
-/// @par 
+template <typename T, typename... Args>
+static T* allocateQueryStorage(const Args&... args)
+{
+	void* const storage = dtAlloc(sizeof(T), DT_ALLOC_PERM);
+	if (!storage)
+	{
+		return nullptr;
+	}
+	T* const object = new (storage) T(args...);
+	if (!object->isValid())
+	{
+		object->~T();
+		dtFree(storage);
+		return nullptr;
+	}
+	return object;
+}
+
+/// @par
 ///
 /// Must be the first function called after construction, before other
 /// functions are used.
@@ -189,7 +207,7 @@ dtStatus dtNavMeshQuery::init(const dtNavMesh* nav, const int maxNodes)
 			dtFree(m_nodePool);
 			m_nodePool = 0;
 		}
-		m_nodePool = new (dtAlloc(sizeof(dtNodePool), DT_ALLOC_PERM)) dtNodePool(maxNodes, dtNextPow2(maxNodes/4));
+		m_nodePool = allocateQueryStorage<dtNodePool>(maxNodes, dtNextPow2(maxNodes/4));
 		if (!m_nodePool)
 			return DT_FAILURE | DT_OUT_OF_MEMORY;
 	}
@@ -200,7 +218,7 @@ dtStatus dtNavMeshQuery::init(const dtNavMesh* nav, const int maxNodes)
 	
 	if (!m_tinyNodePool)
 	{
-		m_tinyNodePool = new (dtAlloc(sizeof(dtNodePool), DT_ALLOC_PERM)) dtNodePool(64, 32);
+		m_tinyNodePool = allocateQueryStorage<dtNodePool>(64, 32);
 		if (!m_tinyNodePool)
 			return DT_FAILURE | DT_OUT_OF_MEMORY;
 	}
@@ -217,7 +235,7 @@ dtStatus dtNavMeshQuery::init(const dtNavMesh* nav, const int maxNodes)
 			dtFree(m_openList);
 			m_openList = 0;
 		}
-		m_openList = new (dtAlloc(sizeof(dtNodeQueue), DT_ALLOC_PERM)) dtNodeQueue(maxNodes);
+		m_openList = allocateQueryStorage<dtNodeQueue>(maxNodes);
 		if (!m_openList)
 			return DT_FAILURE | DT_OUT_OF_MEMORY;
 	}

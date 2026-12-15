@@ -397,9 +397,10 @@ static void simplifyContour(rcTempVector<int>& points, rcTempVector<int>& simpli
 			
 			if (tess)
 			{
-				int dx = bx - ax;
-				int dz = bz - az;
-				if (dx*dx + dz*dz > maxEdgeLen*maxEdgeLen)
+				const double dx = static_cast<double>(bx) - ax;
+				const double dz = static_cast<double>(bz) - az;
+				const double edgeLimit = maxEdgeLen;
+				if (dx*dx + dz*dz > edgeLimit*edgeLimit)
 				{
 					// Round based on the segments in lexilogical order so that the
 					// max tesselation is consistent regardless in which direction

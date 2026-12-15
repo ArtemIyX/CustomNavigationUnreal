@@ -1,0 +1,53 @@
+// Created by Stalker7274
+
+#pragma once
+
+#include "CoreMinimal.h"
+
+class ICustomNavRuntimeProbe;
+
+/**
+ * Limits of one FCustomNavRuntime, fixed for its lifetime. A request counts from its submission until its result is
+ * collected, so a consumer that stops collecting cannot make the runtime grow past them.
+ */
+struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRuntimeConfig
+{
+	using FByteCount = int64;
+
+	static constexpr int32 DefaultMaxPathRequests = 4096;
+	static constexpr int32 DefaultMaxBuildRequests = 256;
+	static constexpr int32 DefaultMaxRegions = 64;
+	static constexpr int32 MaxQueryWorkers = 4;
+	static constexpr int32 DefaultNumQueryWorkers = 4;
+	static constexpr FByteCount DefaultMaxPathResultBytes = 32ll * 1024ll * 1024ll;
+	static constexpr FByteCount DefaultMaxGeometryBytes = 256ll * 1024ll * 1024ll;
+
+	/** Path queries that are queued, running or finished and not collected. */
+	int32 MaxPathRequests = DefaultMaxPathRequests;
+	/**
+	 * Waypoint memory [bytes]. A query reserves room for its MaxWaypoints when submitted, then gives back what its route
+	 * did not use. A cancelled running query keeps its reservation until the worker has discarded the result.
+	 */
+	FByteCount MaxPathResultBytes = DefaultMaxPathResultBytes;
+	/** Region submissions that are waiting, running or finished and not collected. */
+	int32 MaxBuildRequests = DefaultMaxBuildRequests;
+	/**
+	 * Geometry held for unfinished builds [bytes]. Every submission counts its chunks in full, also when it shares them
+	 * with another one. An update needs room next to the geometry of the build it replaces. A build that was cancelled or
+	 * replaced while the builder worked on it counts until the builder stops reading its geometry, which can be after its
+	 * result was collected.
+	 */
+	FByteCount MaxGeometryBytes = DefaultMaxGeometryBytes;
+	/** Regions that exist at the same time. Each keeps its published mesh and the tile data needed to rebuild a part. */
+	int32 MaxRegions = DefaultMaxRegions;
+	/** Automation tests only: called on navigation workers, see ICustomNavRuntimeProbe. */
+	TSharedPtr<ICustomNavRuntimeProbe, ESPMode::ThreadSafe> ProbeForTesting;
+	/** Independent query workers. Set to one for serial completion. */
+	int32 NumQueryWorkers = DefaultNumQueryWorkers;
+
+	/** Conservative waypoint allocation charge for a query with this waypoint limit. */
+	[[nodiscard]] static FByteCount EstimatePathResultBytes(int32 MaxWaypoints);
+
+	/** Every limit must be positive. */
+	[[nodiscard]] bool IsValid() const;
+};

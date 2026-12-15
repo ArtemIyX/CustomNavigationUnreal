@@ -57,6 +57,11 @@ RECASTTHIRDPARTY_API void dtAllocSetCustom(dtAllocFunc *allocFunc, dtFreeFunc *f
 /// @see dtFree
 RECASTTHIRDPARTY_API void* dtAlloc(size_t size, dtAllocHint hint);
 
+#if WITH_DEV_AUTOMATION_TESTS
+/// Fail one allocation on the current thread after the specified number of successful requests.
+RECASTTHIRDPARTY_API void dtFailAllocationAfterForTesting(int remaining);
+#endif
+
 /// Deallocates a memory block.
 ///  @param[in]		ptr		A pointer to a memory block previously allocated using #dtAlloc.
 /// @see dtAlloc

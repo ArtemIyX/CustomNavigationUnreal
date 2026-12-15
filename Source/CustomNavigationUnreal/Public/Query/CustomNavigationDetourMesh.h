@@ -13,9 +13,10 @@ class dtNavMesh;
 
 /**
  * Read-only Detour navmesh of one region build: a single tile in the Recast frame of the build snapshot, or the tiles
- * of a tiled region in the region's shared Recast frame. Built on the build thread (single tile) or assembled on the
- * game thread (tiled region) and never changed once published, so any thread may read it. Detour query objects keep
- * per-search state, so each querying thread needs its own (see FCustomNavPathQuery).
+ * of a tiled region in the region's shared Recast frame. Built on the build thread (single tile) or assembled by the
+ * region's owner (tiled region: the game thread, or the builder thread of FCustomNavRuntime) and never changed once
+ * published, so any thread may read it. Detour query objects keep per-search state, so each querying thread needs its own
+ * (see FCustomNavPathQuery).
  */
 class CUSTOMNAVIGATIONUNREAL_API FCustomNavDetourMesh
 {

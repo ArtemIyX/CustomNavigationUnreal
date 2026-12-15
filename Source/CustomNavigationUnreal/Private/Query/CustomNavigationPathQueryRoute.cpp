@@ -79,6 +79,7 @@ bool FCustomNavPathQuery::WriteWaypoints(
 		{
 			return false;
 		}
+		OutWaypoints.Reserve(StartWorld == EndWorld ? 1 : 2);
 		OutWaypoints.Add(StartWorld);
 		if (StartWorld != EndWorld)
 		{

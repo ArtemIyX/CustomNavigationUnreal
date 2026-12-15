@@ -68,12 +68,11 @@ dtNodePool::dtNodePool(int maxNodes, int hashSize) :
 	m_next = (dtNodeIndex*)dtAlloc(sizeof(dtNodeIndex)*m_maxNodes, DT_ALLOC_PERM);
 	m_first = (dtNodeIndex*)dtAlloc(sizeof(dtNodeIndex)*hashSize, DT_ALLOC_PERM);
 
-	dtAssert(m_nodes);
-	dtAssert(m_next);
-	dtAssert(m_first);
-
-	memset(m_first, 0xff, sizeof(dtNodeIndex)*m_hashSize);
-	memset(m_next, 0xff, sizeof(dtNodeIndex)*m_maxNodes);
+	if (isValid())
+	{
+		memset(m_first, 0xff, sizeof(dtNodeIndex)*m_hashSize);
+		memset(m_next, 0xff, sizeof(dtNodeIndex)*m_maxNodes);
+	}
 }
 
 dtNodePool::~dtNodePool()
@@ -164,7 +163,6 @@ dtNodeQueue::dtNodeQueue(int n) :
 	dtAssert(m_capacity > 0);
 	
 	m_heap = (dtNode**)dtAlloc(sizeof(dtNode*)*(m_capacity+1), DT_ALLOC_PERM);
-	dtAssert(m_heap);
 }
 
 dtNodeQueue::~dtNodeQueue()

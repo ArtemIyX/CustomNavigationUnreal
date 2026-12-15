@@ -4,9 +4,11 @@ Builds a Recast navmesh for a world-space volume from geometry supplied by **pro
 
 Each region is built as one Detour tile, or, with `bBuildTiles`, as a grid of tiles that form one Detour navmesh and rebuild locally (see [Tiled regions](#tiled-regions)). Each path query searches one region (see [Path queries](#path-queries)). Geometry comes from registered providers. Ready-made providers turn registered `UBoxComponent`s (see [Box provider](#box-provider)) and the collision of registered `UStaticMeshComponent`s (see [Static mesh provider](#static-mesh-provider)) into navigation geometry.
 
+There are two ways to use it. `UCustomNavigationWorldSubsystem` serves a `UWorld`: it collects from providers and publishes on the game thread. `FCustomNavRuntime` needs no world and no game thread: code that already owns immutable geometry submits it from any thread and polls the results (see [Data-only runtime](#data-only-runtime)).
+
 | Module | Type | Contents |
 |---|---|---|
-| `CustomNavigationUnreal` | Runtime | Provider API, snapshot, Recast and Detour builder, path queries, `UCustomNavigationWorldSubsystem`, debug actor and component |
+| `CustomNavigationUnreal` | Runtime | Provider API, snapshot, Recast and Detour builder, path queries, `FCustomNavRuntime`, `UCustomNavigationWorldSubsystem`, debug actor and component |
 | `RecastThirdParty` | Runtime | Vendored Recast + Detour (see [its README](Source/RecastThirdParty/README.md) and the [API reference](Source/RecastThirdParty/RECAST_API.md)) |
 | `NavigationTests` | Editor | Automation tests (`CustomNavigation.*`) |
 
@@ -249,6 +251,99 @@ The scene is small, so the times are noisy and only their ratio matters: the edi
 5. Drag the box along the seam to (0, -1300, 0). Only the two southern tiles, whose padded input overlaps its old or new position, are outlined red until they are rebuilt and then orange; the northern tiles stay blue, the summary reports 2 rebuilt and 2 reused tiles, and the route follows the wall once the new revision is published.
 6. Move the box to (-1500, 1200, 0), then to (-1500, 1000, 0). The second move stays inside tile (0, 1), away from the seams, and rebuilds only that tile.
 
+## Data-only runtime
+
+`FCustomNavRuntime` builds tiled regions and answers path queries without a `UWorld`, a tick or a callback. The caller supplies the geometry as immutable chunks, submits work from any thread and polls the results by handle. One builder bakes tiles and publishes meshes. A configurable set of query workers searches the published meshes. All workers sleep while idle. The runtime does not use the world subsystem, and the subsystem does not use the runtime; both build tiles with the same code. Chaos, Box3D and ECS code stay in the calling project.
+
+```cpp
+#include "Runtime/CustomNavigationRuntime.h"
+
+FCustomNavRuntimeConfig Config;                  // limits, see below
+const TUniquePtr<FCustomNavRuntime> Runtime = FCustomNavRuntime::Create(Config);   // nullptr for an invalid configuration or failed worker startup
+
+// Geometry: shared, so a submitted chunk must never change; changed geometry needs a new chunk.
+// One chunk per source and per tile-sized piece keeps rebuilds cheap.
+const TSharedRef<FCustomNavGeometryChunk> Floor = MakeShared<FCustomNavGeometryChunk>();
+Floor->Vertices = { /* world space [cm] */ };
+Floor->Indices = { /* triangles, wound like a provider's */ };
+
+FCustomNavRegionBuildRequest Region;
+Region.Region.Key = FCustomNavRegionKey(TEXT("Arena"), TEXT("Default"));
+Region.Region.Settings.CellSize = 20.f;
+Region.Region.Settings.TileSizeCells = 60;       // bBuildTiles is ignored, the runtime always builds tiles
+Region.Region.WorldBounds = FBox(FVector(-1200.0, -1200.0, -100.0), FVector(1200.0, 1200.0, 600.0));
+Region.Geometry = {Floor};
+const FCustomNavSubmitResult Build = Runtime->SubmitRegion(Region);
+if (!Build.IsAccepted())
+{
+	// QueueFull: collect results and try again later. InvalidInput: Build.Diagnostics says why.
+}
+
+// Later, from any thread: ask for a batch of handles at once. Finished ones move to the end of Builds.
+TArray<FCustomNavRequestHandle> PendingBuilds = {Build.Handle};
+TArray<FCustomNavBuildCompletion> Builds;
+Runtime->CollectBuilds(PendingBuilds, Builds);
+
+// A change: all geometry after it, plus the old and new bounds of what changed.
+FCustomNavRegionUpdateRequest Update;
+Update.Key = Region.Region.Key;
+Update.Geometry = {Floor, Obstacle};
+Update.DirtyBounds = {ObstacleBounds};
+const FCustomNavSubmitResult Rebuild = Runtime->SubmitUpdate(Update);
+
+FCustomNavPathSubmission Path;
+Path.Request.Key = Region.Region.Key;
+Path.Request.Start = StartLocation;
+Path.Request.Goal = GoalLocation;
+const FCustomNavSubmitResult Query = Runtime->SubmitPath(Path);
+// CollectPaths works like CollectBuilds and returns an FCustomNavPathResult per handle.
+```
+
+`ECustomNavSubmitStatus`, the immediate answer to a submission:
+
+| Status | Meaning |
+|---|---|
+| `Accepted` | The handle yields exactly one terminal result. |
+| `QueueFull` | A request, region or memory limit is reached. Nothing was queued and the region did not change. |
+| `InvalidInput` | Malformed, or too large even for an idle runtime (`SubmissionTooLarge`). |
+| `UnknownRegion` | An update names a missing region or a different frame, or the grid was replaced while the update was being prepared. |
+| `ShutDown` | The runtime is shut down. |
+| `StaleRevision` | Another update changed the region revision. Rebase the snapshot and dirty bounds before retrying. |
+
+`FCustomNavRuntimeConfig`, fixed for the lifetime of a runtime:
+
+| Limit | Default | Counts |
+|---|---|---|
+| `NumQueryWorkers` | 4 | Independent path search workers. Set to 1 for serial completion or 2–3 to limit query threads. |
+| `MaxPathRequests` | 4096 | Queries that are queued, running or finished and not collected |
+| `MaxPathResultBytes` | 32 MiB | Waypoints. A submitted query reserves room for its `MaxWaypoints` and gives back unused bytes when it finishes. If cancelled while running, it keeps its reservation until the worker has finished with it, even if the cancellation result has already been collected. |
+| `MaxBuildRequests` | 256 | Region submissions that are waiting, running or finished and not collected |
+| `MaxGeometryBytes` | 256 MiB | Geometry reserved for submissions being prepared or for unfinished builds. Every submission counts its chunks in full, also shared ones. A build that was cancelled or replaced while it ran counts until the builder stops reading its geometry, which can be after its result was collected: on `QueueFull`, try again later |
+| `MaxRegions` | 64 | Regions that exist. Each keeps its mesh and its cached tiles, bounded by its grid and not by `MaxGeometryBytes` |
+
+Rules:
+- **Thread-safe.** Methods may be called from any thread. Destroy the runtime from outside its workers and after callers have stopped using it. Update bounds are mapped to tiles outside the shared lock. An external `Shutdown` or the destructor waits for the workers.
+- **One result per handle.** A result waits until it is collected and counts against the limits until then. Both collectors process handles in blocks, releasing the shared lock between blocks. They append finished results, keep handles that were still unfinished when looked up, and remove collected and unknown handles. A consumer that stops collecting eventually reaches `QueueFull`. `GetStats()` returns what counts against each limit.
+- **Only current meshes.** From acceptance of a build until publication, the affected region has no mesh. A query uses the mesh current when its worker takes the request. Collection checks freshness when extracting each result and turns an already stale route into `MeshUnavailable`. Different blocks in one collection call can observe different revisions. An extracted path can become stale before the call returns, so compare its revision with `GetCurrentMesh` when using it later. `Result.Revision`, `FCustomNavBuildCompletion::Revision` and `FCustomNavRegionMesh::Revision` identify the same build.
+- **Replaced builds.** A newer submission of a region ends its unfinished build as `Superseded`. Its dirty tiles are carried over, and tiles that were already baked and not touched again are kept. A region is published in one step when every dirty tile has a result, so a mesh never mixes revisions.
+- **Failed builds.** A tile that fails ends the build with its status and a `TileBuildFailed` error. Geometry is checked when a tile it reaches is baked, so a malformed chunk outside the region or in a tile that an update does not touch is not reported. The region has no mesh, and the next update bakes the failed build's tiles again together with its own. The same holds for a build ended by `Cancel`.
+- **Updates** pass all geometry of the region, not only what changed, and the bounds of everything that changed since the last accepted submission. Share the unchanged chunks and pass a new chunk for what changed: the runtime remembers the bounds of a chunk it has seen. Use the last accepted build submission's `Revision` as `ExpectedRevision` when preparing an update across calls or threads. The runtime checks that revision at entry and rejects another update that wins admission during preparation. A dirty box with `Min > Max` is `InvalidInput`. An update refused with `QueueFull` changed nothing, so its bounds belong in the next one. An update that touches no tile of a finished region completes at once and the mesh stays current.
+- **Coordinate frame.** `CoordinateFrame` is a number the caller changes when its world origin moves. Updates and queries must name the frame of the region. Submitting a region in another frame replaces it and ends its outstanding work, like removing it first.
+- **Cancellation.** `Cancel(Handle)` ends a queued or running request at once as `Cancelled`. The result still has to be collected. A cancelled build stops at its next cancellation check. Cancellation skips a path search that has yet to start; a search already running finishes and its result is dropped.
+- **Shutdown.** `Shutdown` ends every unfinished request as `Cancelled`, removes all regions and tells all workers to stop. Calls from any navigation worker request the stop and return. A call to `Shutdown` or destruction from outside the navigation workers also joins all workers. Finished results can still be collected and previously found routes come back as `MeshUnavailable` because their region is gone.
+- **Order.** Queries take work from the queue in submission order. With multiple query workers, later requests can finish sooner. Match results by handle. Regions are built one at a time; one that is submitted again goes behind the others that wait, so constant changes to one region do not hold up the rest. There is no debounce and no stale publication: a region that changes faster than it builds has no mesh until the changes pause.
+- `GetCurrentMesh(Key)` returns the published `FCustomNavRegionMeshPtr`, for example to draw it. It stays alive as long as you hold it.
+
+### Headless runtime benchmark
+
+`NavigationBenchmarks.Runtime` measures full builds, one-tile edits, single paths and bursts of 1,024 paths through the public runtime API. It uses synthetic geometry with real worker threads. After building the host project's Development Editor target with this plugin enabled, run:
+
+```powershell
+.\Scripts\Run-RuntimeBenchmark.ps1 -EditorExe 'C:\UE\Engine\Binaries\Win64\UnrealEditor-Cmd.exe' -Project 'C:\Projects\Example\Example.uproject'
+```
+
+The runner writes per-run logs, Unreal automation reports and a percentile CSV under the project's `Saved/NavigationBenchmarks` directory. See [runtime benchmark results and methodology](Scripts/RuntimeBenchmark.md). The separate `NavigationBenchmarks.ParallelQueries` test compares one, two, and four query workers with and without a concurrent rebuild. See [parallel query results and Insights capture instructions](Scripts/ParallelQueryBenchmark.md).
+
 ## Writing a provider
 
 ```cpp
@@ -426,6 +521,16 @@ Its module registers `FCustomNavChaosStaticMeshProvider` (backend `Chaos`, prior
 - **Cancellation is cooperative.** It is checked between Recast stages, and once per row of cells while solid tops are marked, because that pass can cover the whole grid; a build cancelled there stops before erosion. No other stage is interrupted once started.
 - **Teardown**: `Deinitialize` cancels jobs, stops the ticker, drops its reference to the completion queue and clears everything. A job that finishes later pushes into a queue only it still references, and the result is freed with the job, even if the subsystem was already garbage collected. Module shutdown stops the build thread and waits for the running job, because it executes this module's code; queued jobs are dropped unrun.
 - The global Recast allocator and logging are not changed. Recast messages go to the build's diagnostics through a per-build `rcContext`.
+
+The table and the rules above describe the world subsystem. Each [`FCustomNavRuntime`](#data-only-runtime) has its own two threads and shares none of it:
+
+| Step | Thread | Touches |
+|---|---|---|
+| Submit, cancel, collect, `GetCurrentMesh` | Any | Request tables behind the runtime's lock; validation happens before it is taken |
+| Snapshot, bake, tile assembly, publication | `CustomNavBuilder` | The submitted chunks and the region's tiles. The lock is only held to take a build and to publish it |
+| Path search | `CustomNavQuery` | One published mesh (read only) and the worker's own query object |
+
+Both workers are created with the runtime and sleep on an event while there is no work. `FCustomNavRuntime::Create` returns `nullptr` when the platform cannot create them, for example with `-nothreading`.
 
 ## Coordinates (snapshot and Recast space)
 
@@ -616,17 +721,44 @@ Close the editor, build the editor target, then run:
 | `CustomNavigation.Tiles.OriginShift` | A world origin shift during a tile job discards it, keeps tile coordinates and rebuilds every tile in the shifted frame, where routes avoid the shifted wall |
 | `CustomNavigation.Tiles.Baseline` | The same scene and edit built as one region and as 2 × 2 tiles: equal route length and area within 10 %; logs build and edit jobs and times, stage times, rebuilt tiles and memory |
 | `CustomNavigation.Tiles.AsyncWorker` | The default executor and ticker bake and publish all four tiles; routes cross both seams |
+| `CustomNavigation.Runtime.WithoutGameThread` | The whole life of a runtime on a background thread while the game thread is blocked: build four tiles, find a route over both seams, rebuild the one tile an obstacle touches, find the route around it, shut down; no worker step runs on the game thread |
+| `CustomNavigation.Runtime.HeldRebuild` | While a bake is held, another region still answers queries, the changed one is `MeshUnavailable`, and a route finished before the change but collected after it is not returned |
+| `CustomNavigation.Runtime.RunningQuery` | A region is rebuilt while a query on it runs: the route of the old revision comes back as `MeshUnavailable`, and a query that was still queued uses the new one |
+| `CustomNavigation.Runtime.Superseded` | An update during a rebuild: the first one ends as `Superseded`, nothing is published in between, the running bake of another tile is kept, and the one mesh equals a build from scratch |
+| `CustomNavigation.Runtime.RunningBakeReplaced` | A change of the tile being baked cuts the bake short and bakes it again |
+| `CustomNavigation.Runtime.FailedTile` | Broken geometry in one tile publishes nothing; the next update names only that tile and also brings the other change of the failed build |
+| `CustomNavigation.Runtime.RemoveRegion` | Removing a region ends its build and queries; a region re-created under the same key does not answer queries of the old one |
+| `CustomNavigation.Runtime.CoordinateFrame` | A region submitted in another frame replaces the old one; updates and queries in the old frame are refused or `MeshUnavailable` |
+| `CustomNavigation.Runtime.PathBurst` | 10,000 queries with nobody collecting: the request limit holds after every one, the rest is `QueueFull`, every handle has one result |
+| `CustomNavigation.Runtime.PathMemory` | The same burst against the waypoint limit, with finished routes left uncollected |
+| `CustomNavigation.Runtime.BuildBurst` | 10,000 submissions for one region against the build limit: the last accepted one is published, the others end as `Superseded` |
+| `CustomNavigation.Runtime.GeometryLimit`, `.RegionLimit` | A submission over the geometry or region limit is refused and accepted once there is room; geometry that can never fit is `InvalidInput` |
+| `CustomNavigation.Runtime.CancelPath` | Queued and running queries end as `Cancelled` before the worker moves on |
+| `CustomNavigation.Runtime.CancelReuse` | While the worker is held, queries are cancelled, collected and submitted again for several rounds: the freed places are accepted at once, the limit still holds, and only the kept queries run, in order |
+| `CustomNavigation.Runtime.CollectMany` | One call for 2,000 handles, finished, unfinished and unknown ones mixed: one result each, and the unfinished ones remain in order |
+| `CustomNavigation.Runtime.ReplacedChunk` | A large chunk is replaced three times by one in another tile next to a large chunk that stays: every mesh equals a build from scratch |
+| `CustomNavigation.Runtime.CancelBuild`, `.CancelQueuedBuild` | A build cancelled during a bake or before it started publishes nothing, and the next update bakes its tiles too |
+| `CustomNavigation.Runtime.ShutdownIdle` | Sleeping workers end; later submissions are `ShutDown`, finished results can still be collected |
+| `CustomNavigation.Runtime.ShutdownSaturated` | Both queues full and both workers busy: every request ends as `Cancelled` before the workers do |
+| `CustomNavigation.Runtime.ShutdownRunningBake` | A shutdown during the last bake of a region cancels it, and nothing is published |
+| `CustomNavigation.Runtime.ShutdownAnytime` | 40 builds shut down after different delays: each has exactly one result |
+| `CustomNavigation.Runtime.Concurrency` | Three threads send 6,000 queries while one of two regions is rebuilt 100 times: one result each, no route older than a mesh seen before, and the other region answers every query |
+| `CustomNavigation.Runtime.Config`, `.InvalidRegion`, `.InvalidUpdate`, `.InvalidPath` | Limits that are not positive and malformed submissions are refused and leave nothing behind |
+| `CustomNavigation.Runtime.NoEffect` | Handles of the other kind and updates that touch no tile |
 | `CustomNavigation.API.*`, `CustomNavigation.Workflow.*` | Raw Recast and Detour smoke tests |
 
 Coordinator tests swap in a manual executor (`SetBuildExecutorForTesting`, `SetAutoScheduleForTesting(false)`), so the test decides exactly when jobs run (`FManualQueue::RunWorkers`) and when results are applied (`ProcessCompletedBuilds`). They also set a fake clock (`SetClockForTesting`) and zero debounce, so scheduling is deterministic. Path tests do the same through `FCustomNavPathTestEnv`, and tile tests through `FCustomNavTileTestEnv`, which counts launched jobs to prove which tiles went through Recast.
 
+Runtime tests use the real workers. `FCustomNavRuntimeTestGate` holds them at a chosen bake or query through `FCustomNavRuntimeConfig::ProbeForTesting`, so a test knows exactly what is running when it submits, cancels or shuts down. `FCustomNavRuntimeTestEnv` only sleeps and polls, without a world or a tick.
+
 ## Limitations and known issues
 
 - **Tiled regions are bounded and local to one region.** A tiled region holds at most 256 tiles and 65536 cm, must be a whole number of tiles and keeps every tile in memory; there is no tile streaming or World Partition integration. Tiles bake one at a time on the shared build thread, and every publication reassembles the whole Detour navmesh on the game thread from cached data. Single-region builds are still limited by `MaxGridCells`.
-- **Path queries search one region.** A route cannot cross from one region into another; inside a tiled region it crosses tile seams. Queries run synchronously on the game thread, all walkable areas cost the same, and there are no off-mesh links.
+- **Path queries search one region.** A route cannot cross from one region into another; inside a tiled region it crosses tile seams. The subsystem's queries run synchronously on the game thread (`FCustomNavRuntime` has its own query thread), all walkable areas cost the same, and there are no off-mesh links.
 - **Geometry only from providers.** The level is not scanned: only registered boxes and static mesh components (and custom providers) contribute; there is no automatic collection of landscape or other collision yet.
 - **Static mesh collision.** Instanced and spline mesh components, tapered capsules and level sets are not supported. The core provider reads only complex collision, which has no inside: register obstacles that stand on a floor through an obstacle-only provider (`Area` = `Null`), whose walls and top block the agent, or enable CustomNavigationChaos for solid simple shapes; a floor enclosed by a closed complex mesh stays as an unreachable island. Static mesh LODs and per-section collision flags are honoured through `GetPhysicsTriMeshData`, but not covered by automation tests (that needs a built test mesh). The providers have been verified in the editor (automation tests, cooked path simulated); a packaged build has not been tested yet.
 - **One build thread for the whole process.** Builds of all worlds (editor, PIE clients) run one after another on `CustomNavBuild`; there is no parallelism across cores yet.
+- **The data-only runtime is not connected to a world.** It has no providers, no drawing and no editor preview, and the subsystem does not run on top of it. It has one build and one query thread per runtime, builds tiled regions only and never publishes a stale mesh.
 - **One build per world at a time.** Under constant changes a region gets a stale mesh about every `MaxLatencySeconds`, not a current one.
 - **Vendored Recast lives in `CustomNavRecast`.** The engine's `Navmesh` module has its own Recast and Detour with the same names, so the vendored copy is wrapped in a namespace to link into one binary in monolithic (Game) builds. Code that calls it directly writes `using namespace CustomNavRecast;` or qualifies the names.
 - Actor rotation is ignored for the debug actor's volume. Only axis-aligned bounds are supported.

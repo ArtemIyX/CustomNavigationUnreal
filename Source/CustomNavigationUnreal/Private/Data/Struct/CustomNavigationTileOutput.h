@@ -6,7 +6,7 @@
 #include "Data/CustomNavigationTypes.h"
 
 /**
- * Result of one tile of a tiled region for one batch, kept on the game thread: staged until its batch publishes, then
+ * Result of one tile of a tiled region for one batch, kept by the region's owner: staged until its batch publishes, then
  * cached so the next publication can reinstall it without baking it again. Immutable once staged.
  */
 struct FCustomNavTileOutput
@@ -22,7 +22,7 @@ struct FCustomNavTileOutput
 	FCustomNavRegionMeshPtr DebugMesh;
 	/** Collection, validation and build diagnostics of the tile. */
 	FCustomNavDiagnostics Diagnostics;
-	/** Game-thread provider collection and snapshot time [ms]. */
+	/** Input collection and snapshot time [ms]. */
 	double CollectMs = 0.0;
 	/** Worker Recast and Detour time [ms]; 0 when no worker ran. */
 	double BakeMs = 0.0;

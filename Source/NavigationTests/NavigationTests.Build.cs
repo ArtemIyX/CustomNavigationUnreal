@@ -5,6 +5,10 @@ public class NavigationTests : ModuleRules
     public NavigationTests(ReadOnlyTargetRules Target) : base(Target)
     {
         PCHUsage = ModuleRules.PCHUsageMode.UseExplicitOrSharedPCHs;
+        if (Target.Platform == UnrealTargetPlatform.Win64 && Target.Type == TargetType.Editor)
+        {
+            PrivateDependencyModuleNames.Add("LiveCoding");
+        }
 
         PublicDependencyModuleNames.AddRange(
             new string[]
@@ -18,6 +22,7 @@ public class NavigationTests : ModuleRules
             {
                 "CoreUObject",
                 "Engine",
+                "Json",
                 "Slate",
                 "SlateCore", 
                 "RecastThirdParty",

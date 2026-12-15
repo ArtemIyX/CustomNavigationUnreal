@@ -4,6 +4,7 @@
 #include "Geometry/CustomNavigationPolygonClipper.h"
 #include "Data/Struct/CustomNavigationSolidVolume.h"
 #include "Build/CustomNavigationSnapshot.h"
+#include "Data/Struct/CustomNavigationCancellation.h"
 
 namespace CustomNavigationClipperPrivate
 {
@@ -49,7 +50,8 @@ FBox FCustomNavSnapshotClipper::ComputeClipBounds(const FBox& RegionBounds, cons
 	return RegionBounds.ExpandBy(FVector(HorizontalMargin, HorizontalMargin, ClipMarginCells * Settings.CellHeight));
 }
 
-bool FCustomNavSnapshotClipper::ToSnapshotVolume(const FCustomNavSolidVolume& Volume, FCustomNavSnapshotVolume& Out) const
+bool FCustomNavSnapshotClipper::ToSnapshotVolume(const FCustomNavSolidVolume& Volume, FCustomNavSnapshotVolume& Out,
+	const FCustomNavCancellation* Cancellation) const
 {
 	using namespace CustomNavigationClipperPrivate;
 	const double MinZ = FMath::Max(Volume.MinZ, ClipBounds.Min.Z);
@@ -62,13 +64,17 @@ bool FCustomNavSnapshotClipper::ToSnapshotVolume(const FCustomNavSolidVolume& Vo
 	Footprint.Reserve(Volume.Footprint.Num());
 	for (const FVector2D& Point : Volume.Footprint)
 	{
+		if (IsCancelled(Cancellation))
+		{
+			return false;
+		}
 		Footprint.Emplace(Point.X, Point.Y, 0.0);
 	}
 	TArray<FVector> Polygon;
 	TArray<FVector> Scratch;
 	Polygon.Reserve(Footprint.Num() + HorizontalClipPlanes);
 	Scratch.Reserve(Footprint.Num() + HorizontalClipPlanes);
-	FCustomNavPolygonClipper::ClipToBoxXY(Footprint, ClipBounds, Polygon, Scratch);
+	FCustomNavPolygonClipper::ClipToBoxXY(Footprint, ClipBounds, Polygon, Scratch, Cancellation);
 	if (Polygon.Num() < MinPolygonPoints)
 	{
 		return false;
@@ -78,6 +84,10 @@ bool FCustomNavSnapshotClipper::ToSnapshotVolume(const FCustomNavSolidVolume& Vo
 	Out.Footprint.Reset(Polygon.Num() * FloatsPerPoint);
 	for (const FVector& Point : Polygon)
 	{
+		if (IsCancelled(Cancellation))
+		{
+			return false;
+		}
 		const FVector3f R = CustomNavigation::WorldToRecast(FVector(Point.X, Point.Y, Origin.Z), Origin);
 		Out.Footprint.Add(R.X);
 		Out.Footprint.Add(0.f);
@@ -86,18 +96,26 @@ bool FCustomNavSnapshotClipper::ToSnapshotVolume(const FCustomNavSolidVolume& Vo
 	Out.MinY = static_cast<float>(MinZ - Origin.Z);
 	Out.MaxY = static_cast<float>(MaxZ - Origin.Z);
 	Out.bSolidTop = Volume.bSolidTop;
-	ConvertPlanes(Volume.Planes, Origin, Out);
-	return true;
+	return ConvertPlanes(Volume.Planes, Origin, Out, Cancellation);
 }
 
-void FCustomNavSnapshotClipper::ConvertPlanes(
-	TConstArrayView<FPlane> Planes, const FVector& Origin, FCustomNavSnapshotVolume& Out)
+bool FCustomNavSnapshotClipper::IsCancelled(const FCustomNavCancellation* Cancellation)
+{
+	return Cancellation != nullptr && Cancellation->IsCancelled();
+}
+
+bool FCustomNavSnapshotClipper::ConvertPlanes(TConstArrayView<FPlane> Planes, const FVector& Origin,
+	FCustomNavSnapshotVolume& Out, const FCustomNavCancellation* Cancellation)
 {
 	using namespace CustomNavigationClipperPrivate;
 	Out.UpperSurfaces.Reset();
 	Out.LowerSurfaces.Reset();
 	for (const FPlane& Plane : Planes)
 	{
+		if (IsCancelled(Cancellation))
+		{
+			return false;
+		}
 		const double NormalZ = Plane.Z;
 		if (FMath::Abs(NormalZ) < MinSurfaceNormalZ)
 		{
@@ -115,6 +133,7 @@ void FCustomNavSnapshotClipper::ConvertPlanes(
 			Out.LowerSurfaces.Add(Surface);
 		}
 	}
+	return true;
 }
 
 void FCustomNavSnapshotClipper::AppendVertex(const FVector& World, FCustomNavBuildSnapshot& Out) const

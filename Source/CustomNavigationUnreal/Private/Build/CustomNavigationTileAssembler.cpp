@@ -1,6 +1,7 @@
 // Created by Stalker7274
 
 #include "Build/CustomNavigationTileAssembler.h"
+#include "Data/Struct/CustomNavigationCancellation.h"
 #include "Data/Struct/CustomNavigationTileAssemblyInput.h"
 #include "Data/Struct/CustomNavigationTileCandidate.h"
 #include "Data/Struct/CustomNavigationTileOutput.h"
@@ -19,10 +20,15 @@ const FName FCustomNavTileAssembler::StageName(TEXT("TileAssembly"));
 const FName FCustomNavTileAssembler::CollectStageName(TEXT("TileCollect"));
 
 FCustomNavRegionMeshPtr FCustomNavTileAssembler::Assemble(
-	const FCustomNavTileAssemblyInput& Input, FCustomNavDiagnostics& Diagnostics)
+	const FCustomNavTileAssemblyInput& Input, FCustomNavDiagnostics& Diagnostics,
+	const FCustomNavCancellation* Cancellation)
 {
 	check(Input.Grid != nullptr);
 	check(Input.Grid->IsValid());
+	if (IsCancelled(Cancellation))
+	{
+		return nullptr;
+	}
 	const double StartSeconds = FPlatformTime::Seconds();
 	TArray<int32, TInlineAllocator<FCustomNavTileGrid::MaxTiles>> TileSizes;
 	TileSizes.Reserve(Input.Tiles.Num());
@@ -45,7 +51,7 @@ FCustomNavRegionMeshPtr FCustomNavTileAssembler::Assemble(
 	{
 		return nullptr;
 	}
-	if (!AddTiles(*NavMesh, Input.Tiles, Diagnostics))
+	if (!AddTiles(*NavMesh, Input.Tiles, Diagnostics, Cancellation) || IsCancelled(Cancellation))
 	{
 		return nullptr;
 	}
@@ -58,12 +64,21 @@ FCustomNavRegionMeshPtr FCustomNavTileAssembler::Assemble(
 	ReserveMesh(Input, *Mesh);
 	for (const FCustomNavTileCandidate& Candidate : Input.Tiles)
 	{
-		if (Candidate.Output->DebugMesh.IsValid())
+		if (IsCancelled(Cancellation))
 		{
-			AppendDebugMesh(*Candidate.Output->DebugMesh, *Mesh);
+			return nullptr;
+		}
+		if (Candidate.Output->DebugMesh.IsValid()
+			&& !AppendDebugMesh(*Candidate.Output->DebugMesh, *Mesh, Cancellation))
+		{
+			return nullptr;
 		}
 		AppendTileInfo(Candidate, *Input.Grid, *Mesh);
 		AppendTimings(Candidate, *Mesh);
+	}
+	if (IsCancelled(Cancellation))
+	{
+		return nullptr;
 	}
 	Mesh->DetourMesh = MakeShared<FCustomNavDetourMesh, ESPMode::ThreadSafe>(
 		MoveTemp(NavMesh), Input.Grid->GetRegionBounds().GetCenter(), DataSize);
@@ -103,11 +118,13 @@ FCustomNavDetourMesh::FNavMeshPtr FCustomNavTileAssembler::InitNavMesh(
 }
 
 bool FCustomNavTileAssembler::AddTiles(
-	dtNavMesh& NavMesh, TConstArrayView<FCustomNavTileCandidate> Tiles, FCustomNavDiagnostics& Diagnostics)
+	dtNavMesh& NavMesh, TConstArrayView<FCustomNavTileCandidate> Tiles, FCustomNavDiagnostics& Diagnostics,
+	const FCustomNavCancellation* Cancellation)
 {
 	for (const FCustomNavTileCandidate& Candidate : Tiles)
 	{
-		if (!Candidate.Output->IsEmpty() && !AddTile(NavMesh, *Candidate.Output, Diagnostics))
+		if (IsCancelled(Cancellation)
+			|| (!Candidate.Output->IsEmpty() && !AddTile(NavMesh, *Candidate.Output, Diagnostics)))
 		{
 			return false;
 		}
@@ -179,7 +196,13 @@ void FCustomNavTileAssembler::ReserveMesh(const FCustomNavTileAssemblyInput& Inp
 	Mesh.Tiles.Reserve(Input.Tiles.Num());
 }
 
-void FCustomNavTileAssembler::AppendDebugMesh(const FCustomNavRegionMesh& Source, FCustomNavRegionMesh& Target)
+bool FCustomNavTileAssembler::IsCancelled(const FCustomNavCancellation* Cancellation)
+{
+	return Cancellation != nullptr && Cancellation->IsCancelled();
+}
+
+bool FCustomNavTileAssembler::AppendDebugMesh(
+	const FCustomNavRegionMesh& Source, FCustomNavRegionMesh& Target, const FCustomNavCancellation* Cancellation)
 {
 	const int32 VertexBase = Target.PolyVertices.Num();
 	const int32 IndexBase = Target.PolyIndices.Num();
@@ -187,11 +210,19 @@ void FCustomNavTileAssembler::AppendDebugMesh(const FCustomNavRegionMesh& Source
 	Target.PolyVertices.Append(Source.PolyVertices);
 	for (const int32 Index : Source.PolyIndices)
 	{
+		if (IsCancelled(Cancellation))
+		{
+			return false;
+		}
 		Target.PolyIndices.Add(VertexBase + Index);
 	}
 	// The first offset of every tile is its 0, already present as the end of the previous tile.
 	for (int32 OffsetIndex = 1; OffsetIndex < Source.PolyOffsets.Num(); ++OffsetIndex)
 	{
+		if (IsCancelled(Cancellation))
+		{
+			return false;
+		}
 		Target.PolyOffsets.Add(IndexBase + Source.PolyOffsets[OffsetIndex]);
 	}
 	Target.PolyAreas.Append(Source.PolyAreas);
@@ -200,22 +231,31 @@ void FCustomNavTileAssembler::AppendDebugMesh(const FCustomNavRegionMesh& Source
 	{
 		Target.MeshBounds += Source.MeshBounds;
 	}
-	AppendDetailMesh(Source, PolyBase, Target);
+	return AppendDetailMesh(Source, PolyBase, Target, Cancellation);
 }
 
-void FCustomNavTileAssembler::AppendDetailMesh(
-	const FCustomNavRegionMesh& Source, const int32 PolyBase, FCustomNavRegionMesh& Target)
+bool FCustomNavTileAssembler::AppendDetailMesh(const FCustomNavRegionMesh& Source, const int32 PolyBase,
+	FCustomNavRegionMesh& Target, const FCustomNavCancellation* Cancellation)
 {
 	const int32 DetailVertexBase = Target.DetailVertices.Num();
 	Target.DetailVertices.Append(Source.DetailVertices);
 	for (const int32 Index : Source.DetailTriangles)
 	{
+		if (IsCancelled(Cancellation))
+		{
+			return false;
+		}
 		Target.DetailTriangles.Add(DetailVertexBase + Index);
 	}
 	for (const int32 PolyIndex : Source.DetailTrianglePolys)
 	{
+		if (IsCancelled(Cancellation))
+		{
+			return false;
+		}
 		Target.DetailTrianglePolys.Add(PolyBase + PolyIndex);
 	}
+	return true;
 }
 
 void FCustomNavTileAssembler::AppendTileInfo(
