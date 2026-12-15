@@ -4,7 +4,6 @@
 #include "Tests/CustomNavigationRuntimeTestEnv.h"
 #include "Tests/CustomNavigationRuntimeTestGate.h"
 #include "Tests/CustomNavigationRuntimeTestScene.h"
-#include "HAL/UnrealMemory.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -59,10 +58,8 @@ bool FCustomNavRuntimeCancelledPathBudgetTest::RunTest(const FString& Parameters
 	const FCustomNavPathSubmission Small = FCustomNavRuntimeTestScene::MakeCrossTilePath(Key, Center);
 	FCustomNavPathSubmission Large = Small;
 	Large.Request.Limits.MaxWaypoints = FCustomNavPathLimits::MaxBufferEntries;
-	const int64 LargeBytes = static_cast<int64>(FMemory::QuantizeSize(
-		static_cast<SIZE_T>(Large.Request.Limits.MaxWaypoints) * sizeof(FVector), alignof(FVector)));
-	const int64 SmallBytes = static_cast<int64>(FMemory::QuantizeSize(
-		static_cast<SIZE_T>(Small.Request.Limits.MaxWaypoints) * sizeof(FVector), alignof(FVector)));
+	const int64 LargeBytes = FCustomNavRuntimeConfig::EstimatePathResultBytes(Large.Request.Limits.MaxWaypoints);
+	const int64 SmallBytes = FCustomNavRuntimeConfig::EstimatePathResultBytes(Small.Request.Limits.MaxWaypoints);
 	FCustomNavRuntimeConfig Config;
 	Config.MaxPathResultBytes = LargeBytes + SmallBytes;
 	FCustomNavRuntimeTestEnv Env(*this);

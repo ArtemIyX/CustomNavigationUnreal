@@ -109,4 +109,42 @@ bool FCustomNavRuntimeCancelReuseTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavRuntimeCollectDuplicateTest, "CustomNavigation.Runtime.CollectDuplicate", FCustomNavRuntimeTestEnv::Flags)
+
+bool FCustomNavRuntimeCollectDuplicateTest::RunTest(const FString& Parameters)
+{
+	FCustomNavRuntimeTestEnv Env(*this);
+	if (!Env.Init())
+	{
+		return false;
+	}
+	FCustomNavRuntime& Runtime = Env.GetRuntime();
+	FCustomNavRuntimeTestGate& Gate = Env.GetGate();
+	Gate.HoldQueries();
+	const FCustomNavPathSubmission Path = FCustomNavRuntimeTestScene::MakeCrossTilePath(
+		FCustomNavRegionKey(TEXT("CollectDuplicate")), FVector::ZeroVector);
+	const FCustomNavRequestHandle Handle = Env.TestAccepted(TEXT("Query"), Runtime.SubmitPath(Path));
+	if (!TestTrue(TEXT("Query is held"), Gate.WaitForHeldQuery()))
+	{
+		return false;
+	}
+
+	constexpr int32 HandleSlots = 512;
+	TArray<FCustomNavRequestHandle> Pending;
+	Pending.SetNum(HandleSlots);
+	Pending[0] = Handle;
+	Pending.Last() = Handle;
+	Gate.CancelOnNextCollectionBlock(Runtime, Handle);
+	TArray<FCustomNavPathCompletion> Results;
+	Runtime.CollectPaths(Pending, Results);
+	TestTrue(TEXT("A collected handle cannot also remain pending"), Pending.IsEmpty());
+	if (TestEqual(TEXT("One completion"), Results.Num(), 1))
+	{
+		Env.TestCancelled(TEXT("Cancelled between blocks"), Results[0].Result);
+	}
+	Gate.ReleaseQueries();
+	return true;
+}
+
 #endif

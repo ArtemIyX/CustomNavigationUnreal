@@ -37,9 +37,9 @@ void FCustomNavWorkerThread::Join()
 	}
 }
 
-bool FCustomNavWorkerThread::IsCurrentThread() const
+bool FCustomNavWorkerThread::IsNavigationWorkerThread()
 {
-	return FCustomNavWorkerThread::CurrentWorker == this;
+	return FCustomNavWorkerThread::CurrentWorker != nullptr;
 }
 
 uint32 FCustomNavWorkerThread::Run()

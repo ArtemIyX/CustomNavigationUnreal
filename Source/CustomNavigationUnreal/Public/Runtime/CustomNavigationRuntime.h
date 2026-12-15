@@ -91,10 +91,13 @@ public:
 	/** The published mesh of a region, or nullptr while it has no current one. */
 	[[nodiscard]] FCustomNavRegionMeshPtr GetCurrentMesh(const FCustomNavRegionKey& Key) const;
 	[[nodiscard]] FCustomNavRuntimeStats GetStats() const;
+#if WITH_DEV_AUTOMATION_TESTS
+	[[nodiscard]] bool IsPathFinishedForTesting(const FCustomNavRequestHandle& Handle) const;
+#endif
 
 	/**
 	 * Ends every unfinished request as Cancelled, removes the regions and asks both workers to stop. A running bake or
-	 * search is cut short or finishes unpublished. Calls from outside the workers also wait for both workers to end.
+	 * search is cut short or finishes unpublished. Calls from outside navigation worker threads also wait for both workers to end.
 	 * Results can still be collected afterwards; submissions yield ShutDown.
 	 */
 	void Shutdown();

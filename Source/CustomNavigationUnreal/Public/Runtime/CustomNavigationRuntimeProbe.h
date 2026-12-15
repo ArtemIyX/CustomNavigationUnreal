@@ -27,4 +27,11 @@ public:
 	 * shutdown from another thread waits for this call to return.
 	 */
 	virtual void OnQueryStarting(const FCustomNavRequestHandle& Handle) = 0;
+
+#if WITH_DEV_AUTOMATION_TESTS
+	/** Runs on the submitting thread, after grid capture and before admission. */
+	virtual void OnUpdateGridCaptured() {}
+	/** Runs after a collection block releases the lock. */
+	virtual void OnCollectionBlockFinished() {}
+#endif
 };

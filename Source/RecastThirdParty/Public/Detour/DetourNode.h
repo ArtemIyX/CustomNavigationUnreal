@@ -55,6 +55,7 @@ class RECASTTHIRDPARTY_API dtNodePool
 public:
 	dtNodePool(int maxNodes, int hashSize);
 	~dtNodePool();
+	bool isValid() const { return m_nodes && m_first && m_next; }
 	void clear();
 
 	// Get a dtNode by ref and extra state information. If there is none then - allocate
@@ -114,6 +115,7 @@ class RECASTTHIRDPARTY_API dtNodeQueue
 public:
 	dtNodeQueue(int n);
 	~dtNodeQueue();
+	bool isValid() const { return m_heap != 0; }
 	
 	inline void clear() { m_size = 0; }
 	

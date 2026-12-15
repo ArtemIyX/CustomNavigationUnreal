@@ -21,16 +21,18 @@ public:
 
 private:
 	static constexpr double TimeoutSeconds = 180.0;
-	static constexpr uint8 PassedExitCode = 100;
-	static constexpr uint8 FailedExitCode = 101;
+	static constexpr const TCHAR* PassedResult = TEXT("Passed");
+	static constexpr const TCHAR* FailedResult = TEXT("Failed");
 
 	[[nodiscard]] bool Launch();
 	static void AppendPluginOverrides(FString& Arguments);
+	[[nodiscard]] static FString GetModuleFingerprint();
 	void StopProcess();
 
 	FAutomationTestBase& Test;
 	FProcHandle Process;
 	FString LogPath;
+	FString ResultPath;
 	double Deadline = 0.0;
 };
 

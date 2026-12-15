@@ -5,6 +5,10 @@
 #include "Runtime/CustomNavigationRuntime.h"
 #include "Misc/ScopeLock.h"
 
+THIRD_PARTY_INCLUDES_START
+#include "Detour/DetourAlloc.h"
+THIRD_PARTY_INCLUDES_END
+
 #if WITH_DEV_AUTOMATION_TESTS
 
 void FCustomNavRuntimeTestGate::HoldBake(const FCustomNavRegionKey& Key, const FIntPoint& Coord)
@@ -50,6 +54,64 @@ void FCustomNavRuntimeTestGate::StopRuntimeOnNextQuery(FCustomNavRuntime& Runtim
 	const FScopeLock ScopeLock(&Lock);
 	RuntimeToStopOnQuery = &Runtime;
 	QueryShutdownReturned->Reset();
+}
+
+void FCustomNavRuntimeTestGate::FailDetourAllocationOnNextQuery(const int32 NumAllocationsBeforeFailure)
+{
+	const FScopeLock ScopeLock(&Lock);
+	AllocationsBeforeQueryFailure = NumAllocationsBeforeFailure;
+}
+
+void FCustomNavRuntimeTestGate::ReplaceRegionOnNextGridCapture(
+	FCustomNavRuntime& Runtime, const FCustomNavRegionBuildRequest& Replacement)
+{
+	const FScopeLock ScopeLock(&Lock);
+	RuntimeToReplaceOnUpdate = &Runtime;
+	ReplacementRequest = Replacement;
+	ReplacementHandle = FCustomNavRequestHandle();
+}
+
+void FCustomNavRuntimeTestGate::OnUpdateGridCaptured()
+{
+	FCustomNavRuntime* Runtime = nullptr;
+	FCustomNavRegionBuildRequest Request;
+	{
+		const FScopeLock ScopeLock(&Lock);
+		Runtime = RuntimeToReplaceOnUpdate;
+		if (Runtime == nullptr)
+		{
+			return;
+		}
+		RuntimeToReplaceOnUpdate = nullptr;
+		Request = MoveTemp(ReplacementRequest);
+	}
+	ReplacementHandle = Runtime->SubmitRegion(Request).Handle;
+}
+
+void FCustomNavRuntimeTestGate::CancelOnNextCollectionBlock(
+	FCustomNavRuntime& Runtime, const FCustomNavRequestHandle& Handle)
+{
+	const FScopeLock ScopeLock(&Lock);
+	RuntimeToCancelOnCollect = &Runtime;
+	HandleToCancelOnCollect = Handle;
+}
+
+void FCustomNavRuntimeTestGate::OnCollectionBlockFinished()
+{
+	FCustomNavRuntime* Runtime = nullptr;
+	FCustomNavRequestHandle Handle;
+	{
+		const FScopeLock ScopeLock(&Lock);
+		Runtime = RuntimeToCancelOnCollect;
+		if (Runtime == nullptr)
+		{
+			return;
+		}
+		RuntimeToCancelOnCollect = nullptr;
+		Handle = HandleToCancelOnCollect;
+	}
+	const bool bWasCancelled = Runtime->Cancel(Handle);
+	ensure(bWasCancelled);
 }
 
 bool FCustomNavRuntimeTestGate::WaitForHeldBake()
@@ -103,7 +165,8 @@ void FCustomNavRuntimeTestGate::OnQueryStarting(const FCustomNavRequestHandle& H
 {
 	RecordThread();
 	FCustomNavRuntime* Runtime = nullptr;
-	if (RecordQuery(Handle, Runtime))
+	int32 NumAllocationsBeforeFailure = INDEX_NONE;
+	if (RecordQuery(Handle, Runtime, NumAllocationsBeforeFailure))
 	{
 		QueryHeld->Trigger();
 		QueryReleased->Wait();
@@ -113,6 +176,7 @@ void FCustomNavRuntimeTestGate::OnQueryStarting(const FCustomNavRequestHandle& H
 		Runtime->Shutdown();
 		QueryShutdownReturned->Trigger();
 	}
+	CustomNavRecast::dtFailAllocationAfterForTesting(NumAllocationsBeforeFailure);
 }
 
 bool FCustomNavRuntimeTestGate::RecordBake(const FCustomNavBuildToken& Token)
@@ -122,12 +186,15 @@ bool FCustomNavRuntimeTestGate::RecordBake(const FCustomNavBuildToken& Token)
 	return Token.Key == HeldKey && Token.TileCoord == HeldCoord;
 }
 
-bool FCustomNavRuntimeTestGate::RecordQuery(const FCustomNavRequestHandle& Handle, FCustomNavRuntime*& OutRuntimeToStop)
+bool FCustomNavRuntimeTestGate::RecordQuery(
+	const FCustomNavRequestHandle& Handle, FCustomNavRuntime*& OutRuntimeToStop, int32& OutAllocationsBeforeFailure)
 {
 	const FScopeLock ScopeLock(&Lock);
 	Queries.Add(Handle);
 	OutRuntimeToStop = RuntimeToStopOnQuery;
 	RuntimeToStopOnQuery = nullptr;
+	OutAllocationsBeforeFailure = AllocationsBeforeQueryFailure;
+	AllocationsBeforeQueryFailure = INDEX_NONE;
 	return bIsHoldingQueries != 0;
 }
 

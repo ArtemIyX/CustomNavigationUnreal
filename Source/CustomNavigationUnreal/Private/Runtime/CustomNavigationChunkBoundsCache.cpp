@@ -4,13 +4,13 @@
 #include "Build/CustomNavigationTileGrid.h"
 #include "Data/Struct/CustomNavigationCancellation.h"
 #include "Runtime/CustomNavigationChunkBounds.h"
+#include "Runtime/CustomNavigationChunkSourceIndex.h"
 
 bool FCustomNavChunkBoundsCache::Update(const TArray<FCustomNavGeometryChunkPtr>& Chunks,
-	const FCustomNavTileGrid& Grid, const FCustomNavCancellation& Cancellation)
+	const FCustomNavTileGrid& Grid, const FCustomNavCancellation& Cancellation, FCustomNavChunkSourceIndex& OutIndex)
 {
-	TArray<TArray<int32>> NewBuckets;
-	NewBuckets.SetNum(Grid.NumTiles());
-	TArray<FWideChunk> NewWideChunks;
+	FCustomNavChunkSourceIndex NewIndex;
+	NewIndex.Buckets.SetNum(Grid.NumTiles());
 	FEntryMap NewEntries;
 	NewEntries.Reserve(FMath::Min(Entries.Num(), Chunks.Num()));
 	TArray<FIntPoint> Overlaps;
@@ -32,34 +32,33 @@ bool FCustomNavChunkBoundsCache::Update(const TArray<FCustomNavGeometryChunkPtr>
 		Grid.FindTilesWithClippedGeometry(Bounds, Overlaps);
 		if (Overlaps.Num() > MaxBucketsPerChunk)
 		{
-			NewWideChunks.Emplace(Index, Bounds);
+			NewIndex.WideChunks.Emplace(Index, Bounds);
 			continue;
 		}
 		for (const FIntPoint& Coord : Overlaps)
 		{
-			NewBuckets[Grid.GetTileIndex(Coord)].Add(Index);
+			NewIndex.Buckets[Grid.GetTileIndex(Coord)].Add(Index);
 		}
 	}
 	if (Cancellation.IsCancelled())
 	{
 		return false;
 	}
-	Buckets = MoveTemp(NewBuckets);
-	WideChunks = MoveTemp(NewWideChunks);
+	OutIndex = MoveTemp(NewIndex);
 	Entries = MoveTemp(NewEntries);
 	return true;
 }
 
 TArray<const FCustomNavGeometryChunk*> FCustomNavChunkBoundsCache::FindSources(
 	const TArray<FCustomNavGeometryChunkPtr>& Chunks, const FCustomNavTileGrid& Grid, const FIntPoint& Coord,
-	const FCustomNavCancellation& Cancellation) const
+	const FCustomNavCancellation& Cancellation, const FCustomNavChunkSourceIndex& SourceIndex)
 {
-	const TArray<int32>& Bucket = Buckets[Grid.GetTileIndex(Coord)];
+	const TArray<int32>& Bucket = SourceIndex.Buckets[Grid.GetTileIndex(Coord)];
 	const FBox ClipBounds = Grid.GetClipBounds(Coord);
 	TArray<const FCustomNavGeometryChunk*> Sources;
 	Sources.Reserve(Bucket.Num());
 	int32 NextLocal = 0;
-	for (const FWideChunk& Wide : WideChunks)
+	for (const FCustomNavChunkSourceIndex::FWideChunk& Wide : SourceIndex.WideChunks)
 	{
 		if (Cancellation.IsCancelled())
 		{

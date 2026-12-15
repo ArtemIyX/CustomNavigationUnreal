@@ -8,6 +8,7 @@
 #include "Tests/CustomNavigationRuntimeTestScene.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/AutomationTest.h"
+#include "HAL/PlatformTime.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -19,8 +20,11 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FCustomNavRuntimeShutdownIdleTest::RunTest(const FString& Parameters)
 {
-	/** Long enough for a worker without work to fall asleep. */
-	constexpr float SettleSeconds = 0.05f;
+	if (!FCustomNavRuntimeTestProcess::IsChild(*this))
+	{
+		return FCustomNavRuntimeTestProcess::Start(*this);
+	}
+
 	const FVector Center(0.0, 0.0, 0.0);
 	const FCustomNavRegionKey Key(TEXT("ShutdownIdle"));
 	const FCustomNavRegionBuildRequest Region = FCustomNavRuntimeTestScene::MakeFloorRegion(Key, Center);
@@ -32,11 +36,20 @@ bool FCustomNavRuntimeShutdownIdleTest::RunTest(const FString& Parameters)
 	FCustomNavRuntimeTestEnv Env(*this);
 	if (!Env.Init() || !Env.BuildRegion(Region).IsValid())
 	{
-		return false;
+		return FCustomNavRuntimeTestProcess::FinishChild(*this, false);
 	}
 	FCustomNavRuntime& Runtime = Env.GetRuntime();
 	const FCustomNavRequestHandle Finished = Env.TestAccepted(TEXT("Finished query"), Runtime.SubmitPath(Path));
-	FPlatformProcess::Sleep(SettleSeconds);
+	constexpr double FinishTimeoutSeconds = 30.0;
+	const double Deadline = FPlatformTime::Seconds() + FinishTimeoutSeconds;
+	while (!Runtime.IsPathFinishedForTesting(Finished) && FPlatformTime::Seconds() < Deadline)
+	{
+		FPlatformProcess::SleepNoStats(0.001f);
+	}
+	if (!TestTrue(TEXT("The query finished before shutdown"), Runtime.IsPathFinishedForTesting(Finished)))
+	{
+		return FCustomNavRuntimeTestProcess::FinishChild(*this, false);
+	}
 	Runtime.Shutdown();
 
 	// The region ended with the runtime, so its route is not current any more.
@@ -51,7 +64,7 @@ bool FCustomNavRuntimeShutdownIdleTest::RunTest(const FString& Parameters)
 	Env.TestRefused(TEXT("Path after the shutdown"), Runtime.SubmitPath(Path), ECustomNavSubmitStatus::ShutDown);
 	Env.TestNothingHeld(TEXT("After the shutdown"));
 	Runtime.Shutdown();
-	return true;
+	return FCustomNavRuntimeTestProcess::FinishChild(*this, true);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -62,6 +75,10 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCustomNavRuntimeShutdownSaturatedTest, "Custom
 
 bool FCustomNavRuntimeShutdownSaturatedTest::RunTest(const FString& Parameters)
 {
+	if (!FCustomNavRuntimeTestProcess::IsChild(*this))
+	{
+		return FCustomNavRuntimeTestProcess::Start(*this);
+	}
 	const FVector Center(0.0, 0.0, 0.0);
 	const FCustomNavRegionKey Key(TEXT("Published"));
 	const FCustomNavPathSubmission Path = FCustomNavRuntimeTestScene::MakeCrossTilePath(Key, Center);
@@ -71,7 +88,7 @@ bool FCustomNavRuntimeShutdownSaturatedTest::RunTest(const FString& Parameters)
 	FCustomNavRuntimeTestEnv Env(*this);
 	if (!Env.Init(Config) || !Env.BuildRegion(FCustomNavRuntimeTestScene::MakeFloorRegion(Key, Center)).IsValid())
 	{
-		return false;
+		return FCustomNavRuntimeTestProcess::FinishChild(*this, false);
 	}
 	FCustomNavRuntime& Runtime = Env.GetRuntime();
 	Env.GetGate().HoldQueries();
@@ -117,7 +134,7 @@ bool FCustomNavRuntimeShutdownSaturatedTest::RunTest(const FString& Parameters)
 		FCustomNavTileTestEnv::NumTiles + 1);
 	TestEqual(TEXT("No region is left"), Runtime.GetStats().NumRegions, 0);
 	Env.TestNothingHeld(TEXT("After the shutdown"));
-	return true;
+	return FCustomNavRuntimeTestProcess::FinishChild(*this, true);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -177,6 +194,10 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FCustomNavRuntimeShutdownAnytimeTest::RunTest(const FString& Parameters)
 {
+	if (!FCustomNavRuntimeTestProcess::IsChild(*this))
+	{
+		return FCustomNavRuntimeTestProcess::Start(*this);
+	}
 	constexpr int32 NumRounds = 40;
 	/** The delays of the rounds spread over the few milliseconds the build takes. */
 	constexpr float DelayStepSeconds = 0.00025f;
@@ -189,7 +210,7 @@ bool FCustomNavRuntimeShutdownAnytimeTest::RunTest(const FString& Parameters)
 		FCustomNavRuntimeTestEnv Env(*this);
 		if (!Env.Init())
 		{
-			return false;
+			return FCustomNavRuntimeTestProcess::FinishChild(*this, false);
 		}
 		const FCustomNavRequestHandle Build = Env.TestAccepted(TEXT("Build"), Env.GetRuntime().SubmitRegion(Region));
 		FPlatformProcess::Sleep(Round * DelayStepSeconds);
@@ -201,7 +222,7 @@ bool FCustomNavRuntimeShutdownAnytimeTest::RunTest(const FString& Parameters)
 		NumCancelled += Status == ECustomNavBuildStatus::Cancelled ? 1 : 0;
 	}
 	AddInfo(FString::Printf(TEXT("%d of %d builds were cancelled"), NumCancelled, NumRounds));
-	return true;
+	return FCustomNavRuntimeTestProcess::FinishChild(*this, true);
 }
 
 #endif

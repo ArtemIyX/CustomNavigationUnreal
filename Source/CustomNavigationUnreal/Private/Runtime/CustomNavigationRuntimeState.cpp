@@ -12,6 +12,9 @@ FCustomNavRuntimeState::FCustomNavRuntimeState(const FCustomNavRuntimeConfig& Co
 	, Paths(Config)
 	, GeometryBudget(MakeShared<FCustomNavMemoryBudget, ESPMode::ThreadSafe>(Config.MaxGeometryBytes))
 	, MaxRegions(Config.MaxRegions)
+#if WITH_DEV_AUTOMATION_TESTS
+	, ProbeForTesting(Config.ProbeForTesting)
+#endif
 {
 }
 

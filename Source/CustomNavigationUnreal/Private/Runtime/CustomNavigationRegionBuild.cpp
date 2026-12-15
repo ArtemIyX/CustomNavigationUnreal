@@ -30,7 +30,8 @@ bool FCustomNavRegionBuild::Absorb(const FCustomNavBuildTurn& Turn)
 		return true;
 	}
 	check(Turn.Geometry.IsValid());
-	return ChunkBounds.Update(Turn.Geometry->GetChunks(), Tiles.GetGrid(), *Turn.PreparationCancellation);
+	return ChunkBounds.Update(
+		Turn.Geometry->GetChunks(), Tiles.GetGrid(), *Turn.PreparationCancellation, Turn.Geometry->GetSourceIndex());
 }
 
 bool FCustomNavRegionBuild::FindNextTile(FIntPoint& OutCoord) const
@@ -61,8 +62,8 @@ FCustomNavTileOutputPtr FCustomNavRegionBuild::BakeTile(
 	const uint64 StartCycles = FPlatformTime::Cycles64();
 	const FCustomNavTileGrid& Grid = Tiles.GetGrid();
 	FCustomNavBuildSnapshot Snapshot;
-	const TArray<const FCustomNavGeometryChunk*> Sources =
-		ChunkBounds.FindSources(Turn.Geometry->GetChunks(), Grid, Coord, Cancellation);
+	const TArray<const FCustomNavGeometryChunk*> Sources = FCustomNavChunkBoundsCache::FindSources(
+		Turn.Geometry->GetChunks(), Grid, Coord, Cancellation, Turn.Geometry->GetSourceIndex());
 	Output->Status = CustomNavigation::BuildSnapshotFromSources(MakeToken(Turn, Coord), Grid.MakeSnapshotFrame(Coord),
 		Turn.Request.Settings, Sources, Snapshot, Output->Diagnostics, &Cancellation);
 	Output->CollectMs = FPlatformTime::ToMilliseconds64(FPlatformTime::Cycles64() - StartCycles);

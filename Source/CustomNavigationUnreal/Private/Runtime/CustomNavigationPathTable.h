@@ -22,8 +22,6 @@ public:
 
 	explicit FCustomNavPathTable(const FCustomNavRuntimeConfig& Config);
 
-	/** Largest waypoint memory a query with this limit can return. */
-	[[nodiscard]] static FByteCount ComputeMaxResultBytes(int32 MaxWaypoints);
 	/** False when the query could not be accepted even with nothing else outstanding. */
 	[[nodiscard]] bool CanEverFit(const FCustomNavPathRequest& Request) const;
 	/** Queues a query with room for its largest result. Returns false, changing nothing, when a limit is reached. */
@@ -40,8 +38,8 @@ public:
 	[[nodiscard]] bool Cancel(FRequestId Id);
 	void CancelAll();
 	[[nodiscard]] const FCustomNavPathRecord* Find(FRequestId Id) const { return Records.Find(Id); }
-	/** Removes a finished query and frees its share of the limits. */
-	[[nodiscard]] FCustomNavPathResult Take(FRequestId Id);
+	/** Removes a finished query and transfers its waypoint charge to the collector. */
+	[[nodiscard]] FCustomNavPathResult Take(FRequestId Id, FByteCount& OutReservedBytes);
 
 	[[nodiscard]] int32 Num() const { return Records.Num(); }
 	[[nodiscard]] FByteCount GetReservedBytes() const { return ResultBytes.GetReserved(); }

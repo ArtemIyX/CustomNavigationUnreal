@@ -41,8 +41,33 @@ void dtAllocSetCustom(dtAllocFunc *allocFunc, dtFreeFunc *freeFunc)
 	sFreeFunc = freeFunc ? freeFunc : dtFreeDefault;
 }
 
+#if WITH_DEV_AUTOMATION_TESTS
+static int& allocationFailureCountdown()
+{
+	static thread_local int remaining = -1;
+	return remaining;
+}
+
+void dtFailAllocationAfterForTesting(const int remaining)
+{
+	allocationFailureCountdown() = remaining;
+}
+#endif
+
 void* dtAlloc(size_t size, dtAllocHint hint)
 {
+#if WITH_DEV_AUTOMATION_TESTS
+	int& remaining = allocationFailureCountdown();
+	if (remaining >= 0)
+	{
+		const bool shouldFail = remaining == 0;
+		--remaining;
+		if (shouldFail)
+		{
+			return nullptr;
+		}
+	}
+#endif
 	return sAllocFunc(size, hint);
 }
 

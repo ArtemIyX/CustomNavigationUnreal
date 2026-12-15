@@ -2,8 +2,18 @@
 
 #include "Data/Struct/CustomNavigationPathCompletion.h"
 #include "Data/Struct/CustomNavigationPathJob.h"
+#include "Runtime/CustomNavigationRuntimeProbe.h"
 #include "Runtime/CustomNavigationRuntimeState.h"
 #include "Misc/ScopeLock.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+bool FCustomNavRuntimeState::IsPathFinishedForTesting(const FCustomNavRequestHandle& Handle) const
+{
+	const FScopeLock ScopeLock(&Lock);
+	const FCustomNavPathRecord* const Record = Paths.Find(Handle.Id);
+	return Record != nullptr && Record->bIsFinished;
+}
+#endif
 
 bool FCustomNavRuntimeState::BeginPath(FCustomNavPathJob& OutJob)
 {
@@ -45,17 +55,43 @@ void FCustomNavRuntimeState::CollectPaths(
 	TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavPathCompletion>& OutCompletions)
 {
 	int32 NumPending = 0;
-	for (int32 First = 0; First < InOutHandles.Num(); First += CollectBlockSize)
+	TArray<FCustomNavPathCompletion> Block;
+	Block.Reserve(FMath::Min(CollectBlockSize, InOutHandles.Num()));
+	TSet<FRequestId> CollectedIds;
+	for (int32 First = 0; First < InOutHandles.Num();)
 	{
-		CollectPathBlock(First, InOutHandles, NumPending, OutCompletions);
+		const FByteCount ReservedBytes = CollectPathBlock(First, InOutHandles, NumPending, Block);
+#if WITH_DEV_AUTOMATION_TESTS
+		if (ProbeForTesting.IsValid())
+		{
+			ProbeForTesting->OnCollectionBlockFinished();
+		}
+#endif
+		for (FCustomNavPathCompletion& Completion : Block)
+		{
+			if (Completion.Result.Status == ECustomNavPathStatus::MeshUnavailable)
+			{
+				Completion.Result.Waypoints.Empty();
+			}
+			if (NumPending > 0)
+			{
+				CollectedIds.Add(Completion.Handle.Id);
+			}
+			OutCompletions.Add(MoveTemp(Completion));
+		}
+		Block.Reset();
+		Paths.ReleaseDrainedBytes(ReservedBytes);
+		First += FMath::Min(CollectBlockSize, InOutHandles.Num() - First);
 	}
-	InOutHandles.SetNum(NumPending, EAllowShrinking::No);
+	FinalizeCollectedHandles(InOutHandles, NumPending, CollectedIds);
 }
 
-void FCustomNavRuntimeState::CollectPathBlock(const int32 First, TArray<FCustomNavRequestHandle>& InOutHandles,
-	int32& InOutNumPending, TArray<FCustomNavPathCompletion>& OutCompletions)
+FCustomNavRuntimeState::FByteCount FCustomNavRuntimeState::CollectPathBlock(const int32 First,
+	TArray<FCustomNavRequestHandle>& InOutHandles, int32& InOutNumPending,
+	TArray<FCustomNavPathCompletion>& OutCompletions)
 {
 	const int32 End = First + FMath::Min(CollectBlockSize, InOutHandles.Num() - First);
+	FByteCount ReservedBytes = 0;
 	const FScopeLock ScopeLock(&Lock);
 	for (int32 Index = First; Index < End; ++Index)
 	{
@@ -67,27 +103,31 @@ void FCustomNavRuntimeState::CollectPathBlock(const int32 First, TArray<FCustomN
 		}
 		if (Record->bIsFinished)
 		{
-			OutCompletions.Add(TakePath(Handle));
+			FByteCount ResultBytes = 0;
+			OutCompletions.Add(TakePath(Handle, ResultBytes));
+			ReservedBytes += ResultBytes;
 			continue;
 		}
 		InOutHandles[InOutNumPending] = Handle;
 		++InOutNumPending;
 	}
+	return ReservedBytes;
 }
 
-FCustomNavPathCompletion FCustomNavRuntimeState::TakePath(const FCustomNavRequestHandle& Handle)
+FCustomNavPathCompletion FCustomNavRuntimeState::TakePath(
+	const FCustomNavRequestHandle& Handle, FByteCount& OutReservedBytes)
 {
 	const FCustomNavPathRecord* const Record = Paths.Find(Handle.Id);
 	const FCustomNavRegionKey Key = Record->Request.Key;
 	const FInstanceId InstanceId = Record->RegionInstanceId;
 	FCustomNavPathCompletion Completion;
 	Completion.Handle = Handle;
-	Completion.Result = Paths.Take(Handle.Id);
+	Completion.Result = Paths.Take(Handle.Id, OutReservedBytes);
 	// Freshness is checked with extraction under this block's lock.
 	const FRevision Revision = Completion.Result.Revision;
 	if (Revision != 0 && !IsCurrent(Key, InstanceId, Revision))
 	{
-		Completion.Result = FCustomNavPathResult();
+		Completion.Result.Revision = 0;
 		Completion.Result.Status = ECustomNavPathStatus::MeshUnavailable;
 	}
 	return Completion;

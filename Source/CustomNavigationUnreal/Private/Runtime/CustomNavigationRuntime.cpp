@@ -90,12 +90,19 @@ FCustomNavRuntimeStats FCustomNavRuntime::GetStats() const
 	return State->GetStats();
 }
 
+#if WITH_DEV_AUTOMATION_TESTS
+bool FCustomNavRuntime::IsPathFinishedForTesting(const FCustomNavRequestHandle& Handle) const
+{
+	return State->IsPathFinishedForTesting(Handle);
+}
+#endif
+
 void FCustomNavRuntime::Shutdown()
 {
 	State->Close();
 	BuildThread->Stop();
 	QueryThread->Stop();
-	if (BuildThread->IsCurrentThread() || QueryThread->IsCurrentThread())
+	if (FCustomNavWorkerThread::IsNavigationWorkerThread())
 	{
 		return;
 	}

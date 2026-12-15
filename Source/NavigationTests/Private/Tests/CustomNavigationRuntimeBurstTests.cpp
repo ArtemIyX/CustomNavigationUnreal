@@ -5,6 +5,8 @@
 #include "Tests/CustomNavigationRuntimeTestGate.h"
 #include "Tests/CustomNavigationRuntimeTestScene.h"
 #include "Misc/AutomationTest.h"
+#include "HAL/PlatformTime.h"
+#include "HAL/UnrealMemory.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -175,6 +177,54 @@ bool FCustomNavRuntimeCollectBuildBlocksTest::RunTest(const FString& Parameters)
 	Env.TestBuild(
 		TEXT("Second build"), Env.WaitForBuild(TEXT("Second build"), Second), ECustomNavBuildStatus::Success, true);
 	Env.TestNothingHeld(TEXT("Both completions were collected"));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavRuntimeWaypointBlockTest, "CustomNavigation.Runtime.WaypointBlock", FCustomNavRuntimeTestEnv::Flags)
+
+bool FCustomNavRuntimeWaypointBlockTest::RunTest(const FString& Parameters)
+{
+	const FCustomNavRegionKey Key(TEXT("WaypointBlock"));
+	const FVector Center = FVector::ZeroVector;
+	FCustomNavRuntimeConfig Config;
+	Config.MaxPathResultBytes = FCustomNavRuntimeConfig::EstimatePathResultBytes(1);
+	FCustomNavRuntimeTestEnv Env(*this);
+	if (!Env.Init(Config) || !Env.BuildRegion(FCustomNavRuntimeTestScene::MakeFloorRegion(Key, Center)).IsValid())
+	{
+		return false;
+	}
+
+	FCustomNavPathSubmission Path = FCustomNavRuntimeTestScene::MakeCrossTilePath(Key, Center);
+	Path.Request.Goal = Path.Request.Start;
+	Path.Request.Limits.MaxWaypoints = 1;
+	FCustomNavRuntime& Runtime = Env.GetRuntime();
+	const FCustomNavRequestHandle Handle = Env.TestAccepted(TEXT("One waypoint"), Runtime.SubmitPath(Path));
+	constexpr double FinishTimeoutSeconds = 30.0;
+	constexpr float PollSeconds = 0.001f;
+	const double Deadline = FPlatformTime::Seconds() + FinishTimeoutSeconds;
+	while (!Runtime.IsPathFinishedForTesting(Handle) && FPlatformTime::Seconds() < Deadline)
+	{
+		FPlatformProcess::SleepNoStats(PollSeconds);
+	}
+	if (!TestTrue(TEXT("One-waypoint query completed"), Runtime.IsPathFinishedForTesting(Handle)))
+	{
+		return false;
+	}
+
+	TArray<FVector> Sample;
+	Sample.Reserve(1);
+	const SIZE_T AllocatorBytes = FMemory::GetAllocSize(Sample.GetData());
+	const int64 AllocatedBytes = AllocatorBytes != 0 ? static_cast<int64>(AllocatorBytes)
+													 : FCustomNavRuntimeConfig::EstimatePathResultBytes(Sample.Max());
+	TestEqual(
+		TEXT("The finished route still owns the allocator block"), Runtime.GetStats().PathResultBytes, AllocatedBytes);
+	Env.TestRefused(
+		TEXT("A second waypoint block cannot fit"), Runtime.SubmitPath(Path), ECustomNavSubmitStatus::QueueFull);
+	const FCustomNavPathResult Result = Env.WaitForPath(TEXT("One waypoint"), Handle);
+	TestEqual(TEXT("Route status"), Result.Status, ECustomNavPathStatus::Complete);
+	TestEqual(TEXT("Route has one waypoint"), Result.Waypoints.Num(), 1);
+	Env.TestNothingHeld(TEXT("Waypoint storage transferred to the caller"));
 	return true;
 }
 

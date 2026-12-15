@@ -16,6 +16,7 @@
 #include "Runtime/CustomNavigationPathTable.h"
 #include <atomic>
 
+class ICustomNavRuntimeProbe;
 struct FCustomNavBuildCompletion;
 struct FCustomNavBuildTurn;
 struct FCustomNavPathCompletion;
@@ -58,6 +59,9 @@ public:
 	void CollectPaths(TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavPathCompletion>& OutCompletions);
 	[[nodiscard]] FCustomNavRegionMeshPtr GetCurrentMesh(const FCustomNavRegionKey& Key) const;
 	[[nodiscard]] FCustomNavRuntimeStats GetStats() const;
+#if WITH_DEV_AUTOMATION_TESTS
+	[[nodiscard]] bool IsPathFinishedForTesting(const FCustomNavRequestHandle& Handle) const;
+#endif
 	/** Ends every unfinished request as Cancelled, removes the regions and refuses later submissions. */
 	void Close();
 
@@ -102,8 +106,10 @@ private:
 	 * Collects the finished results of one block of handles, which starts at First. Its unfinished handles move down to
 	 * InOutNumPending, behind those of the blocks before.
 	 */
-	void CollectPathBlock(int32 First, TArray<FCustomNavRequestHandle>& InOutHandles, int32& InOutNumPending,
-		TArray<FCustomNavPathCompletion>& OutCompletions);
+	[[nodiscard]] FByteCount CollectPathBlock(int32 First, TArray<FCustomNavRequestHandle>& InOutHandles,
+		int32& InOutNumPending, TArray<FCustomNavPathCompletion>& OutCompletions);
+	static void FinalizeCollectedHandles(
+		TArray<FCustomNavRequestHandle>& InOutHandles, int32 NumPending, const TSet<FRequestId>& CollectedIds);
 
 	void CollectBuildBlock(TArray<FCustomNavRequestHandle>& InOutHandles, int32 First, int32 End,
 		int32& InOutNumPending, TArray<FCustomNavBuildCompletion>& OutCompletions);
@@ -114,10 +120,7 @@ private:
 	/** The region of the turn, or nullptr when it does not work on the turn's build any more. */
 	[[nodiscard]] FCustomNavRuntimeRegion* FindTurnRegion(const FCustomNavBuildTurn& Turn);
 	[[nodiscard]] bool IsCurrent(const FCustomNavRegionKey& Key, FInstanceId InstanceId, FRevision Revision) const;
-	/** Checks the limits of a region submission and, when it is accepted, takes its share of the geometry budget. */
-	[[nodiscard]] ECustomNavSubmitStatus AdmitBuild(const FCustomNavRegionKey& Key,
-		const TArray<FCustomNavGeometryChunkPtr>& Geometry, FByteCount GeometryBytes,
-		FCustomNavGeometryLeasePtr& OutLease);
+	[[nodiscard]] ECustomNavSubmitStatus CheckBuildAdmission(const FCustomNavRegionKey& Key) const;
 	/** The region a submission builds: the existing one, or a new one when there is none in its coordinate frame. */
 	[[nodiscard]] FCustomNavRuntimeRegion& PrepareRegion(
 		const FCustomNavRegionBuildRequest& Request, FCustomNavReleasedData& Released);
@@ -135,7 +138,8 @@ private:
 	/** Removes a region. Its unfinished build ends with Status. */
 	void DetachRegion(const FCustomNavRegionKey& Key, ECustomNavBuildStatus Status, FCustomNavReleasedData& Released);
 	[[nodiscard]] FCustomNavBuildCompletion TakeBuild(const FCustomNavRequestHandle& Handle);
-	[[nodiscard]] FCustomNavPathCompletion TakePath(const FCustomNavRequestHandle& Handle);
+	[[nodiscard]] FCustomNavPathCompletion TakePath(
+		const FCustomNavRequestHandle& Handle, FByteCount& OutReservedBytes);
 
 	/** Shared by every runtime, so a handle of one means nothing to another. */
 	static std::atomic<FRequestId> LastRequestId;
@@ -147,6 +151,9 @@ private:
 	FCustomNavPathTable Paths;
 	const FCustomNavMemoryBudgetRef GeometryBudget;
 	const int32 MaxRegions;
+#if WITH_DEV_AUTOMATION_TESTS
+	const TSharedPtr<ICustomNavRuntimeProbe, ESPMode::ThreadSafe> ProbeForTesting;
+#endif
 	FInstanceId LastInstanceId = 0;
 	/** One counter for all regions, so a region that is removed and submitted again never repeats a revision. */
 	FRevision LastRevision = 0;

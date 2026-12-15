@@ -31,7 +31,7 @@ public:
 	void Wake();
 	/** Waits until the thread has ended. Stop must have been requested before. Not thread-safe against itself. */
 	void Join();
-	[[nodiscard]] bool IsCurrentThread() const;
+	[[nodiscard]] static bool IsNavigationWorkerThread();
 
 	// FRunnable
 	virtual uint32 Run() override;

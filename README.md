@@ -306,7 +306,7 @@ const FCustomNavSubmitResult Query = Runtime->SubmitPath(Path);
 | `Accepted` | The handle yields exactly one terminal result. |
 | `QueueFull` | A request, region or memory limit is reached. Nothing was queued and the region did not change. |
 | `InvalidInput` | Malformed, or too large even for an idle runtime (`SubmissionTooLarge`). |
-| `UnknownRegion` | An update names a region that does not exist in this coordinate frame. |
+| `UnknownRegion` | An update names a missing region or a different frame, or the grid was replaced while the update was being prepared. |
 | `ShutDown` | The runtime is shut down. |
 
 `FCustomNavRuntimeConfig`, fixed for the lifetime of a runtime:
@@ -328,7 +328,7 @@ Rules:
 - **Updates** pass all geometry of the region, not only what changed, and the bounds of everything that changed since the last accepted submission. Share the unchanged chunks and pass a new chunk for what changed: the runtime remembers the bounds of a chunk it has seen. A dirty box with `Min > Max` is `InvalidInput`. An update refused with `QueueFull` changed nothing, so its bounds belong in the next one. An update that touches no tile of a finished region completes at once and the mesh stays current.
 - **Coordinate frame.** `CoordinateFrame` is a number the caller changes when its world origin moves. Updates and queries must name the frame of the region. Submitting a region in another frame replaces it and ends its outstanding work, like removing it first.
 - **Cancellation.** `Cancel(Handle)` ends a queued or running request at once as `Cancelled`. The result still has to be collected. A cancelled build stops at its next cancellation check. Cancellation skips a path search that has yet to start; a search already running finishes and its result is dropped.
-- **Shutdown.** `Shutdown` ends every unfinished request as `Cancelled`, removes all regions and tells both workers to stop. If called from its own worker, shutdown returns after requesting the stop. An external call to `Shutdown` or destruction also joins both workers. Finished results can still be collected and previously found routes come back as `MeshUnavailable` because their region is gone.
+- **Shutdown.** `Shutdown` ends every unfinished request as `Cancelled`, removes all regions and tells both workers to stop. Calls from any navigation worker request the stop and return. A call to `Shutdown` or destruction from outside the navigation workers also joins both workers. Finished results can still be collected and previously found routes come back as `MeshUnavailable` because their region is gone.
 - **Order.** Queries run in submission order. Regions are built one at a time; one that is submitted again goes behind the others that wait, so constant changes to one region do not hold up the rest. There is no debounce and no stale publication: a region that changes faster than it builds has no mesh until the changes pause.
 - `GetCurrentMesh(Key)` returns the published `FCustomNavRegionMeshPtr`, for example to draw it. It stays alive as long as you hold it.
 

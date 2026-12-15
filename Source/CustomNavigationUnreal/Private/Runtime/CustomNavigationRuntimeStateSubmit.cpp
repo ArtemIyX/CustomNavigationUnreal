@@ -4,6 +4,7 @@
 #include "Data/Struct/CustomNavigationRegionBuildRequest.h"
 #include "Data/Struct/CustomNavigationRegionUpdateRequest.h"
 #include "Runtime/CustomNavigationBuildRequestValidator.h"
+#include "Runtime/CustomNavigationRuntimeProbe.h"
 #include "Runtime/CustomNavigationRuntimeState.h"
 #include "Misc/ScopeLock.h"
 
@@ -27,12 +28,19 @@ FCustomNavSubmitResult FCustomNavRuntimeState::SubmitRegion(const FCustomNavRegi
 		return Result;
 	}
 
+	TArray<FCustomNavGeometryChunkPtr> PreparedChunks = Request.Geometry;
 	FCustomNavReleasedData Released;
 	FCustomNavGeometryLeasePtr Geometry;
 	const FScopeLock ScopeLock(&Lock);
-	Result.Status = AdmitBuild(Request.Region.Key, Request.Geometry, GeometryBytes, Geometry);
+	Result.Status = CheckBuildAdmission(Request.Region.Key);
 	if (!Result.IsAccepted())
 	{
+		return Result;
+	}
+	Geometry = FCustomNavGeometryLease::TryMake(MoveTemp(PreparedChunks), GeometryBytes, GeometryBudget);
+	if (!Geometry.IsValid())
+	{
+		Result.Status = ECustomNavSubmitStatus::QueueFull;
 		return Result;
 	}
 	FCustomNavRuntimeRegion& Region = PrepareRegion(Request, Released);
@@ -58,47 +66,71 @@ FCustomNavSubmitResult FCustomNavRuntimeState::SubmitUpdate(const FCustomNavRegi
 	{
 		return Result;
 	}
-	const FByteCount GeometryBytes = FCustomNavGeometryLease::ComputeBytes(Request.Geometry);
-	if (!CanEverHold(GeometryBytes, Result.Diagnostics))
+	FCustomNavTileGrid Grid;
+	FRevision GridRevision = 0;
+	Result.Status = CaptureUpdateGrid(Request, Grid, GridRevision);
+	if (!Result.IsAccepted())
 	{
 		return Result;
 	}
 
+#if WITH_DEV_AUTOMATION_TESTS
+	if (ProbeForTesting.IsValid())
+	{
+		ProbeForTesting->OnUpdateGridCaptured();
+	}
+#endif
+	const TSet<FIntPoint> DirtyTiles = FindDirtyTiles(Grid, Request.DirtyBounds);
+	TOptional<TArray<FCustomNavGeometryChunkPtr>> PreparedChunks;
+	FByteCount GeometryBytes = 0;
 	for (;;)
 	{
-		FCustomNavTileGrid Grid;
-		FRevision GridRevision = 0;
-		Result.Status = CaptureUpdateGrid(Request, Grid, GridRevision);
-		if (!Result.IsAccepted())
-		{
-			return Result;
-		}
-
-		const TSet<FIntPoint> DirtyTiles = FindDirtyTiles(Grid, Request.DirtyBounds);
 		FCustomNavReleasedData Released;
 		FCustomNavGeometryLeasePtr Geometry;
-		const FScopeLock ScopeLock(&Lock);
-		FCustomNavRuntimeRegion* const Region = FindUpdateRegion(Request);
-		const bool bIsShutDown = IsClosed();
-		if (bIsShutDown || Region == nullptr)
 		{
-			Result.Status = bIsShutDown ? ECustomNavSubmitStatus::ShutDown : ECustomNavSubmitStatus::UnknownRegion;
-			return Result;
-		}
-		if (Region->GridRevision != GridRevision)
-		{
-			continue;
+			const FScopeLock ScopeLock(&Lock);
+			Result.Status = CheckBuildAdmission(Request.Key);
+			if (Result.Status == ECustomNavSubmitStatus::ShutDown)
+			{
+				return Result;
+			}
+			FCustomNavRuntimeRegion* const Region = FindUpdateRegion(Request);
+			if (Region == nullptr || Region->GridRevision != GridRevision)
+			{
+				Result.Status = ECustomNavSubmitStatus::UnknownRegion;
+				return Result;
+			}
+			if (!Result.IsAccepted())
+			{
+				return Result;
+			}
+			if (Region->IsSettled() && Region->Pending.DirtyTiles.IsEmpty() && DirtyTiles.IsEmpty())
+			{
+				Result.Handle.Id = CompleteUnchanged(*Region);
+				return Result;
+			}
+			if (PreparedChunks.IsSet())
+			{
+				Geometry = FCustomNavGeometryLease::TryMake(
+					MoveTemp(PreparedChunks.GetValue()), GeometryBytes, GeometryBudget);
+				if (!Geometry.IsValid())
+				{
+					Result.Status = ECustomNavSubmitStatus::QueueFull;
+					return Result;
+				}
+				Region->Pending.DirtyTiles.Append(DirtyTiles);
+				Result.Handle.Id = StartBuild(*Region, Geometry, Released);
+				return Result;
+			}
 		}
 
-		Result.Status = AdmitBuild(Request.Key, Request.Geometry, GeometryBytes, Geometry);
-		if (!Result.IsAccepted())
+		GeometryBytes = FCustomNavGeometryLease::ComputeBytes(Request.Geometry);
+		if (!CanEverHold(GeometryBytes, Result.Diagnostics))
 		{
+			Result.Status = ECustomNavSubmitStatus::InvalidInput;
 			return Result;
 		}
-		Region->Pending.DirtyTiles.Append(DirtyTiles);
-		const bool bIsUnchanged = Region->IsSettled() && Region->Pending.DirtyTiles.IsEmpty();
-		Result.Handle.Id = bIsUnchanged ? CompleteUnchanged(*Region) : StartBuild(*Region, Geometry, Released);
-		return Result;
+		PreparedChunks.Emplace(Request.Geometry);
 	}
 }
 
@@ -191,9 +223,7 @@ bool FCustomNavRuntimeState::CanEverHold(const FByteCount GeometryBytes, FCustom
 	return false;
 }
 
-ECustomNavSubmitStatus FCustomNavRuntimeState::AdmitBuild(const FCustomNavRegionKey& Key,
-	const TArray<FCustomNavGeometryChunkPtr>& Geometry, const FByteCount GeometryBytes,
-	FCustomNavGeometryLeasePtr& OutLease)
+ECustomNavSubmitStatus FCustomNavRuntimeState::CheckBuildAdmission(const FCustomNavRegionKey& Key) const
 {
 	if (IsClosed())
 	{
@@ -204,8 +234,7 @@ ECustomNavSubmitStatus FCustomNavRuntimeState::AdmitBuild(const FCustomNavRegion
 	{
 		return ECustomNavSubmitStatus::QueueFull;
 	}
-	OutLease = FCustomNavGeometryLease::TryMake(Geometry, GeometryBytes, GeometryBudget);
-	return OutLease.IsValid() ? ECustomNavSubmitStatus::Accepted : ECustomNavSubmitStatus::QueueFull;
+	return ECustomNavSubmitStatus::Accepted;
 }
 
 FCustomNavRuntimeRegion& FCustomNavRuntimeState::PrepareRegion(

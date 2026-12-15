@@ -28,6 +28,26 @@ namespace CustomNavigationPrivate
 	}
 
 	static constexpr int32 MinFootprintPoints = 3;
+	static constexpr int32 FloatsPerVertex = 3;
+	static constexpr int32 IndicesPerTriangle = 3;
+	// Each of the six clipping planes can add one vertex to a convex triangle.
+	static constexpr int32 MaxClippedVerticesPerTriangle = 9;
+	static constexpr int32 MaxClippedTrianglesPerTriangle = MaxClippedVerticesPerTriangle - 2;
+	static constexpr int32 FootprintClipPlanes = 4;
+	static constexpr int32 MaxFootprintPoints = MAX_int32 / FloatsPerVertex - FootprintClipPlanes;
+
+	static constexpr bool CanPackSnapshot(const int64 NumVertices, const int64 NumTriangles)
+	{
+		constexpr int64 MaxVertices = MAX_int32 / FloatsPerVertex;
+		constexpr int64 MaxTriangles = MAX_int32 / IndicesPerTriangle;
+		return NumVertices >= 0 && NumVertices <= MaxVertices && NumTriangles >= 0
+			&& NumTriangles <= (MaxVertices - NumVertices) / MaxClippedVerticesPerTriangle
+			&& NumTriangles <= MaxTriangles / MaxClippedTrianglesPerTriangle;
+	}
+
+	static_assert(CanPackSnapshot(MAX_int32 / FloatsPerVertex, 0));
+	static_assert(!CanPackSnapshot(MAX_int32 / FloatsPerVertex, 1));
+	static_assert(!CanPackSnapshot(0, MAX_int64));
 
 	static bool IsCancelled(const FCustomNavCancellation* Cancellation)
 	{
@@ -40,9 +60,48 @@ namespace CustomNavigationPrivate
 		return ECustomNavBuildStatus::Cancelled;
 	}
 
+	static bool IsConvexFootprint(const TArray<FVector2D>& Points, const FCustomNavCancellation* Cancellation)
+	{
+		double TotalTurn = 0.0;
+		double Winding = 0.0;
+		for (int32 Index = 0; Index < Points.Num(); ++Index)
+		{
+			if (IsCancelled(Cancellation))
+			{
+				return false;
+			}
+			const FVector2D& Current = Points[Index];
+			const FVector2D Incoming = (Current - Points[(Index + Points.Num() - 1) % Points.Num()]).GetSafeNormal(0.0);
+			const FVector2D Outgoing = (Points[(Index + 1) % Points.Num()] - Current).GetSafeNormal(0.0);
+			if (Incoming.IsZero() || Outgoing.IsZero())
+			{
+				return false;
+			}
+			const double Cross = FVector2D::CrossProduct(Incoming, Outgoing);
+			const double Dot = FVector2D::DotProduct(Incoming, Outgoing);
+			if (!FMath::IsFinite(Cross) || !FMath::IsFinite(Dot) || (Cross == 0.0 && Dot <= 0.0))
+			{
+				return false;
+			}
+			if (Cross != 0.0)
+			{
+				if (Winding != 0.0 && (Winding > 0.0) != (Cross > 0.0))
+				{
+					return false;
+				}
+				Winding = Cross;
+			}
+			TotalTurn += FMath::Atan2(Cross, Dot);
+		}
+		// A convex boundary turns exactly once, including when straight edges contain extra vertices.
+		constexpr double TurnTolerance = 1.e-6;
+		return FMath::IsNearlyEqual(FMath::Abs(TotalTurn), 2.0 * UE_DOUBLE_PI, TurnTolerance);
+	}
+
 	static bool IsValidVolume(const FCustomNavSolidVolume& Volume, const FCustomNavCancellation* Cancellation)
 	{
-		if (Volume.Footprint.Num() < MinFootprintPoints || !FMath::IsFinite(Volume.MinZ) || !FMath::IsFinite(Volume.MaxZ) || Volume.MaxZ < Volume.MinZ)
+		if (Volume.Footprint.Num() < MinFootprintPoints || Volume.Footprint.Num() > MaxFootprintPoints
+			|| !FMath::IsFinite(Volume.MinZ) || !FMath::IsFinite(Volume.MaxZ) || Volume.MaxZ < Volume.MinZ)
 		{
 			return false;
 		}
@@ -52,6 +111,10 @@ namespace CustomNavigationPrivate
 			{
 				return false;
 			}
+		}
+		if (!IsConvexFootprint(Volume.Footprint, Cancellation))
+		{
+			return false;
 		}
 		for (const FPlane& Plane : Volume.Planes)
 		{
@@ -424,6 +487,13 @@ namespace CustomNavigation
 			return ECustomNavBuildStatus::InvalidInput;
 		}
 
+		if (!CanPackSnapshot(TotalVertices, TotalTriangles))
+		{
+			Diagnostics.Error(ECustomNavDiagnosticCode::SubmissionTooLarge, StageValidate,
+				TEXT("The snapshot could exceed the packed array limit after clipping"));
+			return ECustomNavBuildStatus::InvalidInput;
+		}
+
 		if (IsCancelled(Cancellation))
 		{
 			return CancelSnapshot(Out);
@@ -440,8 +510,8 @@ namespace CustomNavigation
 		Out.RecastBoundsMin = FVector3f::Min(MinCopy, Out.RecastBoundsMax);
 		Out.RecastBoundsMax = FVector3f::Max(MinCopy, Out.RecastBoundsMax);
 
-		Out.Vertices.Reserve(static_cast<int32>(TotalVertices * 3));
-		Out.Indices.Reserve(static_cast<int32>(TotalTriangles * 3));
+		Out.Vertices.Reserve(static_cast<int32>(TotalVertices * FloatsPerVertex));
+		Out.Indices.Reserve(static_cast<int32>(TotalTriangles * IndicesPerTriangle));
 		Out.TriangleAreas.Reserve(static_cast<int32>(TotalTriangles));
 		Out.Sources.Reserve(Chunks.Num());
 

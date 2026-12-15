@@ -17,7 +17,7 @@ enum class ECustomNavSubmitStatus : uint8
 	QueueFull,
 	/** The request is malformed, or it alone exceeds a limit, so it would be refused even by an idle runtime. */
 	InvalidInput,
-	/** An update names a region that does not exist in the given coordinate frame. */
+	/** The update's captured region was replaced, or its key and frame do not identify a region. */
 	UnknownRegion,
 	/** The runtime is shut down. */
 	ShutDown

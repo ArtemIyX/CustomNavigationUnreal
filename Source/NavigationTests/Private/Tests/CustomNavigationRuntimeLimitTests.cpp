@@ -90,4 +90,53 @@ bool FCustomNavRuntimeRegionLimitTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavRuntimeNoOpBudgetTest, "CustomNavigation.Runtime.NoOpBudget", FCustomNavRuntimeTestEnv::Flags)
+
+bool FCustomNavRuntimeNoOpBudgetTest::RunTest(const FString& Parameters)
+{
+	const FCustomNavRegionKey StableKey(TEXT("NoOpBudgetStable"));
+	const FCustomNavRegionKey BusyKey(TEXT("NoOpBudgetBusy"));
+	const FVector Center = FVector::ZeroVector;
+	const FCustomNavRegionBuildRequest Stable = FCustomNavRuntimeTestScene::MakeFloorRegion(StableKey, Center);
+	FCustomNavRegionBuildRequest Busy = Stable;
+	Busy.Region.Key = BusyKey;
+	FCustomNavRuntimeConfig Config;
+	Config.MaxGeometryBytes = 0;
+	for (const FCustomNavGeometryChunkPtr& Chunk : Busy.Geometry)
+	{
+		Config.MaxGeometryBytes += static_cast<int64>(Chunk->GetRetainedSize()) + sizeof(FCustomNavGeometryChunkPtr);
+	}
+	FCustomNavRuntimeTestEnv Env(*this);
+	if (!Env.Init(Config))
+	{
+		return false;
+	}
+	const FCustomNavRegionMeshPtr StableMesh = Env.BuildRegion(Stable);
+	if (!StableMesh.IsValid())
+	{
+		return false;
+	}
+
+	FCustomNavRuntime& Runtime = Env.GetRuntime();
+	Env.GetGate().HoldBake(BusyKey, FIntPoint::ZeroValue);
+	const FCustomNavRequestHandle BusyBuild = Env.TestAccepted(TEXT("Busy region"), Runtime.SubmitRegion(Busy));
+	if (!TestTrue(TEXT("Busy region holds the geometry budget"), Env.GetGate().WaitForHeldBake()))
+	{
+		return false;
+	}
+	TestEqual(TEXT("The full budget is reserved"), Runtime.GetStats().GeometryBytes, Config.MaxGeometryBytes);
+	const FVector FarAway = Center + FVector(FCustomNavTileTestEnv::TileSize * 3.0, 0.0, 0.0);
+	const FBox Outside = FCustomNavRuntimeTestScene::MakeObstacleBounds(FarAway);
+	const FCustomNavRequestHandle NoOp = Env.TestAccepted(TEXT("No-op while geometry budget is full"),
+		Runtime.SubmitUpdate(FCustomNavRuntimeTestScene::MakeUpdate(StableKey, Stable.Geometry, Outside)));
+	Env.TestBuild(TEXT("The update completes without baking"), Env.WaitForBuild(TEXT("No-op"), NoOp),
+		ECustomNavBuildStatus::Success, true);
+	TestTrue(TEXT("The stable mesh is preserved"), Runtime.GetCurrentMesh(StableKey) == StableMesh);
+	Env.GetGate().ReleaseBakes();
+	Env.TestBuild(
+		TEXT("Busy region"), Env.WaitForBuild(TEXT("Busy region"), BusyBuild), ECustomNavBuildStatus::Success, true);
+	return true;
+}
+
 #endif

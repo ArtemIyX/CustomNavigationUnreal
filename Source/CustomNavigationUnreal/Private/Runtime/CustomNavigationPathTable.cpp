@@ -10,16 +10,9 @@ FCustomNavPathTable::FCustomNavPathTable(const FCustomNavRuntimeConfig& Config)
 {
 }
 
-FCustomNavPathTable::FByteCount FCustomNavPathTable::ComputeMaxResultBytes(const int32 MaxWaypoints)
-{
-	// The waypoint array is rounded up to the allocator's block size, as TArray does when it reserves.
-	const SIZE_T Bytes = static_cast<SIZE_T>(MaxWaypoints) * sizeof(FVector);
-	return static_cast<FByteCount>(FMemory::QuantizeSize(Bytes, alignof(FVector)));
-}
-
 bool FCustomNavPathTable::CanEverFit(const FCustomNavPathRequest& Request) const
 {
-	return ResultBytes.CanEverFit(ComputeMaxResultBytes(Request.Limits.MaxWaypoints));
+	return ResultBytes.CanEverFit(FCustomNavRuntimeConfig::EstimatePathResultBytes(Request.Limits.MaxWaypoints));
 }
 
 bool FCustomNavPathTable::TryAdd(
@@ -29,7 +22,7 @@ bool FCustomNavPathTable::TryAdd(
 	{
 		return false;
 	}
-	const FByteCount Bytes = ComputeMaxResultBytes(Request.Limits.MaxWaypoints);
+	const FByteCount Bytes = FCustomNavRuntimeConfig::EstimatePathResultBytes(Request.Limits.MaxWaypoints);
 	if (!ResultBytes.TryReserve(Bytes))
 	{
 		return false;
@@ -126,12 +119,12 @@ void FCustomNavPathTable::CancelAll()
 	}
 }
 
-FCustomNavPathResult FCustomNavPathTable::Take(const FRequestId Id)
+FCustomNavPathResult FCustomNavPathTable::Take(const FRequestId Id, FByteCount& OutReservedBytes)
 {
 	FCustomNavPathRecord Record;
 	const bool bIsRemoved = Records.RemoveAndCopyValue(Id, Record);
 	check(bIsRemoved && Record.bIsFinished);
-	ResultBytes.Release(Record.ReservedBytes);
+	OutReservedBytes = Record.ReservedBytes;
 	return MoveTemp(Record.Result);
 }
 
@@ -159,10 +152,25 @@ void FCustomNavPathTable::Complete(FCustomNavPathRecord& Record, FCustomNavPathR
 {
 	Record.bIsFinished = true;
 	Record.Result = MoveTemp(Result);
-	const FByteCount UsedBytes = static_cast<FByteCount>(Record.Result.Waypoints.GetAllocatedSize());
-	if (ensure(UsedBytes <= Record.ReservedBytes))
+	TArray<FVector>& Waypoints = Record.Result.Waypoints;
+	FByteCount UsedBytes = 0;
+	if (Waypoints.GetData() != nullptr)
 	{
-		ResultBytes.Release(Record.ReservedBytes - UsedBytes);
-		Record.ReservedBytes = UsedBytes;
+		const SIZE_T AllocatorBytes = FMemory::GetAllocSize(Waypoints.GetData());
+		UsedBytes = AllocatorBytes != 0 ? static_cast<FByteCount>(AllocatorBytes)
+										: FCustomNavRuntimeConfig::EstimatePathResultBytes(Waypoints.Max());
 	}
+	if (UsedBytes > Record.ReservedBytes)
+	{
+		if (ResultBytes.TryReserve(UsedBytes - Record.ReservedBytes))
+		{
+			Record.ReservedBytes = UsedBytes;
+			return;
+		}
+		Waypoints.Empty();
+		Record.Result.Status = ECustomNavPathStatus::QueryLimitExceeded;
+		UsedBytes = 0;
+	}
+	ResultBytes.Release(Record.ReservedBytes - UsedBytes);
+	Record.ReservedBytes = UsedBytes;
 }

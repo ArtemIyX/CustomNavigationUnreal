@@ -2,6 +2,7 @@
 
 #include "Data/Struct/CustomNavigationBuildCompletion.h"
 #include "Data/Struct/CustomNavigationBuildTurn.h"
+#include "Runtime/CustomNavigationRuntimeProbe.h"
 #include "Runtime/CustomNavigationRuntimeState.h"
 #include "Misc/ScopeLock.h"
 
@@ -95,18 +96,47 @@ void FCustomNavRuntimeState::CollectBuilds(
 	int32 NumPending = 0;
 	TArray<FCustomNavBuildCompletion> Block;
 	Block.Reserve(FMath::Min(CollectBlockSize, InOutHandles.Num()));
+	TSet<FRequestId> CollectedIds;
 	for (int32 First = 0; First < InOutHandles.Num();)
 	{
 		const int32 End = First + FMath::Min(CollectBlockSize, InOutHandles.Num() - First);
 		CollectBuildBlock(InOutHandles, First, End, NumPending, Block);
+#if WITH_DEV_AUTOMATION_TESTS
+		if (ProbeForTesting.IsValid())
+		{
+			ProbeForTesting->OnCollectionBlockFinished();
+		}
+#endif
 		for (FCustomNavBuildCompletion& Completion : Block)
 		{
+			if (NumPending > 0)
+			{
+				CollectedIds.Add(Completion.Handle.Id);
+			}
 			OutCompletions.Add(MoveTemp(Completion));
 		}
 		Block.Reset();
 		First = End;
 	}
-	InOutHandles.SetNum(NumPending, EAllowShrinking::No);
+	FinalizeCollectedHandles(InOutHandles, NumPending, CollectedIds);
+}
+
+void FCustomNavRuntimeState::FinalizeCollectedHandles(
+	TArray<FCustomNavRequestHandle>& InOutHandles, const int32 NumPending, const TSet<FRequestId>& CollectedIds)
+{
+	int32 Kept = NumPending;
+	if (!CollectedIds.IsEmpty())
+	{
+		Kept = 0;
+		for (int32 Index = 0; Index < NumPending; ++Index)
+		{
+			if (!CollectedIds.Contains(InOutHandles[Index].Id))
+			{
+				InOutHandles[Kept++] = InOutHandles[Index];
+			}
+		}
+	}
+	InOutHandles.SetNum(Kept, EAllowShrinking::No);
 }
 
 void FCustomNavRuntimeState::CollectBuildBlock(TArray<FCustomNavRequestHandle>& InOutHandles, const int32 First,

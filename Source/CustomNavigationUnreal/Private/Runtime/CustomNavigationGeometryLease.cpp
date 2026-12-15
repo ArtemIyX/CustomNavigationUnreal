@@ -1,6 +1,7 @@
 // Created by Stalker7274
 
 #include "Runtime/CustomNavigationGeometryLease.h"
+#include "Runtime/CustomNavigationChunkSourceIndex.h"
 
 FCustomNavGeometryLease::FByteCount FCustomNavGeometryLease::ComputeBytes(
 	const TArray<FCustomNavGeometryChunkPtr>& Chunks)
@@ -15,26 +16,36 @@ FCustomNavGeometryLease::FByteCount FCustomNavGeometryLease::ComputeBytes(
 }
 
 FCustomNavGeometryLeasePtr FCustomNavGeometryLease::TryMake(
-	const TArray<FCustomNavGeometryChunkPtr>& Chunks, const FByteCount Bytes, const FCustomNavMemoryBudgetRef& Budget)
+	TArray<FCustomNavGeometryChunkPtr>&& Chunks, const FByteCount Bytes, const FCustomNavMemoryBudgetRef& Budget)
 {
 	if (!Budget->TryReserve(Bytes))
 	{
 		return nullptr;
 	}
-	return MakeShareable(new FCustomNavGeometryLease(Chunks, Bytes, Budget));
+	return MakeShareable(new FCustomNavGeometryLease(MoveTemp(Chunks), Bytes, Budget));
 }
 
-FCustomNavGeometryLease::FCustomNavGeometryLease(const TArray<FCustomNavGeometryChunkPtr>& InChunks,
-	const FByteCount InBytes, const FCustomNavMemoryBudgetRef& InBudget)
-	: Chunks(InChunks)
+FCustomNavGeometryLease::FCustomNavGeometryLease(
+	TArray<FCustomNavGeometryChunkPtr>&& InChunks, const FByteCount InBytes, const FCustomNavMemoryBudgetRef& InBudget)
+	: Chunks(MoveTemp(InChunks))
 	, Bytes(InBytes)
 	, Budget(InBudget)
 {
 }
 
+FCustomNavChunkSourceIndex& FCustomNavGeometryLease::GetSourceIndex() const
+{
+	if (!SourceIndex.IsValid())
+	{
+		SourceIndex = MakeUnique<FCustomNavChunkSourceIndex>();
+	}
+	return *SourceIndex;
+}
+
 FCustomNavGeometryLease::~FCustomNavGeometryLease()
 {
 	// The chunks go first, so the budget never reports memory as free while this lease still holds it.
+	SourceIndex.Reset();
 	Chunks.Empty();
 	Budget->Release(Bytes);
 }

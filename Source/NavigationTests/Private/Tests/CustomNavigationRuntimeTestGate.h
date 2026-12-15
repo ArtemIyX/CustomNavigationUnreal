@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Data/Struct/CustomNavigationBuildToken.h"
 #include "Data/Struct/CustomNavigationRequestHandle.h"
+#include "Data/Struct/CustomNavigationRegionBuildRequest.h"
 #include "HAL/CriticalSection.h"
 #include "HAL/Event.h"
 #include "Runtime/CustomNavigationRuntimeProbe.h"
@@ -28,6 +29,10 @@ public:
 	void ReleaseQueries();
 	void ReleaseAll();
 	void StopRuntimeOnNextQuery(FCustomNavRuntime& Runtime);
+	void FailDetourAllocationOnNextQuery(int32 NumAllocationsBeforeFailure);
+	void ReplaceRegionOnNextGridCapture(FCustomNavRuntime& Runtime, const FCustomNavRegionBuildRequest& Replacement);
+	void CancelOnNextCollectionBlock(FCustomNavRuntime& Runtime, const FCustomNavRequestHandle& Handle);
+	[[nodiscard]] FCustomNavRequestHandle GetReplacementHandle() const { return ReplacementHandle; }
 
 	/** Waits until the builder stopped at the chosen tile. Every stop is reported once. Returns false on a timeout. */
 	[[nodiscard]] bool WaitForHeldBake();
@@ -43,6 +48,8 @@ public:
 
 	virtual void OnBakeStarting(const FCustomNavBuildToken& Token, const FCustomNavCancellation& Cancellation) override;
 	virtual void OnQueryStarting(const FCustomNavRequestHandle& Handle) override;
+	virtual void OnUpdateGridCaptured() override;
+	virtual void OnCollectionBlockFinished() override;
 
 private:
 	static constexpr uint32 TimeoutMs = 30000;
@@ -52,7 +59,8 @@ private:
 	/** Records the bake and returns true when it is the one to hold. */
 	[[nodiscard]] bool RecordBake(const FCustomNavBuildToken& Token);
 	/** Records the query and returns true when queries are held. */
-	[[nodiscard]] bool RecordQuery(const FCustomNavRequestHandle& Handle, FCustomNavRuntime*& OutRuntimeToStop);
+	[[nodiscard]] bool RecordQuery(const FCustomNavRequestHandle& Handle, FCustomNavRuntime*& OutRuntimeToStop,
+		int32& OutAllocationsBeforeFailure);
 	void RecordThread();
 
 	mutable FCriticalSection Lock;
@@ -61,6 +69,13 @@ private:
 	TArray<FCustomNavBuildToken> Bakes;
 	TArray<FCustomNavRequestHandle> Queries;
 	FCustomNavRuntime* RuntimeToStopOnQuery = nullptr;
+	int32 AllocationsBeforeQueryFailure = INDEX_NONE;
+	// These hooks are set and called by the test's submitting or collecting thread.
+	FCustomNavRuntime* RuntimeToReplaceOnUpdate = nullptr;
+	FCustomNavRegionBuildRequest ReplacementRequest;
+	FCustomNavRequestHandle ReplacementHandle;
+	FCustomNavRuntime* RuntimeToCancelOnCollect = nullptr;
+	FCustomNavRequestHandle HandleToCancelOnCollect;
 	uint8 bHasUsedGameThread : 1 = 0;
 	uint8 bIsHoldingQueries : 1 = 0;
 

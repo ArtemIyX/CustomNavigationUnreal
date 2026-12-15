@@ -104,4 +104,81 @@ bool FCustomNavRuntimeClippedUpdateTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavRuntimeFootprintTest, "CustomNavigation.Runtime.ConvexFootprints", FCustomNavRuntimeTestEnv::Flags)
+
+bool FCustomNavRuntimeFootprintTest::RunTest(const FString& Parameters)
+{
+	FCustomNavRuntimeTestEnv Env(*this);
+	if (!Env.Init())
+	{
+		return false;
+	}
+	const FCustomNavRegionKey Key(TEXT("ConvexFootprints"));
+	const FBox Bounds = FCustomNavRuntimeTestScene::MakeRouteObstacle(FVector::ZeroVector);
+	const FVector2D A(Bounds.Min.X, Bounds.Min.Y);
+	const FVector2D B(Bounds.Max.X, Bounds.Min.Y);
+	const FVector2D C(Bounds.Max.X, Bounds.Max.Y);
+	const FVector2D D(Bounds.Min.X, Bounds.Max.Y);
+	const TArray<TArray<FVector2D>> InvalidFootprints = {{A, B, (A + B) * 0.5}, {A, B, B, C, D}, {A, C, B, D}};
+	TArray<TArray<FVector2D>> Footprints = InvalidFootprints;
+	Footprints.Add({A, B, C, D});
+	Footprints.Add({D, C, B, A});
+	for (int32 Index = 0; Index < Footprints.Num(); ++Index)
+	{
+		FCustomNavRegionBuildRequest Region = FCustomNavRuntimeTestScene::MakeFloorRegion(Key, FVector::ZeroVector);
+		const TSharedRef<FCustomNavGeometryChunk, ESPMode::ThreadSafe> Chunk = MakeShared<FCustomNavGeometryChunk>();
+		FCustomNavSolidVolume& Solid = Chunk->SolidVolumes.AddDefaulted_GetRef();
+		Solid.MinZ = Bounds.Min.Z;
+		Solid.MaxZ = Bounds.Max.Z;
+		Solid.bSolidTop = true;
+		Solid.Footprint = Footprints[Index];
+		Region.Geometry.Add(Chunk);
+
+		const FString What = FString::Printf(TEXT("Footprint %d"), Index);
+		const FCustomNavRequestHandle Handle = Env.TestAccepted(What, Env.GetRuntime().SubmitRegion(Region));
+		const FCustomNavBuildCompletion Completion = Env.WaitForBuild(What, Handle);
+		const bool bIsInvalid = Index < InvalidFootprints.Num();
+		Env.TestBuild(
+			What, Completion, bIsInvalid ? ECustomNavBuildStatus::InvalidInput : ECustomNavBuildStatus::Success, true);
+		if (bIsInvalid)
+		{
+			TestTrue(TEXT("Malformed solid is diagnosed"),
+				Completion.Diagnostics.Contains(ECustomNavDiagnosticCode::InvalidSolidVolume));
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavRuntimeLargeEdgeLimitTest, "CustomNavigation.Runtime.LargeEdgeLimit", FCustomNavRuntimeTestEnv::Flags)
+
+bool FCustomNavRuntimeLargeEdgeLimitTest::RunTest(const FString& Parameters)
+{
+	FCustomNavRuntimeTestEnv Env(*this);
+	if (!Env.Init())
+	{
+		return false;
+	}
+	const FCustomNavRegionKey Key(TEXT("LargeEdgeLimit"));
+	FCustomNavRegionBuildRequest Region = FCustomNavRuntimeTestScene::MakeFloorRegion(Key, FVector::ZeroVector);
+	constexpr float EdgeLimitPastIntSquare = 46341.0f;
+	Region.Region.Settings.MaxEdgeLength = Region.Region.Settings.CellSize * EdgeLimitPastIntSquare;
+	if (!Env.BuildRegion(Region).IsValid())
+	{
+		return false;
+	}
+	Region.Region.Settings.MaxEdgeLength = 0.0f;
+	Env.TestMatchesFreshBuild(TEXT("An edge threshold larger than the tile does not tessellate it"), Region);
+
+	Region.Region.Settings.MaxEdgeLength = TNumericLimits<float>::Max();
+	if (!Env.BuildRegion(Region).IsValid())
+	{
+		return false;
+	}
+	Region.Region.Settings.MaxEdgeLength = 0.0f;
+	Env.TestMatchesFreshBuild(TEXT("A threshold too large to narrow behaves like no tessellation"), Region);
+	return true;
+}
+
 #endif

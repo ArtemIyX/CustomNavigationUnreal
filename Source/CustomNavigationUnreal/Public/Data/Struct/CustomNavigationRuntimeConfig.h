@@ -41,6 +41,9 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRuntimeConfig
 	/** Automation tests only: called on both workers, see ICustomNavRuntimeProbe. */
 	TSharedPtr<ICustomNavRuntimeProbe, ESPMode::ThreadSafe> ProbeForTesting;
 
+	/** Conservative waypoint allocation charge for a query with this waypoint limit. */
+	[[nodiscard]] static FByteCount EstimatePathResultBytes(int32 MaxWaypoints);
+
 	/** Every limit must be positive. */
 	[[nodiscard]] bool IsValid() const;
 };
