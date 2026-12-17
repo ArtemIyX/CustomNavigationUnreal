@@ -160,7 +160,16 @@ Other query calls (in `DetourNavMeshQuery.h`): `raycast`, `moveAlongSurface`, `f
 
 - **Status**: every call returns `dtStatus`. Check it with `dtStatusSucceed(s)`, `dtStatusFailed(s)`, `dtStatusInProgress(s)` and `dtStatusDetail(s, DT_BUFFER_TOO_SMALL)`, among others.
 - **Threading**: a `dtNavMesh` may be read concurrently, but each thread needs its own `dtNavMeshQuery`. Mutating tiles (`addTile` / `removeTile`) needs exclusive access.
-- **Node pool reuse**: `dtNavMeshQuery::init` keeps the node pool of an earlier call when it is at least `maxNodes` large, so a reused query object can visit more nodes than the last `init` asked for. Allocate a new query to lower the limit.
+- **Node pool reuse**: `dtNavMeshQuery::init` keeps the node pool of an earlier call when it is at least `maxNodes` large, so a reused query object can visit more nodes than the last `init` asked for. Allocate a new query to lower the limit, or use a search that takes its own cap, like `findPolysWithinCost`.
+
+### Spatial queries
+
+`FCustomNavSpatialQuery` serves the projection, raycast and reachability queries of `FCustomNavRuntime` with local additions to the query API, marked with `CustomNavigation:` comments:
+
+- **Area mask.** `dtQueryFilter::setExcludeAreas(Mask)` excludes every area whose bit is set (bit `i` for area id `i`), and `passFilter` checks it next to the polygon flags. The plugin keeps the include flags at its walkable flag and builds the mask from `FCustomNavAreaFilter`.
+- **Projection.** `findNearestPolyPrecise`, as for path endpoints (see [Tiled navmesh](#tiled-navmesh)).
+- **Raycast start.** `closestPointInsidePoly(Ref, Pos, Closest)` is `closestPointOnPoly` with one more guarantee: the point passes the float edge tests that `raycast` applies to its start polygon. A point on an edge, interpolated in float, can lie just outside it, and `raycast` then returns success with no visited polygon. The plugin starts every raycast from this point.
+- **Reachability.** `findPolysWithinCost(StartRef, StartPos, MaxCost, &Filter, &Result)` is a Dijkstra search bounded by total cost. `dtCostSearchResult` holds the optional output arrays (`resultRef`, `resultCost`, `resultPos`), their capacity `maxResult`, the cap `maxNodes` on polygons the search may hold, and the `resultCount` it found. Polygons come in order of cost, each with its final cost. When the cap or the output runs out first, the status carries `DT_OUT_OF_NODES` or `DT_BUFFER_TOO_SMALL` and the polygons returned so far stay valid. `maxNodes` must not exceed the node pool, so a larger pool from an earlier query can be kept.
 
 ### Tiled navmesh
 

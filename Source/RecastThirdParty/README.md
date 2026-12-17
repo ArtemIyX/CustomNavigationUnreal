@@ -21,6 +21,12 @@ Changes to how Detour links neighbouring tiles, marked with `CustomNavigation:` 
 - `dtNavMesh::addTile` returns `DT_SUCCESS | DT_BUFFER_TOO_SMALL` when links are missing because a tile ran out of them. Upstream drops them silently.
 - `getPortalClimb` caps the height tolerance between two portals at half the agent height, but never below the climb itself. Upstream always accepts twice the climb, which can join two storeys.
 
+Additions to the Detour query API for the spatial queries of `FCustomNavRuntime`, also marked with `CustomNavigation:` comments (`CustomNavigation.Runtime.Projection.*`, `.Raycast.*` and `.Reachability.*` cover them):
+
+- `dtQueryFilter` has an exclude-area mask (`setExcludeAreas`, `getExcludeAreas`), one bit per area id, and `passFilter` rejects a polygon whose area bit is set. Upstream filters only by polygon flags.
+- `dtNavMeshQuery::findPolysWithinCost` is a Dijkstra search like `findPolysAroundCircle`, bounded by a total cost instead of a circle. It takes its outputs and limits in `dtCostSearchResult`, returns polygons in order of cost, each with its final cost and entry point, and reports `DT_OUT_OF_NODES` or `DT_BUFFER_TOO_SMALL` when its node cap or the output ran out before every polygon within the budget was returned.
+- `dtNavMeshQuery::closestPointInsidePoly` is `closestPointOnPoly` moved, when needed, just inside the polygon so that `raycast` accepts it as a start. Upstream `raycast` gives up on a start that rounding left outside an edge.
+
 The module is a regular Unreal runtime module. UBT compiles the implementation files under `Private/Recast` and `Private/Detour`; no separate CMake build is required. Unity builds are disabled for this module. `NavigationTests` contains the `CustomNavigation.API` editor automation smoke test.
 
 ## Updating

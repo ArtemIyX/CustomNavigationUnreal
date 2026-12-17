@@ -9,7 +9,7 @@ std::atomic<FCustomNavRuntimeState::FRequestId> FCustomNavRuntimeState::LastRequ
 
 FCustomNavRuntimeState::FCustomNavRuntimeState(const FCustomNavRuntimeConfig& Config)
 	: Builds(Config.MaxBuildRequests)
-	, Paths(Config)
+	, Queries(Config)
 	, GeometryBudget(MakeShared<FCustomNavMemoryBudget, ESPMode::ThreadSafe>(Config.MaxGeometryBytes))
 	, MaxRegions(Config.MaxRegions)
 #if WITH_DEV_AUTOMATION_TESTS
@@ -34,7 +34,7 @@ bool FCustomNavRuntimeState::Cancel(const FCustomNavRequestHandle& Handle)
 {
 	FCustomNavReleasedData Released;
 	const FScopeLock ScopeLock(&Lock);
-	if (Paths.Cancel(Handle.Id))
+	if (Queries.Cancel(Handle.Id))
 	{
 		return true;
 	}
@@ -60,10 +60,10 @@ FCustomNavRuntimeStats FCustomNavRuntimeState::GetStats() const
 {
 	const FScopeLock ScopeLock(&Lock);
 	FCustomNavRuntimeStats Stats;
-	Stats.NumPathRequests = Paths.Num();
-	Stats.PathResultBytes = Paths.GetReservedBytes();
+	Stats.NumPathRequests = Queries.Num();
+	Stats.PathResultBytes = Queries.GetReservedBytes();
 #if WITH_DEV_AUTOMATION_TESTS
-	Stats.NumQueuedPathIdsForTesting = Paths.NumQueuedIdsForTesting();
+	Stats.NumQueuedPathIdsForTesting = Queries.NumQueuedIdsForTesting();
 #endif
 	Stats.NumBuildRequests = Builds.Num();
 	Stats.GeometryBytes = GeometryBudget->GetReserved();
@@ -86,7 +86,7 @@ void FCustomNavRuntimeState::Close()
 	{
 		DetachRegion(Key, ECustomNavBuildStatus::Cancelled, Released);
 	}
-	Paths.CancelAll();
+	Queries.CancelAll();
 }
 
 FCustomNavRuntimeState::FRequestId FCustomNavRuntimeState::MakeRequestId()

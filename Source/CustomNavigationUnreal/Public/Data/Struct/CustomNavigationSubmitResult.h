@@ -15,7 +15,7 @@ struct FCustomNavSubmitResult
 	FCustomNavRequestHandle Handle;
 	/** Why a region submission is InvalidInput; empty otherwise. */
 	FCustomNavDiagnostics Diagnostics;
-	/** Revision of an accepted region submission, including a no-op update. Zero for path submissions or refusals. */
+	/** Revision of an accepted region submission, including a no-op update. Zero for query submissions or refusals. */
 	uint64 Revision = 0;
 
 	[[nodiscard]] bool IsAccepted() const { return Status == ECustomNavSubmitStatus::Accepted; }

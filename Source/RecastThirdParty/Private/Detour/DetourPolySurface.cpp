@@ -73,6 +73,25 @@ bool dtPolySurface::containsPointXZ(const dtMeshTile& tile, const dtPoly& poly, 
 	return inside;
 }
 
+bool dtPolySurface::passesEdgeTestsXZ(const dtMeshTile& tile, const dtPoly& poly, const float* point)
+{
+	// Same expressions as dtIntersectSegmentPoly2D, so the result matches its rounding.
+	for (int i = 0, prev = poly.vertCount - 1; i < poly.vertCount; prev = i++)
+	{
+		const float* a = &tile.verts[poly.verts[prev] * 3];
+		const float* b = &tile.verts[poly.verts[i] * 3];
+		float edge[3];
+		float diff[3];
+		dtVsub(edge, b, a);
+		dtVsub(diff, point, a);
+		if (dtVperp2D(edge, diff) < 0.0f)
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
 double dtPolySurface::distanceSquared(const float* a, const float* b)
 {
 	const double dx = static_cast<double>(a[0]) - b[0];

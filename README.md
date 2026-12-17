@@ -253,7 +253,7 @@ The scene is small, so the times are noisy and only their ratio matters: the edi
 
 ## Data-only runtime
 
-`FCustomNavRuntime` builds tiled regions and answers path queries without a `UWorld`, a tick or a callback. The caller supplies the geometry as immutable chunks, submits work from any thread and polls the results by handle. One builder bakes tiles and publishes meshes. A configurable set of query workers searches the published meshes. All workers sleep while idle. The runtime does not use the world subsystem, and the subsystem does not use the runtime; both build tiles with the same code. Chaos, Box3D and ECS code stay in the calling project.
+`FCustomNavRuntime` builds tiled regions and answers path and [spatial queries](#spatial-queries) without a `UWorld`, a tick or a callback. The caller supplies the geometry as immutable chunks, submits work from any thread and polls the results by handle. One builder bakes tiles and publishes meshes. A configurable set of query workers searches the published meshes. All workers sleep while idle. The runtime does not use the world subsystem, and the subsystem does not use the runtime; both build tiles with the same code. Chaos, Box3D and ECS code stay in the calling project.
 
 ```cpp
 #include "Runtime/CustomNavigationRuntime.h"
@@ -314,25 +314,79 @@ const FCustomNavSubmitResult Query = Runtime->SubmitPath(Path);
 
 | Limit | Default | Counts |
 |---|---|---|
-| `NumQueryWorkers` | 4 | Independent path search workers. Set to 1 for serial completion or 2–3 to limit query threads. |
-| `MaxPathRequests` | 4096 | Queries that are queued, running or finished and not collected |
-| `MaxPathResultBytes` | 32 MiB | Waypoints. A submitted query reserves room for its `MaxWaypoints` and gives back unused bytes when it finishes. If cancelled while running, it keeps its reservation until the worker has finished with it, even if the cancellation result has already been collected. |
+| `NumQueryWorkers` | 4 | Independent query workers, shared by paths and spatial queries. Set to 1 for serial completion or 2–3 to limit query threads. |
+| `MaxPathRequests` | 4096 | Queries of every kind (paths, projections, raycasts, reachability searches) that are queued, running or finished and not collected |
+| `MaxPathResultBytes` | 32 MiB | Waypoints and reachable polygons. A path reserves room for its `MaxWaypoints`, a reachability search for its `Limits.MaxPolygons` (`EstimateReachabilityResultBytes`); projections and raycasts reserve nothing. A query gives back unused bytes when it finishes. If cancelled while running, it keeps its reservation until the worker has finished with it, even if the cancellation result has already been collected. |
 | `MaxBuildRequests` | 256 | Region submissions that are waiting, running or finished and not collected |
 | `MaxGeometryBytes` | 256 MiB | Geometry reserved for submissions being prepared or for unfinished builds. Every submission counts its chunks in full, also shared ones. A build that was cancelled or replaced while it ran counts until the builder stops reading its geometry, which can be after its result was collected: on `QueueFull`, try again later |
 | `MaxRegions` | 64 | Regions that exist. Each keeps its mesh and its cached tiles, bounded by its grid and not by `MaxGeometryBytes` |
 
 Rules:
 - **Thread-safe.** Methods may be called from any thread. Destroy the runtime from outside its workers and after callers have stopped using it. Update bounds are mapped to tiles outside the shared lock. An external `Shutdown` or the destructor waits for the workers.
-- **One result per handle.** A result waits until it is collected and counts against the limits until then. Both collectors process handles in blocks, releasing the shared lock between blocks. They append finished results, keep handles that were still unfinished when looked up, and remove collected and unknown handles. A consumer that stops collecting eventually reaches `QueueFull`. `GetStats()` returns what counts against each limit.
-- **Only current meshes.** From acceptance of a build until publication, the affected region has no mesh. A query uses the mesh current when its worker takes the request. Collection checks freshness when extracting each result and turns an already stale route into `MeshUnavailable`. Different blocks in one collection call can observe different revisions. An extracted path can become stale before the call returns, so compare its revision with `GetCurrentMesh` when using it later. `Result.Revision`, `FCustomNavBuildCompletion::Revision` and `FCustomNavRegionMesh::Revision` identify the same build.
+- **One result per handle.** A result waits until it is collected and counts against the limits until then. The collectors process handles in blocks, releasing the shared lock between blocks. They append finished results, keep handles that were still unfinished when looked up, and remove collected and unknown handles. A consumer that stops collecting eventually reaches `QueueFull`. `GetStats()` returns what counts against each limit.
+- **Only current meshes.** From acceptance of a build until publication, the affected region has no mesh. A query uses the mesh current when its worker takes the request. Collection checks freshness when extracting each result and turns an already stale result of any query kind into `MeshUnavailable`. Different blocks in one collection call can observe different revisions. An extracted path can become stale before the call returns, so compare its revision with `GetCurrentMesh` when using it later. `Result.Revision`, `FCustomNavBuildCompletion::Revision` and `FCustomNavRegionMesh::Revision` identify the same build.
 - **Replaced builds.** A newer submission of a region ends its unfinished build as `Superseded`. Its dirty tiles are carried over, and tiles that were already baked and not touched again are kept. A region is published in one step when every dirty tile has a result, so a mesh never mixes revisions.
 - **Failed builds.** A tile that fails ends the build with its status and a `TileBuildFailed` error. Geometry is checked when a tile it reaches is baked, so a malformed chunk outside the region or in a tile that an update does not touch is not reported. The region has no mesh, and the next update bakes the failed build's tiles again together with its own. The same holds for a build ended by `Cancel`.
 - **Updates** pass all geometry of the region, not only what changed, and the bounds of everything that changed since the last accepted submission. Share the unchanged chunks and pass a new chunk for what changed: the runtime remembers the bounds of a chunk it has seen. Use the last accepted build submission's `Revision` as `ExpectedRevision` when preparing an update across calls or threads. The runtime checks that revision at entry and rejects another update that wins admission during preparation. A dirty box with `Min > Max` is `InvalidInput`. An update refused with `QueueFull` changed nothing, so its bounds belong in the next one. An update that touches no tile of a finished region completes at once and the mesh stays current.
 - **Coordinate frame.** `CoordinateFrame` is a number the caller changes when its world origin moves. Updates and queries must name the frame of the region. Submitting a region in another frame replaces it and ends its outstanding work, like removing it first.
-- **Cancellation.** `Cancel(Handle)` ends a queued or running request at once as `Cancelled`. The result still has to be collected. A cancelled build stops at its next cancellation check. Cancellation skips a path search that has yet to start; a search already running finishes and its result is dropped.
+- **Cancellation.** `Cancel(Handle)` ends a queued or running request at once as `Cancelled`. The result still has to be collected. A cancelled build stops at its next cancellation check. Cancellation skips a query that has yet to start; a search already running finishes and its result is dropped.
 - **Shutdown.** `Shutdown` ends every unfinished request as `Cancelled`, removes all regions and tells all workers to stop. Calls from any navigation worker request the stop and return. A call to `Shutdown` or destruction from outside the navigation workers also joins all workers. Finished results can still be collected and previously found routes come back as `MeshUnavailable` because their region is gone.
 - **Order.** Queries take work from the queue in submission order. With multiple query workers, later requests can finish sooner. Match results by handle. Regions are built one at a time; one that is submitted again goes behind the others that wait, so constant changes to one region do not hold up the rest. There is no debounce and no stale publication: a region that changes faster than it builds has no mesh until the changes pause.
 - `GetCurrentMesh(Key)` returns the published `FCustomNavRegionMeshPtr`, for example to draw it. It stays alive as long as you hold it.
+
+### Spatial queries
+
+Three more queries share the path queue: its request and memory limits, its order, cancellation, shutdown and the freshness check at collection. A query worker runs each on the mesh that is current when it takes the query, off the game thread, and the result names that mesh's revision.
+
+```cpp
+FCustomNavProjectionSubmission Projection;
+Projection.Request.Key = Region.Region.Key;
+Projection.Request.Point = Location;
+Projection.Request.Extent = FVector(50.0, 50.0, 250.0);    // half size of the search box [cm]
+Projection.Request.Filter.ExcludeArea(WaterArea);           // optional, for all three queries; paths have no filter
+const FCustomNavSubmitResult Projected = Runtime->SubmitProjection(Projection);
+
+FCustomNavRaycastSubmission Ray;
+Ray.Request.Key = Region.Region.Key;
+Ray.Request.Start.Location = From;                          // or Start.Polygon from an earlier result
+Ray.Request.End = To;
+const FCustomNavSubmitResult Traced = Runtime->SubmitRaycast(Ray);
+
+FCustomNavReachabilitySubmission Reach;
+Reach.Request.Key = Region.Region.Key;
+Reach.Request.Start.Location = From;
+Reach.Request.MaxCost = 1500.f;                             // centimetres on areas of cost 1
+Reach.Request.AreaCosts = {{MudArea, 3.f}};                 // cost per centimetre; unlisted areas cost 1
+Reach.Request.Limits.MaxSearchNodes = 2048;                 // polygons the search may discover
+Reach.Request.Limits.MaxPolygons = 256;                     // polygons the result may hold
+const FCustomNavSubmitResult Reached = Runtime->SubmitReachability(Reach);
+
+// CollectProjections, CollectRaycasts and CollectReachability work like CollectPaths. Each takes only its own kind:
+// it drops handles of builds and of other query kinds from its input, and their results wait for their own collector.
+```
+
+| Query | Does | Result |
+|---|---|---|
+| Projection | Finds the navmesh point nearest to `Point` inside the box around it. Every tile the box reaches is searched, so a box across a seam finds the surface on either side; over stacked floors the nearest surface in the box wins. | `Location` (inside the box), `Polygon`, `Area` |
+| Raycast | Traces along the surface from the start toward `End`, like Detour's raycast: in 2D, ignoring the height of `End`, so it suits short checks on one storey. It crosses connected seams; a mesh edge, an unconnected seam or a polygon the filter excludes stops it. | `bIsBlocked`, `Fraction`, `Location`, `HitNormal` (horizontal, toward the start; zero if the trace runs exactly through a polygon corner), `StartPolygon`, `EndPolygon` |
+| Reachability | Dijkstra from the start polygon over connected polygons and tiles, up to `MaxCost`. A step costs the distance between the points where the search enters two polygons (portal midpoints, as in Detour's own searches) times the area cost of the polygon it runs in. | `Polygons` in order of cost, the start first: polygon, entry point, cost, area; `Truncation` |
+
+`ECustomNavQueryStatus`, the outcome of a spatial query:
+
+| Status | Meaning |
+|---|---|
+| `Success` | The query ran. A blocked raycast and a truncated reachability search are successes too. |
+| `NoSurface` | The region has a mesh, but no polygon the filter allows inside the box: the projection's box or the start's `ProjectionExtent`. |
+| `InvalidStart` | `Start.Polygon` names another revision, is not a polygon of the mesh, or is excluded by the filter. |
+| `InvalidInput` | A point is too far from the region's origin for Detour's floats. Malformed requests are refused at submission instead. |
+| `MeshUnavailable` | No current mesh: the region does not exist, is in another frame or is being built, or it was rebuilt or removed before the result was collected. No revision. |
+| `QueryLimitExceeded` | A raycast crossed more than `MaxVisitedPolygons` polygons, or a result did not fit the memory limit. |
+| `QueryFailed` | Detour failed, for example out of memory. |
+| `Cancelled` | Cancelled, or the runtime shut down. No revision. |
+
+- **Polygon references.** `FCustomNavPolygonRef` is a revision and a Detour polygon id. Every publication assembles a new navmesh and reuses the ids, so a query accepts `Start.Polygon` only on the revision it names; after a rebuild, project again. Revisions are counted per runtime, so pass a reference only to the runtime that returned it.
+- **Area filter.** `FCustomNavAreaFilter::ExcludeArea` hides the polygons of an area on every tile: a projection skips them, a raycast stops at their edge and a reachability search does not enter them. An excluded start polygon is `InvalidStart`; a start location with no allowed surface in its box is `NoSurface`.
+- **Truncation.** `Limits.MaxSearchNodes` caps the polygons a reachability search may discover (its work) and `Limits.MaxPolygons` the polygons it may return (its memory). Reaching one ends the search with `Truncation` set to `SearchLimit` or `OutputLimit`. The polygons returned keep their order and final costs, but others within the budget are missing.
 
 ### Headless runtime benchmark
 
@@ -745,6 +799,25 @@ Close the editor, build the editor target, then run:
 | `CustomNavigation.Runtime.Concurrency` | Three threads send 6,000 queries while one of two regions is rebuilt 100 times: one result each, no route older than a mesh seen before, and the other region answers every query |
 | `CustomNavigation.Runtime.Config`, `.InvalidRegion`, `.InvalidUpdate`, `.InvalidPath` | Limits that are not positive and malformed submissions are refused and leave nothing behind |
 | `CustomNavigation.Runtime.NoEffect` | Handles of the other kind and updates that touch no tile |
+| `CustomNavigation.Runtime.Projection.StackedFloors` | A deck over the floor: a box around either one finds it, and a box tall enough for both finds the nearer one, always inside the box |
+| `CustomNavigation.Runtime.Projection.SeamBox` | A box across the seam to a raised tile finds the raised surface beyond the seam; a box that stops short of the seam finds `NoSurface` |
+| `CustomNavigation.Runtime.Projection.AreaFilter` | `MeshUnavailable` before the region exists; a point on an area strip finds the strip, `NoSurface` with the strip excluded, and the walkable floor beside it with a wider box; a point far above the floor is `NoSurface` |
+| `CustomNavigation.Runtime.Raycast.OpenSeam` | Clear traces across the X seam and across both seams end below the target in another tile; starting from the reported start polygon gives the same polygons |
+| `CustomNavigation.Runtime.Raycast.BlockedSeam` | A trace toward a raised tile stops before the seam, with a fraction that matches the location and a normal toward the start |
+| `CustomNavigation.Runtime.Raycast.FilteredArea` | An excluded area strip beyond the seam stops the trace at its edge; a start on the strip is `NoSurface`, and the strip's polygon as start is `InvalidStart` |
+| `CustomNavigation.Runtime.Raycast.InvalidStart` | Start polygons of another revision, unknown or wider than 32 bits are `InvalidStart`; a start off the navmesh is `NoSurface`; one polygon is too few for a trace across a seam (`QueryLimitExceeded`) |
+| `CustomNavigation.Runtime.Raycast.StartPolygon` | 64 locations just past the diagonal edge of a triangular floor, each with the nearest polygon as start: the trace starts on that edge and runs outward (blocked at once) and inward (clear). Without `closestPointInsidePoly` some outward traces failed |
+| `CustomNavigation.Runtime.Reachability.Tiles` | A search crosses both connected seams, never reaches the raised tile, and from the raised tile stays on it; costs rise from 0 at the start and stay within the budget; a small budget returns fewer polygons and a budget of 0 only the start |
+| `CustomNavigation.Runtime.Reachability.WeightedArea` | A costly area strip makes every polygon beyond it dearer by at least half its crossing; an excluded strip is not entered and nothing beyond it is reached |
+| `CustomNavigation.Runtime.Reachability.Truncation` | `OutputLimit` with exactly `MaxPolygons` polygons, and `SearchLimit` with `MaxSearchNodes` at half the polygons of the full search (at least the minimum); both return the first polygons of the full search, in its order and with its costs |
+| `CustomNavigation.Runtime.Reachability.StartPolygon` | A search from the start polygon finds what the search from its location finds, also with the location far off the polygon; a polygon of another revision is `InvalidStart` |
+| `CustomNavigation.Runtime.SpatialQueries.StaleResults` | Finished results of all three kinds collected after a rebuild, a search that ran on the replaced revision, and a raycast collected after the region was removed are `MeshUnavailable` without revision or polygons |
+| `CustomNavigation.Runtime.SpatialQueries.SharedLimits` | Projections, raycasts and paths share the request limit; a search reserves its output, so a second one is `QueueFull` and one that can never fit is `InvalidInput` |
+| `CustomNavigation.Runtime.SpatialQueries.Cancel` | Queued and running spatial queries end as `Cancelled` while the worker is held; the path, raycast, reachability and build collectors each drop a projection handle and leave its result to `CollectProjections` |
+| `CustomNavigation.Runtime.SpatialQueries.InvalidInput` | Malformed projections, raycasts and searches (key, NaN, boxes, limits, budget, area costs) are refused; queries in another frame are `MeshUnavailable` |
+| `CustomNavigation.Runtime.SpatialQueries.OutOfRange` | A projection point, raycast end or search start beyond float range from the origin is `InvalidInput` from the worker, without a revision |
+| `CustomNavigation.Runtime.SpatialQueries.QueryFailed` | Each Detour allocation of a raycast's and a search's setup failing in turn gives `QueryFailed` with the mesh's revision; the next query on the same worker succeeds |
+| `CustomNavigation.Runtime.SpatialQueries.Shutdown` | One worker holds a search while a raycast and a projection wait in the queue: a shutdown ends all three as `Cancelled` before the worker stops; later submissions of each kind are `ShutDown` |
 | `CustomNavigation.API.*`, `CustomNavigation.Workflow.*` | Raw Recast and Detour smoke tests |
 
 Coordinator tests swap in a manual executor (`SetBuildExecutorForTesting`, `SetAutoScheduleForTesting(false)`), so the test decides exactly when jobs run (`FManualQueue::RunWorkers`) and when results are applied (`ProcessCompletedBuilds`). They also set a fake clock (`SetClockForTesting`) and zero debounce, so scheduling is deterministic. Path tests do the same through `FCustomNavPathTestEnv`, and tile tests through `FCustomNavTileTestEnv`, which counts launched jobs to prove which tiles went through Recast.
@@ -754,7 +827,7 @@ Runtime tests use the real workers. `FCustomNavRuntimeTestGate` holds them at a 
 ## Limitations and known issues
 
 - **Tiled regions are bounded and local to one region.** A tiled region holds at most 256 tiles and 65536 cm, must be a whole number of tiles and keeps every tile in memory; there is no tile streaming or World Partition integration. Tiles bake one at a time on the shared build thread, and every publication reassembles the whole Detour navmesh on the game thread from cached data. Single-region builds are still limited by `MaxGridCells`.
-- **Path queries search one region.** A route cannot cross from one region into another; inside a tiled region it crosses tile seams. The subsystem's queries run synchronously on the game thread (`FCustomNavRuntime` has its own query thread), all walkable areas cost the same, and there are no off-mesh links.
+- **Path queries search one region.** A route cannot cross from one region into another; inside a tiled region it crosses tile seams. The subsystem's queries run synchronously on the game thread (`FCustomNavRuntime` has its own query thread), all walkable areas cost the same for routes (only reachability searches of `FCustomNavRuntime` take area costs), and there are no off-mesh links.
 - **Geometry only from providers.** The level is not scanned: only registered boxes and static mesh components (and custom providers) contribute; there is no automatic collection of landscape or other collision yet.
 - **Static mesh collision.** Instanced and spline mesh components, tapered capsules and level sets are not supported. The core provider reads only complex collision, which has no inside: register obstacles that stand on a floor through an obstacle-only provider (`Area` = `Null`), whose walls and top block the agent, or enable CustomNavigationChaos for solid simple shapes; a floor enclosed by a closed complex mesh stays as an unreachable island. Static mesh LODs and per-section collision flags are honoured through `GetPhysicsTriMeshData`, but not covered by automation tests (that needs a built test mesh). The providers have been verified in the editor (automation tests, cooked path simulated); a packaged build has not been tested yet.
 - **One build thread for the whole process.** Builds of all worlds (editor, PIE clients) run one after another on `CustomNavBuild`; there is no parallelism across cores yet.

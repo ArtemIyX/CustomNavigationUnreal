@@ -7,9 +7,12 @@
 /** What counts against the limits of FCustomNavRuntimeConfig at one moment. */
 struct FCustomNavRuntimeStats
 {
-	/** Path queries without a collected result. */
+	/** Queries of every kind (paths, projections, raycasts, reachability) without a collected result. */
 	int32 NumPathRequests = 0;
-	/** Waypoint bytes reserved for queued or running searches, including cancelled work still draining, or held by results. */
+	/**
+	 * Waypoint and reachable polygon bytes reserved for queued or running searches, including cancelled work still
+	 * draining, or held by results.
+	 */
 	int64 PathResultBytes = 0;
 	/** Region submissions without a collected result. */
 	int32 NumBuildRequests = 0;

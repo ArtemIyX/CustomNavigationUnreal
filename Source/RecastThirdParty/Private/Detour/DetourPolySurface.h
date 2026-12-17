@@ -15,6 +15,8 @@ public:
 		const dtMeshTile& tile, const dtPoly& poly, const double* center, const double* halfExtents, double* closest);
 	static bool containsPointXZ(const dtMeshTile& tile, const dtPoly& poly, const float* point);
 	static bool containsPointXZ(const dtMeshTile& tile, const dtPoly& poly, const double* point);
+	/// The float edge test raycast applies to its start polygon: true when no edge has the point on its outer side.
+	static bool passesEdgeTestsXZ(const dtMeshTile& tile, const dtPoly& poly, const float* point);
 	static double distanceSquared(const float* a, const float* b);
 
 private:
