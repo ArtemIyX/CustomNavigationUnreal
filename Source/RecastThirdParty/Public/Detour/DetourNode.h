@@ -46,6 +46,7 @@ struct RECASTTHIRDPARTY_API dtNode
 	unsigned int state : DT_NODE_STATE_BITS;	///< extra state information. A polyRef can have multiple nodes with different extra info. see DT_MAX_STATES_PER_NODE
 	unsigned int flags : 3;						///< Node flags. A combination of dtNodeFlags.
 	dtPolyRef id;								///< Polygon ref the node corresponds to.
+	dtPolyRef costEntryRef;					///< CustomNavigation: previous polygon for cost search states.
 };
 
 static const int DT_MAX_STATES_PER_NODE = 1 << DT_NODE_STATE_BITS;	// number of extra states per node. See dtNode::state
@@ -62,6 +63,10 @@ public:
 	// There can be more than one node for the same polyRef but with different extra state information
 	dtNode* getNode(dtPolyRef id, unsigned char state=0);	
 	dtNode* findNode(dtPolyRef id, unsigned char state);
+	// CustomNavigation: cost searches distinguish the polygon through which a node was entered.
+	dtNode* findCostNode(dtPolyRef id, dtPolyRef entryRef);
+	dtNode* getCostNode(dtPolyRef id, dtPolyRef entryRef);
+	bool hasClosedCostNode(dtPolyRef id) const;
 	unsigned int findNodes(dtPolyRef id, dtNode** nodes, const int maxNodes);
 
 	inline unsigned int getNodeIdx(const dtNode* node) const

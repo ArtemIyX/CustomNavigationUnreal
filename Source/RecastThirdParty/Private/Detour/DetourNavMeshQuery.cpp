@@ -711,10 +711,11 @@ class dtFindNearestPolyQuery : public dtPolyQuery
 	double m_precisePoint[3];
 	bool m_overPoly;
 	bool m_allowExactProjection;
+	bool m_rankByDistance;
 
 public:
 	dtFindNearestPolyQuery(const dtNavMeshQuery* query, const float* center, const double* exactCenter = nullptr,
-		const double* halfExtents = nullptr, const bool allowExactProjection = false)
+		const double* halfExtents = nullptr, const bool allowExactProjection = false, const bool rankByDistance = false)
 		: m_query(query)
 		, m_center(center)
 		, m_exactCenter(exactCenter)
@@ -725,6 +726,7 @@ public:
 		, m_precisePoint()
 		, m_overPoly(false)
 		, m_allowExactProjection(allowExactProjection)
+		, m_rankByDistance(rankByDistance)
 	{
 	}
 
@@ -817,11 +819,11 @@ public:
 			}
 
 			double distance = 0.0;
-			if (usedExactProjection)
+			if (usedExactProjection || m_rankByDistance)
 			{
 				for (int axis = 0; axis < 3; ++axis)
 				{
-					const double delta = exactPtPoly[axis] - m_exactCenter[axis];
+					const double delta = (usedExactProjection ? exactPtPoly[axis] : closestPtPoly[axis]) - m_exactCenter[axis];
 					distance += delta * delta;
 				}
 			}
@@ -1003,7 +1005,7 @@ dtStatus dtNavMeshQuery::findNearestPolyPrecise(const double* center, const doub
 	}
 
 	// One query keeps the nearest hit across tiles.
-	dtFindNearestPolyQuery query(this, queryCenter, center, halfExtents, true);
+	dtFindNearestPolyQuery query(this, queryCenter, center, halfExtents, true, true);
 	for (int i = 0; i < m_nav->getMaxTiles(); ++i)
 	{
 		const dtMeshTile* tile = m_nav->getTile(i);
@@ -3244,7 +3246,7 @@ dtStatus dtNavMeshQuery::findPolysAroundCircle(dtPolyRef startRef, const float* 
 /// @par
 ///
 /// CustomNavigation: a Dijkstra search bounded by cost instead of a circle. Unlike findPolysAroundCircle it stops at
-/// the first polygon it cannot hold within maxNodes, because a polygon left out could have led to a cheaper route to
+/// the first portal-entry state it cannot hold within maxNodes, because a state left out could have led to a cheaper route to
 /// every polygon found after it. So every returned cost is the cheapest one the search graph has.
 ///
 dtStatus dtNavMeshQuery::findPolysWithinCost(dtPolyRef startRef, const float* startPos, const float maxCost,
@@ -3271,7 +3273,7 @@ dtStatus dtNavMeshQuery::findPolysWithinCost(dtPolyRef startRef, const float* st
 	m_nodePool->clear();
 	m_openList->clear();
 
-	dtNode* startNode = openCostNode(startRef, startPos, result->maxNodes);
+	dtNode* startNode = openCostNode(startRef, 0, startPos, result->maxNodes);
 	dtAssert(startNode);
 	startNode->flags = DT_NODE_OPEN;
 	m_openList->push(startNode);
@@ -3281,28 +3283,31 @@ dtStatus dtNavMeshQuery::findPolysWithinCost(dtPolyRef startRef, const float* st
 	while (!m_openList->empty())
 	{
 		dtNode* bestNode = m_openList->pop();
+		const bool alreadyReturned = m_nodePool->hasClosedCostNode(bestNode->id);
 		bestNode->flags &= ~DT_NODE_OPEN;
 		bestNode->flags |= DT_NODE_CLOSED;
 
-		// Only polygons within maxCost are ever opened, so this one is a result that does not fit.
-		if (count >= result->maxResult)
+		if (!alreadyReturned)
 		{
-			status |= DT_BUFFER_TOO_SMALL;
-			break;
+			if (count >= result->maxResult)
+			{
+				status |= DT_BUFFER_TOO_SMALL;
+				break;
+			}
+			if (result->resultRef)
+			{
+				result->resultRef[count] = bestNode->id;
+			}
+			if (result->resultCost)
+			{
+				result->resultCost[count] = bestNode->total;
+			}
+			if (result->resultPos)
+			{
+				dtVcopy(&result->resultPos[count * 3], bestNode->pos);
+			}
+			++count;
 		}
-		if (result->resultRef)
-		{
-			result->resultRef[count] = bestNode->id;
-		}
-		if (result->resultCost)
-		{
-			result->resultCost[count] = bestNode->total;
-		}
-		if (result->resultPos)
-		{
-			dtVcopy(&result->resultPos[count * 3], bestNode->pos);
-		}
-		++count;
 
 		if (!expandCostNode(bestNode, maxCost, filter, result->maxNodes))
 		{
@@ -3349,13 +3354,13 @@ bool dtNavMeshQuery::expandCostNode(dtNode* bestNode, const float maxCost, const
 			continue;
 		}
 
-		dtNode* neighbourNode = m_nodePool->findNode(neighbourRef, 0);
+		dtNode* neighbourNode = m_nodePool->findCostNode(neighbourRef, bestRef);
 		if (neighbourNode && (neighbourNode->flags & DT_NODE_CLOSED))
 		{
 			continue;
 		}
 
-		// A polygon keeps the point it was first entered at, as in findPolysAroundCircle.
+		// Each incoming polygon has its own portal midpoint and search state.
 		float neighbourPos[3];
 		if (neighbourNode)
 		{
@@ -3381,7 +3386,7 @@ bool dtNavMeshQuery::expandCostNode(dtNode* bestNode, const float maxCost, const
 
 		if (!neighbourNode)
 		{
-			neighbourNode = openCostNode(neighbourRef, neighbourPos, maxNodes);
+			neighbourNode = openCostNode(neighbourRef, bestRef, neighbourPos, maxNodes);
 		}
 		if (!neighbourNode)
 		{
@@ -3403,13 +3408,13 @@ bool dtNavMeshQuery::expandCostNode(dtNode* bestNode, const float maxCost, const
 	return true;
 }
 
-dtNode* dtNavMeshQuery::openCostNode(const dtPolyRef ref, const float* pos, const int maxNodes) const
+dtNode* dtNavMeshQuery::openCostNode(const dtPolyRef ref, const dtPolyRef entryRef, const float* pos, const int maxNodes) const
 {
 	if (m_nodePool->getNodeCount() >= maxNodes)
 	{
 		return nullptr;
 	}
-	dtNode* node = m_nodePool->getNode(ref);
+	dtNode* node = m_nodePool->getCostNode(ref, entryRef);
 	if (node)
 	{
 		dtVcopy(node->pos, pos);

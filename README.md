@@ -357,7 +357,7 @@ Reach.Request.Key = Region.Region.Key;
 Reach.Request.Start.Location = From;
 Reach.Request.MaxCost = 1500.f;                             // centimetres on areas of cost 1
 Reach.Request.AreaCosts = {{MudArea, 3.f}};                 // cost per centimetre; unlisted areas cost 1
-Reach.Request.Limits.MaxSearchNodes = 2048;                 // polygons the search may discover
+Reach.Request.Limits.MaxSearchNodes = 2048;                 // portal-entry states the search may discover
 Reach.Request.Limits.MaxPolygons = 256;                     // polygons the result may hold
 const FCustomNavSubmitResult Reached = Runtime->SubmitReachability(Reach);
 
@@ -386,7 +386,7 @@ const FCustomNavSubmitResult Reached = Runtime->SubmitReachability(Reach);
 
 - **Polygon references.** `FCustomNavPolygonRef` is a revision and a Detour polygon id. Every publication assembles a new navmesh and reuses the ids, so a query accepts `Start.Polygon` only on the revision it names; after a rebuild, project again. Revisions are counted per runtime, so pass a reference only to the runtime that returned it.
 - **Area filter.** `FCustomNavAreaFilter::ExcludeArea` hides the polygons of an area on every tile: a projection skips them, a raycast stops at their edge and a reachability search does not enter them. An excluded start polygon is `InvalidStart`; a start location with no allowed surface in its box is `NoSurface`.
-- **Truncation.** `Limits.MaxSearchNodes` caps the polygons a reachability search may discover (its work) and `Limits.MaxPolygons` the polygons it may return (its memory). Reaching one ends the search with `Truncation` set to `SearchLimit` or `OutputLimit`. The polygons returned keep their order and final costs, but others within the budget are missing.
+- **Truncation.** `Limits.MaxSearchNodes` caps the portal-entry states a reachability search may discover (its work) and `Limits.MaxPolygons` the polygons it may return (its memory). Reaching one ends the search with `Truncation` set to `SearchLimit` or `OutputLimit`. The polygons returned keep their order and final costs, but others within the budget are missing.
 
 ### Headless runtime benchmark
 

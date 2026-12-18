@@ -18,7 +18,7 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavReachabilityLimits
 	/** Upper bound of MaxPolygons, so a typo cannot allocate gigabytes. */
 	static constexpr int32 MaxPolygonsLimit = FCustomNavPathLimits::MaxBufferEntries;
 
-	/** Polygons the search may discover, returned or not; MinSearchNodes..MaxSearchNodesLimit. */
+	/** Portal-entry states the search may discover, returned or not; MinSearchNodes..MaxSearchNodesLimit. */
 	int32 MaxSearchNodes = DefaultMaxSearchNodes;
 	/** Polygons the result may hold; 1..MaxPolygonsLimit. */
 	int32 MaxPolygons = DefaultMaxPolygons;

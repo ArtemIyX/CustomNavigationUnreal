@@ -649,7 +649,7 @@ private:
 	bool expandCostNode(struct dtNode* bestNode, const float maxCost, const dtQueryFilter* filter,
 						const int maxNodes) const;
 	/// CustomNavigation: a node for ref entered at pos, or nullptr when the pool already holds maxNodes nodes.
-	struct dtNode* openCostNode(dtPolyRef ref, const float* pos, const int maxNodes) const;
+	struct dtNode* openCostNode(dtPolyRef ref, dtPolyRef entryRef, const float* pos, const int maxNodes) const;
 
 	const dtNavMesh* m_nav;				///< Pointer to navmesh data.
 

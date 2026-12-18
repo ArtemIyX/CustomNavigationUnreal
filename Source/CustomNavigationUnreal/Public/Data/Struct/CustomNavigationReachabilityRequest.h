@@ -13,7 +13,7 @@
  * Input of FCustomNavRuntime::SubmitReachability: every polygon an agent at the start can reach for at most MaxCost.
  * The cost of a polygon is the cheapest sum, along the polygons crossed, of the distance travelled in each polygon
  * times its area cost. Distances run between the points where the search enters the polygons (portal midpoints), as in
- * Detour's own Dijkstra searches, so they approximate the travel distance rather than follow a straightened route.
+ * a portal-midpoint graph, so they approximate the travel distance rather than follow a straightened route.
  */
 struct CUSTOMNAVIGATIONUNREAL_API FCustomNavReachabilityRequest
 {
