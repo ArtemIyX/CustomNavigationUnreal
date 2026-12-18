@@ -3,14 +3,14 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Data/Struct/CustomNavigationPathRequest.h"
+#include "Data/Struct/CustomNavigationQueryRequest.h"
 #include "Data/Struct/CustomNavigationRegionMesh.h"
 
-/** One path query taken by the query worker. The mesh is immutable, so the whole query sees one revision. */
-struct FCustomNavPathJob
+/** One query taken by a query worker. The mesh is immutable, so the whole query sees one revision. */
+struct FCustomNavQueryJob
 {
 	uint64 Id = 0;
-	FCustomNavPathRequest Request;
+	FCustomNavQueryRequest Request;
 	/** Current mesh of the region when the query started; null when it had none. */
 	FCustomNavRegionMeshPtr Mesh;
 };

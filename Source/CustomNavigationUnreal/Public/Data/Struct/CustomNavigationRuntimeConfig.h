@@ -22,11 +22,15 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRuntimeConfig
 	static constexpr FByteCount DefaultMaxPathResultBytes = 32ll * 1024ll * 1024ll;
 	static constexpr FByteCount DefaultMaxGeometryBytes = 256ll * 1024ll * 1024ll;
 
-	/** Path queries that are queued, running or finished and not collected. */
+	/**
+	 * Queries that are queued, running or finished and not collected: paths, projections, raycasts and reachability
+	 * searches share this limit and one queue.
+	 */
 	int32 MaxPathRequests = DefaultMaxPathRequests;
 	/**
-	 * Waypoint memory [bytes]. A query reserves room for its MaxWaypoints when submitted, then gives back what its route
-	 * did not use. A cancelled running query keeps its reservation until the worker has discarded the result.
+	 * Result memory of paths and reachability searches [bytes]. A query reserves room for its MaxWaypoints or MaxPolygons
+	 * when submitted, then gives back what its result did not use. A cancelled running query keeps its reservation until
+	 * the worker has discarded the result. Projections and raycasts reserve nothing.
 	 */
 	FByteCount MaxPathResultBytes = DefaultMaxPathResultBytes;
 	/** Region submissions that are waiting, running or finished and not collected. */
@@ -47,6 +51,10 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRuntimeConfig
 
 	/** Conservative waypoint allocation charge for a query with this waypoint limit. */
 	[[nodiscard]] static FByteCount EstimatePathResultBytes(int32 MaxWaypoints);
+	/** Conservative polygon allocation charge for a reachability search with this output limit. */
+	[[nodiscard]] static FByteCount EstimateReachabilityResultBytes(int32 MaxPolygons);
+	/** Conservative charge for an allocation of Bytes with this alignment, rounded the way the allocator rounds it. */
+	[[nodiscard]] static FByteCount EstimateAllocationBytes(SIZE_T Bytes, uint32 Alignment);
 
 	/** Every limit must be positive. */
 	[[nodiscard]] bool IsValid() const;

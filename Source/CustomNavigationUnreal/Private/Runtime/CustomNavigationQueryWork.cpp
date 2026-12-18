@@ -1,10 +1,10 @@
 // Created by Stalker7274
 
 #include "Runtime/CustomNavigationQueryWork.h"
-#include "Data/Struct/CustomNavigationPathJob.h"
-#include "Data/Struct/CustomNavigationPathResult.h"
+#include "Data/Struct/CustomNavigationQueryJob.h"
 #include "Data/Struct/CustomNavigationRequestHandle.h"
 #include "Query/CustomNavigationDetourMesh.h"
+#include "Runtime/CustomNavigationQueryResults.h"
 #include "Runtime/CustomNavigationRuntimeProbe.h"
 #include "Runtime/CustomNavigationRuntimeState.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
@@ -19,8 +19,8 @@ FCustomNavQueryWork::FCustomNavQueryWork(
 
 bool FCustomNavQueryWork::RunNext()
 {
-	FCustomNavPathJob Job;
-	if (!State.BeginPath(WorkerIndex, Job))
+	FCustomNavQueryJob Job;
+	if (!State.BeginQuery(WorkerIndex, Job))
 	{
 		return false;
 	}
@@ -28,33 +28,78 @@ bool FCustomNavQueryWork::RunNext()
 	{
 		Probe->OnQueryStarting(FCustomNavRequestHandle{Job.Id});
 	}
-	FCustomNavPathResult Result;
-	if (!State.IsRunningPathCancelled(WorkerIndex))
-	{
-		Result = FindPath(Job);
-	}
-	State.FinishPath(WorkerIndex, Job.Id, MoveTemp(Result));
+	FCustomNavQueryResult Result =
+		State.IsRunningQueryCancelled(WorkerIndex)
+			? FCustomNavQueryResults::MakeCancelled(FCustomNavQueryResults::GetKind(Job.Request))
+			: RunQuery(Job);
+	State.FinishQuery(WorkerIndex, Job.Id, MoveTemp(Result));
 	return true;
 }
 
-FCustomNavPathResult FCustomNavQueryWork::FindPath(const FCustomNavPathJob& Job)
+FCustomNavQueryResult FCustomNavQueryWork::RunQuery(const FCustomNavQueryJob& Job)
 {
-	FCustomNavPathResult Result;
+	const ECustomNavQueryKind Kind = FCustomNavQueryResults::GetKind(Job.Request);
 	if (!Job.Mesh.IsValid())
 	{
-		Result.Status = ECustomNavPathStatus::MeshUnavailable;
-		return Result;
+		return FCustomNavQueryResults::MakeUnavailable(Kind);
 	}
 	check(Job.Mesh->DetourMesh.IsValid());
+	const FCustomNavRegionMesh& Mesh = *Job.Mesh;
+	switch (Kind)
+	{
+		case ECustomNavQueryKind::Path:
+			return FindPath(Mesh, Job.Request.Get<FCustomNavPathRequest>());
+		case ECustomNavQueryKind::Projection:
+			return Project(Mesh, Job.Request.Get<FCustomNavProjectionRequest>());
+		case ECustomNavQueryKind::Raycast:
+			return Raycast(Mesh, Job.Request.Get<FCustomNavRaycastRequest>());
+		case ECustomNavQueryKind::Reachability:
+			return FindReachable(Mesh, Job.Request.Get<FCustomNavReachabilityRequest>());
+	}
+	checkNoEntry();
+	return FCustomNavQueryResults::MakeUnavailable(Kind);
+}
+
+FCustomNavQueryResult FCustomNavQueryWork::FindPath(
+	const FCustomNavRegionMesh& Mesh, const FCustomNavPathRequest& Request)
+{
 #if CPUPROFILERTRACE_ENABLED
 	TRACE_CPUPROFILER_EVENT_SCOPE(CustomNav_SolvePath);
 #endif
-	Result = Query.FindPath(*Job.Mesh->DetourMesh, Job.Request);
+	FCustomNavPathResult Result = PathQuery.FindPath(*Mesh.DetourMesh, Request);
 	if (Result.Status != ECustomNavPathStatus::InvalidInput)
 	{
-		Result.Revision = Job.Mesh->Revision;
+		Result.Revision = Mesh.Revision;
 	}
 	// Growing an array leaves slack, and a short route must not hold more than its MaxWaypoints reserved.
 	Result.Waypoints.Shrink();
-	return Result;
+	return FCustomNavQueryResult(TInPlaceType<FCustomNavPathResult>(), MoveTemp(Result));
+}
+
+FCustomNavQueryResult FCustomNavQueryWork::Project(
+	const FCustomNavRegionMesh& Mesh, const FCustomNavProjectionRequest& Request)
+{
+#if CPUPROFILERTRACE_ENABLED
+	TRACE_CPUPROFILER_EVENT_SCOPE(CustomNav_Project);
+#endif
+	return FCustomNavQueryResult(TInPlaceType<FCustomNavProjectionResult>(), SpatialQuery.Project(Mesh, Request));
+}
+
+FCustomNavQueryResult FCustomNavQueryWork::Raycast(
+	const FCustomNavRegionMesh& Mesh, const FCustomNavRaycastRequest& Request)
+{
+#if CPUPROFILERTRACE_ENABLED
+	TRACE_CPUPROFILER_EVENT_SCOPE(CustomNav_Raycast);
+#endif
+	return FCustomNavQueryResult(TInPlaceType<FCustomNavRaycastResult>(), SpatialQuery.Raycast(Mesh, Request));
+}
+
+FCustomNavQueryResult FCustomNavQueryWork::FindReachable(
+	const FCustomNavRegionMesh& Mesh, const FCustomNavReachabilityRequest& Request)
+{
+#if CPUPROFILERTRACE_ENABLED
+	TRACE_CPUPROFILER_EVENT_SCOPE(CustomNav_FindReachable);
+#endif
+	return FCustomNavQueryResult(
+		TInPlaceType<FCustomNavReachabilityResult>(), SpatialQuery.FindReachable(Mesh, Request));
 }

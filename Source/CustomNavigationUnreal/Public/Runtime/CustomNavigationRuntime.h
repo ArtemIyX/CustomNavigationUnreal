@@ -6,6 +6,12 @@
 #include "Data/Struct/CustomNavigationBuildCompletion.h"
 #include "Data/Struct/CustomNavigationPathCompletion.h"
 #include "Data/Struct/CustomNavigationPathSubmission.h"
+#include "Data/Struct/CustomNavigationProjectionCompletion.h"
+#include "Data/Struct/CustomNavigationProjectionSubmission.h"
+#include "Data/Struct/CustomNavigationRaycastCompletion.h"
+#include "Data/Struct/CustomNavigationRaycastSubmission.h"
+#include "Data/Struct/CustomNavigationReachabilityCompletion.h"
+#include "Data/Struct/CustomNavigationReachabilitySubmission.h"
 #include "Data/Struct/CustomNavigationRegionBuildRequest.h"
 #include "Data/Struct/CustomNavigationRegionMesh.h"
 #include "Data/Struct/CustomNavigationRegionUpdateRequest.h"
@@ -22,17 +28,19 @@ class FCustomNavRuntimeState;
 class FCustomNavWorkerThread;
 
 /**
- * Tiled navigation without a world: takes immutable geometry and path requests from any thread and returns results through
- * handles the caller polls. It needs no UWorld, no tick and no callback, and never touches the game thread.
+ * Tiled navigation without a world: takes immutable geometry and query requests from any thread and returns results
+ * through handles the caller polls. It needs no UWorld, no tick and no callback, and never touches the game thread.
  *
- * The builder bakes tiles and publishes meshes. Configured query workers search the published meshes. All workers
- * sleep while there is no work.
+ * The builder bakes tiles and publishes meshes. Configured query workers search the published meshes: paths, point
+ * projections, raycasts and reachability searches share one queue, its limits and its FIFO order. All workers sleep while
+ * there is no work.
  *
  * Every accepted submission yields exactly one terminal result, which waits until it is collected. Until then it counts
  * against the limits of FCustomNavRuntimeConfig, and a submission over a limit is refused at once with QueueFull.
  *
  * Only current meshes are used. From the moment a region submission is accepted until its build succeeds the region has no
- * mesh. Collection checks each path's revision against the current mesh when it extracts the result.
+ * mesh. Every query result names the revision it was found on, and collection checks it against the current mesh when it
+ * extracts the result: a result of a mesh that was replaced or removed meanwhile is collected as MeshUnavailable.
  *
  * Every method is thread-safe. Destroy the object from outside its workers and after other callers have stopped using it.
  */
@@ -61,7 +69,7 @@ public:
 	 */
 	[[nodiscard]] FCustomNavSubmitResult SubmitUpdate(const FCustomNavRegionUpdateRequest& Request);
 	/**
-	 * Removes a region. Its unfinished build ends as Cancelled, and paths submitted for it yield MeshUnavailable.
+	 * Removes a region. Its unfinished build ends as Cancelled, and queries submitted for it yield MeshUnavailable.
 	 * Returns false if there is no such region.
 	 */
 	bool RemoveRegion(const FCustomNavRegionKey& Key);
@@ -71,6 +79,24 @@ public:
 	 * With multiple query workers, a later query can finish before an earlier one.
 	 */
 	[[nodiscard]] FCustomNavSubmitResult SubmitPath(const FCustomNavPathSubmission& Submission);
+	/**
+	 * Queues a point projection: the navmesh point nearest to Request.Point inside the search box, and its polygon.
+	 * NoSurface means the mesh has no eligible surface in the box; MeshUnavailable means the region had no current mesh,
+	 * or lost it before collection.
+	 */
+	[[nodiscard]] FCustomNavSubmitResult SubmitProjection(const FCustomNavProjectionSubmission& Submission);
+	/**
+	 * Queues a navmesh raycast from the start toward Request.End. Success tells whether the way is clear or where it meets
+	 * a walkability boundary: a mesh edge, an unconnected tile seam or a polygon the area filter excludes. A start off the
+	 * navmesh yields NoSurface; a start polygon of another revision, or one the filter excludes, yields InvalidStart.
+	 */
+	[[nodiscard]] FCustomNavSubmitResult SubmitRaycast(const FCustomNavRaycastSubmission& Submission);
+	/**
+	 * Queues a bounded reachability search: the polygons reachable from the start within MaxCost and their costs, across
+	 * connected tiles. Reserves result memory for Limits.MaxPolygons while it waits. A search cut short by a limit is still
+	 * Success and names the limit in Truncation.
+	 */
+	[[nodiscard]] FCustomNavSubmitResult SubmitReachability(const FCustomNavReachabilitySubmission& Submission);
 
 	/**
 	 * Ends an unfinished request as Cancelled; the result still has to be collected. Returns false if the request is
@@ -80,16 +106,26 @@ public:
 
 	/**
 	 * Appends finished builds to OutCompletions, releasing the lock between blocks of handles. Each looked-up handle that
-	 * is still unfinished remains in InOutHandles. Collected and unknown handles (including path handles) are removed.
+	 * is still unfinished remains in InOutHandles. Collected and unknown handles (including query handles) are removed.
 	 */
 	void CollectBuilds(
 		TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavBuildCompletion>& OutCompletions);
 	/**
-	 * Same for path submissions. Build handles are unknown here. Freshness is checked when each result is extracted.
+	 * Same for path submissions. Build handles and handles of other query kinds are unknown here; their results stay for
+	 * their own collector. Freshness is checked when each result is extracted.
 	 * The lock is released between blocks, so blocks can observe different revisions and an extracted path can become
 	 * stale before this call returns. Compare its revision with GetCurrentMesh when consuming the path later.
 	 */
 	void CollectPaths(TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavPathCompletion>& OutCompletions);
+	/** Same as CollectPaths, for projections. */
+	void CollectProjections(
+		TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavProjectionCompletion>& OutCompletions);
+	/** Same as CollectPaths, for raycasts. */
+	void CollectRaycasts(
+		TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavRaycastCompletion>& OutCompletions);
+	/** Same as CollectPaths, for reachability searches. */
+	void CollectReachability(
+		TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavReachabilityCompletion>& OutCompletions);
 
 	/** The published mesh of a region, or nullptr while it has no current one. */
 	[[nodiscard]] FCustomNavRegionMeshPtr GetCurrentMesh(const FCustomNavRegionKey& Key) const;
@@ -111,6 +147,8 @@ private:
 	[[nodiscard]] bool StartThreads();
 	/** Wakes the thread when the submission gave it something to do. */
 	static void WakeIfAccepted(const FCustomNavSubmitResult& Result, FCustomNavWorkerThread& Thread);
+	/** Wakes the query workers when a query submission found them idle. */
+	void WakeQueryWorkers(bool bNeedsWake) const;
 
 	// Destroyed in reverse order: the threads end before the work they run and the state it uses.
 	TUniquePtr<FCustomNavRuntimeState> State;

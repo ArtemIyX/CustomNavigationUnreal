@@ -144,6 +144,7 @@ dtNode* dtNodePool::getNode(dtPolyRef id, unsigned char state)
 	node->cost = 0;
 	node->total = 0;
 	node->id = id;
+	node->costEntryRef = 0;
 	node->state = state;
 	node->flags = 0;
 	
@@ -153,6 +154,54 @@ dtNode* dtNodePool::getNode(dtPolyRef id, unsigned char state)
 	return node;
 }
 
+
+dtNode* dtNodePool::findCostNode(dtPolyRef id, dtPolyRef entryRef)
+{
+	const unsigned int bucket = dtHashRef(id) & (m_hashSize - 1);
+	for (dtNodeIndex i = m_first[bucket]; i != DT_NULL_IDX; i = m_next[i])
+	{
+		if (m_nodes[i].id == id && m_nodes[i].costEntryRef == entryRef)
+		{
+			return &m_nodes[i];
+		}
+	}
+	return nullptr;
+}
+
+dtNode* dtNodePool::getCostNode(dtPolyRef id, dtPolyRef entryRef)
+{
+	dtNode* node = findCostNode(id, entryRef);
+	if (node || m_nodeCount >= m_maxNodes)
+	{
+		return node;
+	}
+	const unsigned int bucket = dtHashRef(id) & (m_hashSize - 1);
+	const dtNodeIndex index = (dtNodeIndex)m_nodeCount++;
+	node = &m_nodes[index];
+	node->pidx = 0;
+	node->cost = 0;
+	node->total = 0;
+	node->id = id;
+	node->costEntryRef = entryRef;
+	node->state = 0;
+	node->flags = 0;
+	m_next[index] = m_first[bucket];
+	m_first[bucket] = index;
+	return node;
+}
+
+bool dtNodePool::hasClosedCostNode(dtPolyRef id) const
+{
+	const unsigned int bucket = dtHashRef(id) & (m_hashSize - 1);
+	for (dtNodeIndex i = m_first[bucket]; i != DT_NULL_IDX; i = m_next[i])
+	{
+		if (m_nodes[i].id == id && (m_nodes[i].flags & DT_NODE_CLOSED))
+		{
+			return true;
+		}
+	}
+	return false;
+}
 
 //////////////////////////////////////////////////////////////////////////////////////////
 dtNodeQueue::dtNodeQueue(int n) :

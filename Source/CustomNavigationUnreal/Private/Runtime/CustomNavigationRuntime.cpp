@@ -63,13 +63,7 @@ FCustomNavSubmitResult FCustomNavRuntime::SubmitPath(const FCustomNavPathSubmiss
 {
 	bool bNeedsWake = false;
 	const FCustomNavSubmitResult Result = State->SubmitPath(Submission, bNeedsWake);
-	if (bNeedsWake)
-	{
-		for (const TUniquePtr<FCustomNavQueryWorker>& Worker : QueryWorkers)
-		{
-			Worker->Thread.Wake();
-		}
-	}
+	WakeQueryWorkers(bNeedsWake);
 	return Result;
 }
 

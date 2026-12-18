@@ -3,15 +3,21 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Data/Struct/CustomNavigationQueryResult.h"
 #include "Query/CustomNavigationPathQuery.h"
+#include "Query/CustomNavigationSpatialQuery.h"
 #include "Runtime/CustomNavigationWork.h"
 
 class FCustomNavRuntimeState;
 class ICustomNavRuntimeProbe;
-struct FCustomNavPathJob;
-struct FCustomNavPathResult;
+struct FCustomNavPathRequest;
+struct FCustomNavProjectionRequest;
+struct FCustomNavQueryJob;
+struct FCustomNavRaycastRequest;
+struct FCustomNavReachabilityRequest;
+struct FCustomNavRegionMesh;
 
-/** Work of the query worker. One unit runs one path query on the mesh that is current when it starts. */
+/** Work of the query workers. One unit runs one query of any kind on the mesh that is current when it starts. */
 class FCustomNavQueryWork final : public ICustomNavWork
 {
 public:
@@ -23,11 +29,20 @@ public:
 	virtual bool RunNext() override;
 
 private:
-	[[nodiscard]] FCustomNavPathResult FindPath(const FCustomNavPathJob& Job);
+	[[nodiscard]] FCustomNavQueryResult RunQuery(const FCustomNavQueryJob& Job);
+	[[nodiscard]] FCustomNavQueryResult FindPath(
+		const FCustomNavRegionMesh& Mesh, const FCustomNavPathRequest& Request);
+	[[nodiscard]] FCustomNavQueryResult Project(
+		const FCustomNavRegionMesh& Mesh, const FCustomNavProjectionRequest& Request);
+	[[nodiscard]] FCustomNavQueryResult Raycast(
+		const FCustomNavRegionMesh& Mesh, const FCustomNavRaycastRequest& Request);
+	[[nodiscard]] FCustomNavQueryResult FindReachable(
+		const FCustomNavRegionMesh& Mesh, const FCustomNavReachabilityRequest& Request);
 
 	FCustomNavRuntimeState& State;
 	const FProbePtr Probe;
 	const int32 WorkerIndex;
-	/** Keeps its search buffers from query to query. */
-	FCustomNavPathQuery Query;
+	/** Both keep their search buffers from query to query. */
+	FCustomNavPathQuery PathQuery;
+	FCustomNavSpatialQuery SpatialQuery;
 };

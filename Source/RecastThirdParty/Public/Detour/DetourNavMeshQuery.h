@@ -41,7 +41,8 @@ class RECASTTHIRDPARTY_API dtQueryFilter
 	float m_areaCost[DT_MAX_AREAS];		///< Cost per area type. (Used by default implementation.)
 	unsigned short m_includeFlags;		///< Flags for polygons that can be visited. (Used by default implementation.)
 	unsigned short m_excludeFlags;		///< Flags for polygons that should not be visited. (Used by default implementation.)
-	
+	unsigned long long m_excludeAreas;	///< CustomNavigation: bit i excludes the polygons of area i. (Used by default implementation.)
+
 public:
 	dtQueryFilter();
 	
@@ -117,7 +118,14 @@ public:
 
 	/// Sets the exclude flags for the filter.
 	/// @param[in]		flags		The new flags.
-	inline void setExcludeFlags(const unsigned short flags) { m_excludeFlags = flags; }	
+	inline void setExcludeFlags(const unsigned short flags) { m_excludeFlags = flags; }
+
+	/// CustomNavigation: returns the excluded areas, bit i for area id i.
+	inline unsigned long long getExcludeAreas() const { return m_excludeAreas; }
+
+	/// CustomNavigation: excludes the polygons of every area whose bit is set, bit i for area id i.
+	/// @param[in]		areas		The new excluded areas.
+	inline void setExcludeAreas(const unsigned long long areas) { m_excludeAreas = areas; }
 
 	///@}
 
@@ -148,6 +156,30 @@ struct RECASTTHIRDPARTY_API dtRaycastHit
 
 	///  The cost of the path until hit.
 	float pathCost;
+};
+
+/// CustomNavigation: the output arrays and limits of dtNavMeshQuery::findPolysWithinCost.
+/// @ingroup detour
+struct RECASTTHIRDPARTY_API dtCostSearchResult
+{
+	/// The reference ids of the polygons found. [opt] [(polyRef) * @p maxResult]
+	dtPolyRef* resultRef;
+
+	/// The search cost from the start position to each polygon. [opt] [(cost) * @p maxResult]
+	float* resultCost;
+
+	/// The point where the search entered each polygon. [opt] [(x, y, z) * @p maxResult]
+	float* resultPos;
+
+	/// The number of polygons found.
+	int resultCount;
+
+	/// The maximum number of polygons the result arrays can hold. [Limit: >= 0]
+	int maxResult;
+
+	/// The most polygons the search may hold in its node pool. [Limit: 0 < value <= node pool size]
+	/// A pool kept larger by an earlier query then does not let this search visit more polygons.
+	int maxNodes;
 };
 
 /// Provides custom polygon query behavior.
@@ -304,7 +336,21 @@ public:
 								  const dtQueryFilter* filter,
 								  dtPolyRef* resultRef, dtPolyRef* resultParent, float* resultCost,
 								  int* resultCount, const int maxResult) const;
-	
+
+	/// CustomNavigation: finds the polygons whose search cost from the start position is at most maxCost, in order of
+	/// increasing cost. Costs are measured as in findPolysAroundCircle, between the points where the search enters
+	/// the polygons. The search stops when it would hold more than result->maxNodes polygons (#DT_OUT_OF_NODES) and
+	/// when the result arrays are full while a polygon within maxCost is left (#DT_BUFFER_TOO_SMALL). Either way every
+	/// returned cost is final: a polygon that was not returned costs at least as much as the last one.
+	///  @param[in]		startRef		The reference id of the polygon where the search starts.
+	///  @param[in]		startPos		A position within the start polygon. [(x, y, z)]
+	///  @param[in]		maxCost			The largest cost a returned polygon may have. [Limit: >= 0]
+	///  @param[in]		filter			The polygon filter to apply to the query.
+	///  @param[in,out]	result			The output arrays and limits; resultCount is set.
+	/// @returns The status flags for the query.
+	dtStatus findPolysWithinCost(dtPolyRef startRef, const float* startPos, const float maxCost,
+								 const dtQueryFilter* filter, dtCostSearchResult* result) const;
+
 	/// Gets a path from the explored nodes in the previous search.
 	///  @param[in]		endRef		The reference id of the end polygon.
 	///  @param[out]	path		An ordered list of polygon references representing the path. (Start to end.)
@@ -508,7 +554,15 @@ public:
 	///  @param[out]	posOverPoly	True of the position is over the polygon.
 	/// @returns The status flags for the query.
 	dtStatus closestPointOnPoly(dtPolyRef ref, const float* pos, float* closest, bool* posOverPoly) const;
-	
+
+	/// CustomNavigation: like closestPointOnPoly, but the point passes every edge test raycast applies to its start
+	/// polygon. A point that rounding leaves just outside an edge is moved toward the polygon centre.
+	///  @param[in]		ref			The reference id of a ground polygon.
+	///  @param[in]		pos			The position to check. [(x, y, z)]
+	///  @param[out]	closest		A point inside the polygon, nearest to @p pos. [(x, y, z)]
+	/// @returns The status flags for the query.
+	dtStatus closestPointInsidePoly(dtPolyRef ref, const float* pos, float* closest) const;
+
 	/// Returns a point on the boundary closest to the source point if the source point is outside the 
 	/// polygon's xz-bounds.
 	///  @param[in]		ref			The reference id to the polygon.
@@ -589,7 +643,14 @@ private:
 						  const dtQueryFilter* filter, dtPolyRef* path, int* pathCount, int maxPath,
 						  float* partialEnd) const;
 	struct dtNode* findClosestReachableNode(const float* goal, float* closest) const;
-	
+
+	/// CustomNavigation: opens the neighbours of a node findPolysWithinCost has closed. Returns false when one within
+	/// maxCost needed a node past maxNodes.
+	bool expandCostNode(struct dtNode* bestNode, const float maxCost, const dtQueryFilter* filter,
+						const int maxNodes) const;
+	/// CustomNavigation: a node for ref entered at pos, or nullptr when the pool already holds maxNodes nodes.
+	struct dtNode* openCostNode(dtPolyRef ref, dtPolyRef entryRef, const float* pos, const int maxNodes) const;
+
 	const dtNavMesh* m_nav;				///< Pointer to navmesh data.
 
 	struct dtQueryData

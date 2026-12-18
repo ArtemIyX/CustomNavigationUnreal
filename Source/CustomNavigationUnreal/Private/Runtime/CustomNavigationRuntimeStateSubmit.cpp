@@ -1,6 +1,5 @@
 // Created by Stalker7274
 
-#include "Data/Struct/CustomNavigationPathSubmission.h"
 #include "Data/Struct/CustomNavigationRegionBuildRequest.h"
 #include "Data/Struct/CustomNavigationRegionUpdateRequest.h"
 #include "Runtime/CustomNavigationBuildRequestValidator.h"
@@ -146,45 +145,6 @@ FCustomNavSubmitResult FCustomNavRuntimeState::SubmitUpdate(const FCustomNavRegi
 		Geometry = PrepareGeometry(Request.Geometry, GeometryBytes);
 		bIsPrepared = true;
 	}
-}
-
-FCustomNavSubmitResult FCustomNavRuntimeState::SubmitPath(
-	const FCustomNavPathSubmission& Submission, bool& bOutNeedsWake)
-{
-#if CPUPROFILERTRACE_ENABLED
-	TRACE_CPUPROFILER_EVENT_SCOPE(CustomNav_SubmitPath);
-#endif
-	bOutNeedsWake = false;
-	FCustomNavSubmitResult Result;
-	if (IsClosed())
-	{
-		Result.Status = ECustomNavSubmitStatus::ShutDown;
-		return Result;
-	}
-	if (!Submission.Request.IsValid() || !Paths.CanEverFit(Submission.Request))
-	{
-		Result.Status = ECustomNavSubmitStatus::InvalidInput;
-		return Result;
-	}
-	const FScopeLock ScopeLock(&Lock);
-	if (IsClosed())
-	{
-		Result.Status = ECustomNavSubmitStatus::ShutDown;
-		return Result;
-	}
-	const FCustomNavRuntimeRegion* const Region = Regions.Find(Submission.Request.Key);
-	const bool bHasRegion = Region != nullptr && Region->CoordinateFrame == Submission.CoordinateFrame;
-	const FRequestId Id = MakeRequestId();
-	const bool bWasIdle = !Paths.HasWaiting();
-	if (!Paths.TryAdd(Id, Submission.Request, bHasRegion ? Region->InstanceId : 0))
-	{
-		Result.Status = ECustomNavSubmitStatus::QueueFull;
-		return Result;
-	}
-	Result.Status = ECustomNavSubmitStatus::Accepted;
-	Result.Handle.Id = Id;
-	bOutNeedsWake = bWasIdle;
-	return Result;
 }
 
 bool FCustomNavRuntimeState::IsClosed() const

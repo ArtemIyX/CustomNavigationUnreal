@@ -68,7 +68,8 @@ CUSTOMNAV_RECAST_BEGIN
 
 dtQueryFilter::dtQueryFilter() :
 	m_includeFlags(0xffff),
-	m_excludeFlags(0)
+	m_excludeFlags(0),
+	m_excludeAreas(0)
 {
 	for (int i = 0; i < DT_MAX_AREAS; ++i)
 		m_areaCost[i] = 1.0f;
@@ -79,7 +80,9 @@ bool dtQueryFilter::passFilter(const dtPolyRef /*ref*/,
 							   const dtMeshTile* /*tile*/,
 							   const dtPoly* poly) const
 {
-	return (poly->flags & m_includeFlags) != 0 && (poly->flags & m_excludeFlags) == 0;
+	// CustomNavigation: also tests the area mask.
+	return (poly->flags & m_includeFlags) != 0 && (poly->flags & m_excludeFlags) == 0 &&
+		((m_excludeAreas >> poly->getArea()) & 1ull) == 0;
 }
 
 float dtQueryFilter::getCost(const float* pa, const float* pb,
@@ -94,7 +97,9 @@ inline bool dtQueryFilter::passFilter(const dtPolyRef /*ref*/,
 									  const dtMeshTile* /*tile*/,
 									  const dtPoly* poly) const
 {
-	return (poly->flags & m_includeFlags) != 0 && (poly->flags & m_excludeFlags) == 0;
+	// CustomNavigation: also tests the area mask.
+	return (poly->flags & m_includeFlags) != 0 && (poly->flags & m_excludeFlags) == 0 &&
+		((m_excludeAreas >> poly->getArea()) & 1ull) == 0;
 }
 
 inline float dtQueryFilter::getCost(const float* pa, const float* pb,
@@ -548,6 +553,48 @@ dtStatus dtNavMeshQuery::closestPointOnPoly(dtPolyRef ref, const float* pos, flo
 
 /// @par
 ///
+/// CustomNavigation: raycast clips the ray against its start polygon with dtIntersectSegmentPoly2D, which fails when
+/// the start is outside an edge by any rounding error. closestPointOnPoly can return such a point when @p pos is off
+/// the polygon, because the point on the edge is interpolated in float. Moving toward the centre in growing steps
+/// keeps the point as close to @p pos as the edge tests allow.
+///
+dtStatus dtNavMeshQuery::closestPointInsidePoly(dtPolyRef ref, const float* pos, float* closest) const
+{
+	dtAssert(m_nav);
+
+	const dtMeshTile* tile = nullptr;
+	const dtPoly* poly = nullptr;
+	if (dtStatusFailed(m_nav->getTileAndPolyByRef(ref, &tile, &poly)) || poly->getType() != DT_POLYTYPE_GROUND)
+	{
+		return DT_FAILURE | DT_INVALID_PARAM;
+	}
+	const dtStatus status = closestPointOnPoly(ref, pos, closest, nullptr);
+	if (dtStatusFailed(status) || dtPolySurface::passesEdgeTestsXZ(*tile, *poly, closest))
+	{
+		return status;
+	}
+
+	const float FirstStep = 1.0f / 1024.0f;
+	const float StepGrowth = 4.0f;
+	float center[3];
+	dtCalcPolyCenter(center, poly->verts, poly->vertCount, tile->verts);
+	float candidate[3];
+	for (float step = FirstStep; step < 1.0f; step *= StepGrowth)
+	{
+		dtVlerp(candidate, closest, center, step);
+		if (dtPolySurface::passesEdgeTestsXZ(*tile, *poly, candidate))
+		{
+			dtVcopy(closest, candidate);
+			return DT_SUCCESS;
+		}
+	}
+	// The centre of a convex polygon is inside every edge.
+	dtVcopy(closest, center);
+	return DT_SUCCESS;
+}
+
+/// @par
+///
 /// Much faster than closestPointOnPoly().
 ///
 /// If the provided position lies within the polygon's xz-bounds (above or below), 
@@ -664,10 +711,11 @@ class dtFindNearestPolyQuery : public dtPolyQuery
 	double m_precisePoint[3];
 	bool m_overPoly;
 	bool m_allowExactProjection;
+	bool m_rankByDistance;
 
 public:
 	dtFindNearestPolyQuery(const dtNavMeshQuery* query, const float* center, const double* exactCenter = nullptr,
-		const double* halfExtents = nullptr, const bool allowExactProjection = false)
+		const double* halfExtents = nullptr, const bool allowExactProjection = false, const bool rankByDistance = false)
 		: m_query(query)
 		, m_center(center)
 		, m_exactCenter(exactCenter)
@@ -678,6 +726,7 @@ public:
 		, m_precisePoint()
 		, m_overPoly(false)
 		, m_allowExactProjection(allowExactProjection)
+		, m_rankByDistance(rankByDistance)
 	{
 	}
 
@@ -770,11 +819,11 @@ public:
 			}
 
 			double distance = 0.0;
-			if (usedExactProjection)
+			if (usedExactProjection || m_rankByDistance)
 			{
 				for (int axis = 0; axis < 3; ++axis)
 				{
-					const double delta = exactPtPoly[axis] - m_exactCenter[axis];
+					const double delta = (usedExactProjection ? exactPtPoly[axis] : closestPtPoly[axis]) - m_exactCenter[axis];
 					distance += delta * delta;
 				}
 			}
@@ -956,7 +1005,7 @@ dtStatus dtNavMeshQuery::findNearestPolyPrecise(const double* center, const doub
 	}
 
 	// One query keeps the nearest hit across tiles.
-	dtFindNearestPolyQuery query(this, queryCenter, center, halfExtents, true);
+	dtFindNearestPolyQuery query(this, queryCenter, center, halfExtents, true, true);
 	for (int i = 0; i < m_nav->getMaxTiles(); ++i)
 	{
 		const dtMeshTile* tile = m_nav->getTile(i);
@@ -3192,6 +3241,185 @@ dtStatus dtNavMeshQuery::findPolysAroundCircle(dtPolyRef startRef, const float* 
 	*resultCount = n;
 	
 	return status;
+}
+
+/// @par
+///
+/// CustomNavigation: a Dijkstra search bounded by cost instead of a circle. Unlike findPolysAroundCircle it stops at
+/// the first portal-entry state it cannot hold within maxNodes, because a state left out could have led to a cheaper route to
+/// every polygon found after it. So every returned cost is the cheapest one the search graph has.
+///
+dtStatus dtNavMeshQuery::findPolysWithinCost(dtPolyRef startRef, const float* startPos, const float maxCost,
+											 const dtQueryFilter* filter, dtCostSearchResult* result) const
+{
+	dtAssert(m_nav);
+	dtAssert(m_nodePool);
+	dtAssert(m_openList);
+
+	if (!result)
+	{
+		return DT_FAILURE | DT_INVALID_PARAM;
+	}
+
+	result->resultCount = 0;
+
+	if (!m_nav->isValidPolyRef(startRef) || !startPos || !dtVisfinite(startPos) || maxCost < 0
+		|| !dtMathIsfinite(maxCost) || !filter || result->maxResult < 0 || result->maxNodes <= 0
+		|| result->maxNodes > m_nodePool->getMaxNodes())
+	{
+		return DT_FAILURE | DT_INVALID_PARAM;
+	}
+
+	m_nodePool->clear();
+	m_openList->clear();
+
+	dtNode* startNode = openCostNode(startRef, 0, startPos, result->maxNodes);
+	dtAssert(startNode);
+	startNode->flags = DT_NODE_OPEN;
+	m_openList->push(startNode);
+
+	dtStatus status = DT_SUCCESS;
+	int count = 0;
+	while (!m_openList->empty())
+	{
+		dtNode* bestNode = m_openList->pop();
+		const bool alreadyReturned = m_nodePool->hasClosedCostNode(bestNode->id);
+		bestNode->flags &= ~DT_NODE_OPEN;
+		bestNode->flags |= DT_NODE_CLOSED;
+
+		if (!alreadyReturned)
+		{
+			if (count >= result->maxResult)
+			{
+				status |= DT_BUFFER_TOO_SMALL;
+				break;
+			}
+			if (result->resultRef)
+			{
+				result->resultRef[count] = bestNode->id;
+			}
+			if (result->resultCost)
+			{
+				result->resultCost[count] = bestNode->total;
+			}
+			if (result->resultPos)
+			{
+				dtVcopy(&result->resultPos[count * 3], bestNode->pos);
+			}
+			++count;
+		}
+
+		if (!expandCostNode(bestNode, maxCost, filter, result->maxNodes))
+		{
+			status |= DT_OUT_OF_NODES;
+			break;
+		}
+	}
+
+	result->resultCount = count;
+	return status;
+}
+
+bool dtNavMeshQuery::expandCostNode(dtNode* bestNode, const float maxCost, const dtQueryFilter* filter,
+									const int maxNodes) const
+{
+	// The API input has been checked already, skip checking internal data.
+	const dtPolyRef bestRef = bestNode->id;
+	const dtMeshTile* bestTile = nullptr;
+	const dtPoly* bestPoly = nullptr;
+	m_nav->getTileAndPolyByRefUnsafe(bestRef, &bestTile, &bestPoly);
+
+	dtPolyRef parentRef = 0;
+	const dtMeshTile* parentTile = nullptr;
+	const dtPoly* parentPoly = nullptr;
+	if (bestNode->pidx)
+	{
+		parentRef = m_nodePool->getNodeAtIdx(bestNode->pidx)->id;
+		m_nav->getTileAndPolyByRefUnsafe(parentRef, &parentTile, &parentPoly);
+	}
+
+	for (unsigned int i = bestPoly->firstLink; i != DT_NULL_LINK; i = bestTile->links[i].next)
+	{
+		const dtPolyRef neighbourRef = bestTile->links[i].ref;
+		if (!neighbourRef || neighbourRef == parentRef)
+		{
+			continue;
+		}
+
+		const dtMeshTile* neighbourTile = nullptr;
+		const dtPoly* neighbourPoly = nullptr;
+		m_nav->getTileAndPolyByRefUnsafe(neighbourRef, &neighbourTile, &neighbourPoly);
+		if (!filter->passFilter(neighbourRef, neighbourTile, neighbourPoly))
+		{
+			continue;
+		}
+
+		dtNode* neighbourNode = m_nodePool->findCostNode(neighbourRef, bestRef);
+		if (neighbourNode && (neighbourNode->flags & DT_NODE_CLOSED))
+		{
+			continue;
+		}
+
+		// Each incoming polygon has its own portal midpoint and search state.
+		float neighbourPos[3];
+		if (neighbourNode)
+		{
+			dtVcopy(neighbourPos, neighbourNode->pos);
+		}
+		else if (dtStatusFailed(getEdgeMidPoint(
+					 bestRef, bestPoly, bestTile, neighbourRef, neighbourPoly, neighbourTile, neighbourPos)))
+		{
+			continue;
+		}
+
+		const float cost = filter->getCost(bestNode->pos, neighbourPos, parentRef, parentTile, parentPoly, bestRef,
+										   bestTile, bestPoly, neighbourRef, neighbourTile, neighbourPoly);
+		const float total = bestNode->total + cost;
+		if (total > maxCost)
+		{
+			continue;
+		}
+		if (neighbourNode && total >= neighbourNode->total)
+		{
+			continue;
+		}
+
+		if (!neighbourNode)
+		{
+			neighbourNode = openCostNode(neighbourRef, bestRef, neighbourPos, maxNodes);
+		}
+		if (!neighbourNode)
+		{
+			return false;
+		}
+
+		neighbourNode->pidx = m_nodePool->getNodeIdx(bestNode);
+		neighbourNode->total = total;
+		if (neighbourNode->flags & DT_NODE_OPEN)
+		{
+			m_openList->modify(neighbourNode);
+		}
+		else
+		{
+			neighbourNode->flags = DT_NODE_OPEN;
+			m_openList->push(neighbourNode);
+		}
+	}
+	return true;
+}
+
+dtNode* dtNavMeshQuery::openCostNode(const dtPolyRef ref, const dtPolyRef entryRef, const float* pos, const int maxNodes) const
+{
+	if (m_nodePool->getNodeCount() >= maxNodes)
+	{
+		return nullptr;
+	}
+	dtNode* node = m_nodePool->getCostNode(ref, entryRef);
+	if (node)
+	{
+		dtVcopy(node->pos, pos);
+	}
+	return node;
 }
 
 /// @par
