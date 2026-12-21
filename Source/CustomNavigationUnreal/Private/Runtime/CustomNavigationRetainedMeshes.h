@@ -18,7 +18,7 @@ public:
 	explicit FCustomNavRetainedMeshes(FByteCount InMaxBytes);
 
 	/** Remembers a mesh that stops being current. Bytes is its size, measured when it was published. */
-	void Retire(const FCustomNavRegionMeshPtr& Mesh, FByteCount Bytes);
+	void Retire(const FCustomNavRegionMeshPtr& Mesh, const FCustomNavMeshAllocationSizes& Bytes);
 	/** Forgets meshes nobody holds any more and returns true while those still held stay below the limit. */
 	[[nodiscard]] bool HasRoom();
 	/** Bytes of the retired meshes a reader still holds. */

@@ -53,7 +53,7 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRuntimeConfig
 	 */
 	int32 MaxResidentTiles = DefaultMaxResidentTiles;
 	/**
-	 * Soft admission threshold for meshes no longer current but still held by a reader [bytes]. Submissions except
+	 * Soft admission threshold for retired region meshes and independently held Detour allocations [bytes]. Submissions except
 	 * release-only changes are refused with QueueFull when the threshold is reached at admission. Later retirements can
 	 * cross the threshold.
 	 */

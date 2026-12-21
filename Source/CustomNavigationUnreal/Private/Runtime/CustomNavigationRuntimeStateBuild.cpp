@@ -2,6 +2,7 @@
 
 #include "Data/Struct/CustomNavigationBuildCompletion.h"
 #include "Data/Struct/CustomNavigationBuildTurn.h"
+#include "Query/CustomNavigationDetourMesh.h"
 #include "Runtime/CustomNavigationRuntimeProbe.h"
 #include "Runtime/CustomNavigationRuntimeState.h"
 #include "Misc/ScopeLock.h"
@@ -66,9 +67,14 @@ void FCustomNavRuntimeState::ReleaseGeometry(FCustomNavBuildTurn& Turn)
 bool FCustomNavRuntimeState::FinishBuild(const FCustomNavBuildTurn& Turn, const FCustomNavBuildOutcome& Outcome)
 {
 	// Measured before the lock: the retained limit needs the size of the mesh once readers are the only holders.
-	const int64 MeshBytes = Outcome.Mesh.IsValid()
-							  ? static_cast<int64>(sizeof(FCustomNavRegionMesh) + Outcome.Mesh->GetAllocatedSize())
-							  : 0;
+	FCustomNavMeshAllocationSizes MeshBytes;
+	if (Outcome.Mesh.IsValid())
+	{
+		MeshBytes.NativeBytes =
+			Outcome.Mesh->DetourMesh.IsValid() ? static_cast<int64>(Outcome.Mesh->DetourMesh->GetAllocatedSize()) : 0;
+		MeshBytes.RegionBytes =
+			static_cast<int64>(sizeof(FCustomNavRegionMesh) + Outcome.Mesh->GetAllocatedSize()) - MeshBytes.NativeBytes;
+	}
 	FCustomNavReleasedData Released;
 	const FScopeLock ScopeLock(&Lock);
 	FCustomNavRuntimeRegion* const Region = FindTurnRegion(Turn);

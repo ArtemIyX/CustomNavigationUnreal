@@ -185,5 +185,5 @@ void FCustomNavRuntimeState::RetireMesh(FCustomNavRuntimeRegion& Region, FCustom
 {
 	RetainedMeshes.Retire(Region.Outcome.Mesh, Region.MeshBytes);
 	Released.Meshes.Add(MoveTemp(Region.Outcome.Mesh));
-	Region.MeshBytes = 0;
+	Region.MeshBytes = FCustomNavMeshAllocationSizes();
 }
