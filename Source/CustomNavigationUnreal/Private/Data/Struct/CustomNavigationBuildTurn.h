@@ -3,7 +3,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Data/Enums/CustomNavigationTileResidency.h"
 #include "Data/Struct/CustomNavigationCancellation.h"
+#include "Data/Struct/CustomNavigationCoordinateInput.h"
 #include "Data/Struct/CustomNavigationPendingInput.h"
 #include "Data/Struct/CustomNavigationRegionRequest.h"
 #include "Runtime/CustomNavigationGeometryLease.h"
@@ -27,4 +29,7 @@ struct FCustomNavBuildTurn
 	TSharedPtr<FCustomNavCancellation, ESPMode::ThreadSafe> PreparationCancellation;
 	FCustomNavGeometryLeasePtr Geometry;
 	FCustomNavRegionBuildPtr Build;
+	ECustomNavTileResidency Residency = ECustomNavTileResidency::AllTiles;
+	/** Caller-driven regions: input of every coordinate as of the turn; null while none has. */
+	FCustomNavCoordinateInputMapPtr Inputs;
 };

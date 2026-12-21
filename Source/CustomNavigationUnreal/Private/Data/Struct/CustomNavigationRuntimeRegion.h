@@ -7,6 +7,7 @@
 #include "Data/Struct/CustomNavigationBuildOutcome.h"
 #include "Data/Struct/CustomNavigationPendingInput.h"
 #include "Data/Struct/CustomNavigationRunningBake.h"
+#include "Data/Struct/CustomNavigationTileResidencyState.h"
 #include "Runtime/CustomNavigationGeometryLease.h"
 #include "Runtime/CustomNavigationRegionBuild.h"
 
@@ -33,6 +34,11 @@ struct FCustomNavRuntimeRegion
 	FCustomNavRegionBuildPtr Build;
 	TSharedPtr<FCustomNavCancellation, ESPMode::ThreadSafe> PreparationCancellation;
 	FCustomNavRunningBake RunningBake;
+	FCustomNavTileResidencyState Residency;
+	/** Size of Outcome.Mesh, measured before it was published [bytes]. */
+	int64 MeshBytes = 0;
+	/** Tile data the builder keeps for the region, as of its latest turn [bytes]. */
+	int64 TileCacheBytes = 0;
 
 	/** The latest submission was built: the outcome is a mesh or a region without walkable ground. */
 	[[nodiscard]] bool IsSettled() const;

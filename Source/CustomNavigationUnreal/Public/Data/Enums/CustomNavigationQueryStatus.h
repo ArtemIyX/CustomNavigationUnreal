@@ -29,5 +29,10 @@ enum class ECustomNavQueryStatus : uint8
 	/** Detour reported an unexpected failure. */
 	QueryFailed,
 	/** The query was cancelled, or the runtime shut down before it finished. */
-	Cancelled
+	Cancelled,
+	/**
+	 * Caller-driven regions: no polygon that passes the filter in the search box, and the box reaches a tile of the region
+	 * that is not loaded, so the surface may be there. NoSurface when the box lies on loaded tiles only.
+	 */
+	Unloaded
 };

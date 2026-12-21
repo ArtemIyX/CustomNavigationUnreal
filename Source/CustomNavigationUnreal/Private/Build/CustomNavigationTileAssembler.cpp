@@ -5,6 +5,7 @@
 #include "Data/Struct/CustomNavigationTileAssemblyInput.h"
 #include "Data/Struct/CustomNavigationTileCandidate.h"
 #include "Data/Struct/CustomNavigationTileOutput.h"
+#include "Build/CustomNavigationDetourMeshBuilder.h"
 #include "Build/CustomNavigationSnapshot.h"
 #include "Build/CustomNavigationTileGrid.h"
 #include "HAL/PlatformTime.h"
@@ -61,6 +62,8 @@ FCustomNavRegionMeshPtr FCustomNavTileAssembler::Assemble(
 	Mesh->Key = Input.Key;
 	Mesh->Revision = Input.Revision;
 	Mesh->WorldBounds = Input.Grid->GetRegionBounds();
+	Mesh->TileGridSize = FIntPoint(Input.Grid->NumTilesX(), Input.Grid->NumTilesY());
+	Mesh->TileSize = Input.Grid->GetTileWorldSize();
 	ReserveMesh(Input, *Mesh);
 	for (const FCustomNavTileCandidate& Candidate : Input.Tiles)
 	{
@@ -135,6 +138,10 @@ bool FCustomNavTileAssembler::AddTiles(
 bool FCustomNavTileAssembler::AddTile(
 	dtNavMesh& NavMesh, const FCustomNavTileOutput& Tile, FCustomNavDiagnostics& Diagnostics)
 {
+	if (!ValidateHeader(Tile, Diagnostics))
+	{
+		return false;
+	}
 	const int32 Size = Tile.DetourData.Num();
 	FTileDataPtr Data(static_cast<uint8*>(dtAlloc(static_cast<size_t>(Size), DT_ALLOC_PERM)));
 	if (!Data.IsValid())
@@ -162,6 +169,28 @@ bool FCustomNavTileAssembler::AddTile(
 				Tile.Coord.X, Tile.Coord.Y));
 	}
 	return true;
+}
+
+bool FCustomNavTileAssembler::ValidateHeader(const FCustomNavTileOutput& Tile, FCustomNavDiagnostics& Diagnostics)
+{
+	dtMeshHeader Header;
+	if (Tile.DetourData.Num() < static_cast<int32>(sizeof(Header)))
+	{
+		Diagnostics.Error(ECustomNavDiagnosticCode::TileAssemblyFailed, StageName,
+			FString::Printf(TEXT("Tile (%d, %d): %d bytes of Detour data hold no tile header"), Tile.Coord.X,
+				Tile.Coord.Y, Tile.DetourData.Num()));
+		return false;
+	}
+	// The data is a byte array without alignment guarantees, so the header is copied out instead of cast.
+	FMemory::Memcpy(&Header, Tile.DetourData.GetData(), sizeof(Header));
+	if (Header.x == Tile.Coord.X && Header.y == Tile.Coord.Y && Header.layer == FCustomNavDetourMeshBuilder::TileLayer)
+	{
+		return true;
+	}
+	Diagnostics.Error(ECustomNavDiagnosticCode::TileAssemblyFailed, StageName,
+		FString::Printf(TEXT("Tile (%d, %d): Detour data was baked for tile (%d, %d) layer %d"), Tile.Coord.X,
+			Tile.Coord.Y, Header.x, Header.y, Header.layer));
+	return false;
 }
 
 void FCustomNavTileAssembler::ReserveMesh(const FCustomNavTileAssemblyInput& Input, FCustomNavRegionMesh& Mesh)
@@ -266,6 +295,8 @@ void FCustomNavTileAssembler::AppendTileInfo(
 	Info.Coord = Output.Coord;
 	Info.CoreBounds = Grid.GetCoreBounds(Output.Coord);
 	Info.SourceRevision = Output.SourceRevision;
+	Info.Generation = Output.Generation;
+	Info.InputRevision = Output.InputRevision;
 	Info.CollectMs = Output.CollectMs;
 	Info.BakeMs = Output.BakeMs;
 	Info.NumInputTriangles = Output.NumInputTriangles;

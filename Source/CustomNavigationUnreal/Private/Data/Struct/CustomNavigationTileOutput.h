@@ -16,6 +16,10 @@ struct FCustomNavTileOutput
 	ECustomNavBuildStatus Status = ECustomNavBuildStatus::None;
 	/** Desired revision of the region when the tile's geometry was collected. */
 	uint64 SourceRevision = 0;
+	/** Caller-driven regions: generation of the resident tile the result was baked for; 0 otherwise. */
+	uint64 Generation = 0;
+	/** Caller-driven regions: latest revision among the inputs the tile read; 0 otherwise. */
+	uint64 InputRevision = 0;
 	/** Serialized Detour tile; empty when the tile has no walkable polygons. Copied again for every candidate navmesh. */
 	TArray<uint8> DetourData;
 	/** Polygons and detail triangles of the tile in world space, for debug drawing. Null for an empty tile. */

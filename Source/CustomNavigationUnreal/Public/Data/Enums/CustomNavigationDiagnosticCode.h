@@ -63,4 +63,9 @@ enum class ECustomNavDiagnosticCode : uint8
 	InvalidSubmission,
 	/** FCustomNavRuntime: the submission alone needs more memory than the runtime may hold. */
 	SubmissionTooLarge,
+	// Tile residency
+	/** FCustomNavRuntime: a tile request names a coordinate outside the region grid. */
+	InvalidTileCoordinate,
+	/** FCustomNavRuntime: a resident tile would read a coordinate that has no input geometry. */
+	TileInputMissing,
 };

@@ -21,6 +21,8 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRuntimeConfig
 	static constexpr int32 DefaultNumQueryWorkers = 4;
 	static constexpr FByteCount DefaultMaxPathResultBytes = 32ll * 1024ll * 1024ll;
 	static constexpr FByteCount DefaultMaxGeometryBytes = 256ll * 1024ll * 1024ll;
+	static constexpr int32 DefaultMaxResidentTiles = 4096;
+	static constexpr FByteCount DefaultMaxRetainedMeshBytes = 512ll * 1024ll * 1024ll;
 
 	/**
 	 * Queries that are queued, running or finished and not collected: paths, projections, raycasts and reachability
@@ -39,11 +41,23 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRuntimeConfig
 	 * Geometry held for unfinished builds [bytes]. Every submission counts its chunks in full, also when it shares them
 	 * with another one. An update needs room next to the geometry of the build it replaces. A build that was cancelled or
 	 * replaced while the builder worked on it counts until the builder stops reading its geometry, which can be after its
-	 * result was collected.
+	 * result was collected. The input geometry of a caller-driven region counts for as long as its coordinate has input,
+	 * because rebuilding a neighbour reads it again.
 	 */
 	FByteCount MaxGeometryBytes = DefaultMaxGeometryBytes;
 	/** Regions that exist at the same time. Each keeps its published mesh and the tile data needed to rebuild a part. */
 	int32 MaxRegions = DefaultMaxRegions;
+	/**
+	 * Resident tiles of all caller-driven regions together. Each keeps its baked tile data for later publications. A
+	 * request that loads tiles past the limit is refused with QueueFull; unloading is always accepted.
+	 */
+	int32 MaxResidentTiles = DefaultMaxResidentTiles;
+	/**
+	 * Meshes that are no longer current but are still held by a reader [bytes]. While they reach the limit, submissions
+	 * that publish a new mesh are refused with QueueFull, so a stalled reader cannot make the runtime keep every revision.
+	 * Requests that only unload tiles are still accepted and may exceed the limit by the meshes they replace.
+	 */
+	FByteCount MaxRetainedMeshBytes = DefaultMaxRetainedMeshBytes;
 	/** Automation tests only: called on navigation workers, see ICustomNavRuntimeProbe. */
 	TSharedPtr<ICustomNavRuntimeProbe, ESPMode::ThreadSafe> ProbeForTesting;
 	/** Independent query workers. Set to one for serial completion. */

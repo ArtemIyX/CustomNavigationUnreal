@@ -9,7 +9,7 @@ FCustomNavBuildTable::FCustomNavBuildTable(const int32 InMaxRequests)
 
 void FCustomNavBuildTable::Add(const FRequestId Id, const FCustomNavBuildRecord& Record)
 {
-	check(!IsFull() && !Records.Contains(Id));
+	check(!Records.Contains(Id));
 	Records.Add(Id, Record);
 }
 

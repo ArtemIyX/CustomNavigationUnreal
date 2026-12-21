@@ -52,7 +52,11 @@ FCustomNavSubmitResult FCustomNavRuntimeState::SubmitRegion(const FCustomNavRegi
 	FCustomNavRuntimeRegion& Region = PrepareRegion(Request, Released);
 	Region.Request = Request.Region;
 	Region.Grid = Grid;
+	ResetResidency(Region, Released);
+	Region.Residency.Mode = Request.Residency;
 	Region.Pending.DirtyTiles.Empty();
+	Region.Pending.LoadedTiles.Empty();
+	Region.Pending.UnloadedTiles.Empty();
 	Region.Pending.bIsReset = true;
 	Result.Handle.Id = StartBuild(Region, Geometry, Released);
 	Region.GridRevision = Region.Revision;
@@ -77,6 +81,12 @@ FCustomNavSubmitResult FCustomNavRuntimeState::SubmitUpdate(const FCustomNavRegi
 	FRevision GridRevision = 0;
 	FRevision Revision = 0;
 	Result.Status = CaptureUpdateGrid(Request, Grid, GridRevision, Revision);
+	if (Result.Status == ECustomNavSubmitStatus::InvalidInput)
+	{
+		Result.Diagnostics.Error(ECustomNavDiagnosticCode::InvalidSubmission,
+			FCustomNavBuildRequestValidator::StageName,
+			TEXT("The region is caller-driven: change its geometry with SubmitTileResidency"));
+	}
 	if (!Result.IsAccepted())
 	{
 		return Result;
@@ -165,6 +175,10 @@ ECustomNavSubmitStatus FCustomNavRuntimeState::CaptureUpdateGrid(const FCustomNa
 	{
 		return ECustomNavSubmitStatus::UnknownRegion;
 	}
+	if (Region->Residency.Mode != ECustomNavTileResidency::AllTiles)
+	{
+		return ECustomNavSubmitStatus::InvalidInput;
+	}
 	if (Request.ExpectedRevision.IsSet() && Request.ExpectedRevision.GetValue() != Region->Revision)
 	{
 		return ECustomNavSubmitStatus::StaleRevision;
@@ -222,14 +236,14 @@ bool FCustomNavRuntimeState::CanEverHold(const FByteCount GeometryBytes, FCustom
 	return false;
 }
 
-ECustomNavSubmitStatus FCustomNavRuntimeState::CheckBuildAdmission(const FCustomNavRegionKey& Key) const
+ECustomNavSubmitStatus FCustomNavRuntimeState::CheckBuildAdmission(const FCustomNavRegionKey& Key)
 {
 	if (IsClosed())
 	{
 		return ECustomNavSubmitStatus::ShutDown;
 	}
 	const bool bIsRegionLimitReached = Regions.Num() >= MaxRegions && !Regions.Contains(Key);
-	if (Builds.IsFull() || bIsRegionLimitReached)
+	if (Builds.IsFull() || bIsRegionLimitReached || !RetainedMeshes.HasRoom())
 	{
 		return ECustomNavSubmitStatus::QueueFull;
 	}
@@ -259,19 +273,25 @@ FCustomNavRuntimeRegion& FCustomNavRuntimeState::PrepareRegion(
 FCustomNavRuntimeState::FRequestId FCustomNavRuntimeState::StartBuild(
 	FCustomNavRuntimeRegion& Region, const FCustomNavGeometryLeasePtr& Geometry, FCustomNavReleasedData& Released)
 {
-	ResolveBuild(Region, ECustomNavBuildStatus::Superseded, FCustomNavDiagnostics());
-	CancelPreparation(Region);
 	// A running bake of a tile the change does not touch stays useful for the new build.
 	if (Region.Pending.bIsReset || Region.Pending.DirtyTiles.Contains(Region.RunningBake.Coord))
 	{
 		CancelBake(Region);
 	}
-	Released.Meshes.Add(MoveTemp(Region.Outcome.Mesh));
 	Released.Geometry.Add(MoveTemp(Region.Geometry));
-	Region.Outcome = FCustomNavBuildOutcome();
 	Region.Geometry = Geometry;
 	Region.Pending.bHasNewGeometry = true;
-	Region.Revision = ++LastRevision;
+	return ReplaceBuild(Region, ++LastRevision, Released);
+}
+
+FCustomNavRuntimeState::FRequestId FCustomNavRuntimeState::ReplaceBuild(
+	FCustomNavRuntimeRegion& Region, const FRevision Revision, FCustomNavReleasedData& Released)
+{
+	ResolveBuild(Region, ECustomNavBuildStatus::Superseded, FCustomNavDiagnostics());
+	CancelPreparation(Region);
+	RetireMesh(Region, Released);
+	Region.Outcome = FCustomNavBuildOutcome();
+	Region.Revision = Revision;
 	Region.BuildId = MakeRequestId();
 
 	FCustomNavBuildRecord Record;

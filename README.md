@@ -186,6 +186,7 @@ UE_LOG(LogTemp, Log, TEXT("%s on revision %llu"), *UEnum::GetValueAsString(Resul
 | `GoalOffMesh` | No walkable polygon within `ProjectionExtent` of the goal. |
 | `QueryLimitExceeded` | The search ran out of nodes, or the route needs more corridor polygons or waypoints than the limits allow. |
 | `QueryFailed` | Detour reported an unexpected failure. |
+| `StartUnloaded`, `GoalUnloaded` | `FCustomNavRuntime` only: no walkable polygon near the endpoint, and its box reaches a tile of a [caller-driven region](#tile-residency) that is not loaded. |
 
 Rules:
 - **Game thread only**, synchronous. The subsystem reuses one Detour query object and its node pool while the node limit stays the same or grows. A smaller limit than the last query's replaces the pool, so the limit always holds.
@@ -304,11 +305,12 @@ const FCustomNavSubmitResult Query = Runtime->SubmitPath(Path);
 | Status | Meaning |
 |---|---|
 | `Accepted` | The handle yields exactly one terminal result. |
-| `QueueFull` | A request, region or memory limit is reached. Nothing was queued and the region did not change. |
+| `QueueFull` | A request, region, resident tile or memory limit is reached. Nothing was queued and the region did not change. |
 | `InvalidInput` | Malformed, or too large even for an idle runtime (`SubmissionTooLarge`). |
-| `UnknownRegion` | An update names a missing region or a different frame, or the grid was replaced while the update was being prepared. |
+| `UnknownRegion` | An update or residency change names a missing region or a different frame, or the grid was replaced while it was being prepared. |
 | `ShutDown` | The runtime is shut down. |
 | `StaleRevision` | Another update changed the region revision. Rebase the snapshot and dirty bounds before retrying. |
+| `MissingInput` | A [residency change](#tile-residency) would leave a resident tile reading a coordinate without input. |
 
 `FCustomNavRuntimeConfig`, fixed for the lifetime of a runtime:
 
@@ -320,6 +322,7 @@ const FCustomNavSubmitResult Query = Runtime->SubmitPath(Path);
 | `MaxBuildRequests` | 256 | Region submissions that are waiting, running or finished and not collected |
 | `MaxGeometryBytes` | 256 MiB | Geometry reserved for submissions being prepared or for unfinished builds. Every submission counts its chunks in full, also shared ones. A build that was cancelled or replaced while it ran counts until the builder stops reading its geometry, which can be after its result was collected: on `QueueFull`, try again later |
 | `MaxRegions` | 64 | Regions that exist. Each keeps its mesh and its cached tiles, bounded by its grid and not by `MaxGeometryBytes` |
+| `MaxResidentTiles`, `MaxRetainedMeshBytes` | 4096, 512 MiB | Resident tiles of caller-driven regions and replaced meshes that readers still hold; see [tile residency](#tile-residency) |
 
 Rules:
 - **Thread-safe.** Methods may be called from any thread. Destroy the runtime from outside its workers and after callers have stopped using it. Update bounds are mapped to tiles outside the shared lock. An external `Shutdown` or the destructor waits for the workers.
@@ -383,10 +386,62 @@ const FCustomNavSubmitResult Reached = Runtime->SubmitReachability(Reach);
 | `QueryLimitExceeded` | A raycast crossed more than `MaxVisitedPolygons` polygons, or a result did not fit the memory limit. |
 | `QueryFailed` | Detour failed, for example out of memory. |
 | `Cancelled` | Cancelled, or the runtime shut down. No revision. |
+| `Unloaded` | As `NoSurface`, but the box reaches a tile of a [caller-driven region](#tile-residency) that is not loaded, so the surface may be there. |
 
 - **Polygon references.** `FCustomNavPolygonRef` is a revision and a Detour polygon id. Every publication assembles a new navmesh and reuses the ids, so a query accepts `Start.Polygon` only on the revision it names; after a rebuild, project again. Revisions are counted per runtime, so pass a reference only to the runtime that returned it.
 - **Area filter.** `FCustomNavAreaFilter::ExcludeArea` hides the polygons of an area on every tile: a projection skips them, a raycast stops at their edge and a reachability search does not enter them. An excluded start polygon is `InvalidStart`; a start location with no allowed surface in its box is `NoSurface`.
 - **Truncation.** `Limits.MaxSearchNodes` caps the portal-entry states a reachability search may discover (its work) and `Limits.MaxPolygons` the polygons it may return (its memory). Reaching one ends the search with `Truncation` set to `SearchLimit` or `OutputLimit`. The polygons returned keep their order and final costs, but others within the budget are missing.
+
+### Tile residency
+
+By default the runtime bakes every tile of a region from the geometry of its submission. A region submitted with `Residency = ECustomNavTileResidency::CallerDriven` starts with no tile and no geometry. The caller decides which tiles exist, for example the tiles around the player in a streamed world, and supplies their geometry per tile coordinate. The runtime keeps the grid, rebakes only the tiles a change affects, connects the seams and publishes each change as one revision.
+
+```cpp
+FCustomNavRegionBuildRequest Region;
+Region.Region = Grid;                                          // key, bounds and settings as for any region
+Region.Residency = ECustomNavTileResidency::CallerDriven;      // Geometry must stay empty
+Runtime->SubmitRegion(Region);                                 // publishes a mesh without tiles
+
+FCustomNavTileResidencyRequest Change;
+Change.Key = Region.Region.Key;
+Change.CoordinateFrame = Region.CoordinateFrame;
+Change.SetGeometry = {{FIntPoint(4, 2), {Floor42}}, {FIntPoint(5, 2), {Floor52}}, {FIntPoint(3, 2), {}}};   // {}: known to be empty
+Change.LoadTiles = {FIntPoint(4, 2)};
+Change.UnloadTiles = {FIntPoint(1, 2)};
+Change.RemoveGeometry = {FIntPoint(0, 2)};
+const FCustomNavSubmitResult Result = Runtime->SubmitTileResidency(Change);
+// Collected with CollectBuilds like any build. MissingInput: Result.Diagnostics names every missing coordinate.
+```
+
+Rules:
+- **Input and residency are separate.** A resident tile is part of the navmesh and answers queries. It reads the input of its own coordinate and of every coordinate whose core its padded input reaches. With usual settings these are the eight coordinates around it; `AgentRadius`, the 3-cell border and the clip margin decide. A coordinate with input but no resident tile only pads its neighbours and is never queryable.
+- **Missing is not empty.** Each coordinate a resident tile reads needs input: chunks, or an empty array for a coordinate known to hold nothing. A request that would leave a resident tile reading a coordinate without input is refused with `MissingInput`, with one `TileInputMissing` error per tile and coordinate, and changes nothing. This includes removing the input of a coordinate that resident tiles read, unless the same request unloads them. Coordinates outside the grid are `InvalidInput` (`InvalidTileCoordinate`).
+- **Chunk placement.** Put each chunk under the coordinate whose core holds it, split at tile borders if it is larger. A tile reads only its own coordinate and its neighbours, so a chunk filed far from where it lies is missed by the tiles it touches. Changing the input of a coordinate rebakes every resident tile that reads it.
+- **One revision per request.** Input, loads, unloads and the rebakes they cause form one revision, published in one step. While it builds, the whole region is `MeshUnavailable`; other regions keep answering. A request that touches no resident tile, such as input of a coordinate no resident tile reads, completes at once with the published mesh and revision when the region's last build succeeded and none is running. Otherwise it replaces the running, failed or cancelled build and the region is built again. The new input is used when a tile that reads it loads.
+- **Generations.** A loaded tile carries the revision of its load as `FCustomNavTileInfo::Generation`, and `InputRevision` names the newest input it read. Unloading drops the tile's cached data, cancels its running bake and removes every link to its neighbours. A bake of an older generation or input is never published, also after the tile is loaded again at the same coordinate.
+- **Mode and frame.** `SubmitUpdate` refuses caller-driven regions and `SubmitTileResidency` refuses regions that build every tile, both with `InvalidInput`. A request in another frame is `UnknownRegion`. `SubmitRegion` for the region always forgets its residency and input, also when the request is unchanged, so the caller loads again. `ExpectedRevision` works as for updates.
+- **Failures and cancellation.** As for other builds, nothing is published until every dirty tile has a result, and a failed or cancelled build leaves the region without a mesh. `Cancel` ends the build, not the residency change: the tiles stay loaded and the next request, even an empty one, builds them.
+- **Releases always pass.** A request that only unloads tiles or removes input is accepted even when the build table, the resident tile limit or the retained mesh budget is full, so a caller can always shrink. Each such request adds one build record until it is collected. It frees at least one tile or input coordinate, so the table grows past `MaxBuildRequests` by at most the number of resident tiles and input coordinates. `Shutdown` and `RemoveRegion` work as before.
+
+Queries on a caller-driven region:
+
+| Query lands on | Path | Projection, raycast or reachability start |
+|---|---|---|
+| A loaded tile with surface in the box | `Complete` or `Partial` | `Success` |
+| Loaded tiles only, no surface in the box (an explicitly empty tile, a point far above the floor, a point outside the grid) | `StartOffMesh` / `GoalOffMesh` | `NoSurface` |
+| A box that reaches an unloaded tile and finds no surface | `StartUnloaded` / `GoalUnloaded` | `Unloaded` |
+| Loaded endpoints with the crossing on an unloaded tile | `Partial`, ending where the loaded tiles end | A raycast is blocked at the last loaded seam |
+| A region that is building | `MeshUnavailable` | `MeshUnavailable` |
+
+Limits and memory, besides those of every build:
+
+| Limit | Default | Counts |
+|---|---|---|
+| `MaxResidentTiles` | 4096 | Resident tiles of all caller-driven regions together (`NumResidentTiles`). The builder keeps the baked data of each (`TileCacheBytes`). A load past the limit is `QueueFull`. |
+| `MaxRetainedMeshBytes` | 512 MiB | Replaced or removed meshes that a reader still holds: a running query or a `GetCurrentMesh` pointer (`RetainedMeshBytes`). At the limit every build submission except a release is `QueueFull`, so a stalled reader cannot make the runtime keep every revision. Room returns when the readers let go. |
+| `MaxGeometryBytes` | 256 MiB | The input of a caller-driven region counts for as long as its coordinate has input (`GeometryBytes`), because a neighbour's rebake reads it again. New input that does not fit is `QueueFull`, input that can never fit `InvalidInput`. Replacing input needs room for the new input while the old one is still held, so near the limit remove the old input in a request of its own first. |
+
+`CustomNavigation.Residency.Streaming` moves a window of 3 × 3 tiles across a 6 × 3 grid of flat floors, one column per request. In a Development editor build, the first window baked 9 tiles in 6.3 ms and was published 7.8 ms after submission. Each step baked the 3 entering tiles in 2.0–2.5 ms and was published after 2.6–4.0 ms, depending on the run. Assembling the Detour navmesh took about 0.01 ms. The runtime held 30–32 KiB of tile cache, 3–4 KiB of input and no retained mesh. Latencies include the test's 1 ms polling.
 
 ### Headless runtime benchmark
 
@@ -818,6 +873,23 @@ Close the editor, build the editor target, then run:
 | `CustomNavigation.Runtime.SpatialQueries.OutOfRange` | A projection point, raycast end or search start beyond float range from the origin is `InvalidInput` from the worker, without a revision |
 | `CustomNavigation.Runtime.SpatialQueries.QueryFailed` | Each Detour allocation of a raycast's and a search's setup failing in turn gives `QueryFailed` with the mesh's revision; the next query on the same worker succeeds |
 | `CustomNavigation.Runtime.SpatialQueries.Shutdown` | One worker holds a search while a raycast and a projection wait in the queue: a shutdown ends all three as `Cancelled` before the worker stops; later submissions of each kind are `ShutDown` |
+| `CustomNavigation.Residency.LoadOrder` | Two adjacent tiles loaded in either order give the same mesh and the same route across their seam, without the game thread |
+| `CustomNavigation.Residency.Reload` | Unloading the middle of three tiles makes the route across it `Partial` at the seam; loading it again restores the mesh and the route, with a newer generation |
+| `CustomNavigation.Residency.Padding` | A floor beside a resident tile keeps it walkable up to the seam without being queryable (`Unloaded`); explicitly empty input erodes it, also when emptied later |
+| `CustomNavigation.Residency.MissingInput` | Loading without neighbour input and removing input that resident tiles read are `MissingInput` with one error per reader; unloading the readers and removing the input in one request passes |
+| `CustomNavigation.Residency.SeamInput` | Changing shared input rebakes both readers with the new input revision; unloading a tile rebakes nothing; input no resident tile reads keeps the mesh and revision, and a reloaded tile reads it |
+| `CustomNavigation.Residency.Generation` | A bake paused for the first load of a tile: after an unload and a reload the first load never publishes; the reload does, with its own generation, equal to a fresh region |
+| `CustomNavigation.Residency.FailedBuild` | Broken neighbour input fails the build and publishes nothing; the repair restores the mesh; a cancelled load publishes nothing and an empty request then builds every resident tile |
+| `CustomNavigation.Residency.Coverage` | `Partial` across an unloaded tile, `GoalUnloaded` and `StartUnloaded` into and out of it, `GoalOffMesh` far above a loaded tile; projections, raycasts and reachability searches give `Unloaded` there and `NoSurface` above loaded tiles or outside the grid; a raycast stops at the last loaded seam |
+| `CustomNavigation.Residency.Pending` | A region whose build is held is `MeshUnavailable` while another answers; a loaded, explicitly empty tile gives `GoalOffMesh` and `NoSurface`, not `Unloaded` |
+| `CustomNavigation.Residency.Validation` | Coordinates outside the grid, input set twice, set and removed, a tile loaded and unloaded, a null chunk, no region id, an unknown region and an old `ExpectedRevision` are refused |
+| `CustomNavigation.Residency.Mode` | Residency of a region that builds every tile, geometry in a caller-driven region submission and updates of one are refused; a new coordinate frame forgets the old tiles and input |
+| `CustomNavigation.Residency.Stacked` | A deck over the floor of one tile: both surfaces project before an unload and after a reload, the deck is `Unloaded` in between |
+| `CustomNavigation.Residency.TileLimit` | A load past `MaxResidentTiles`, also of another region, is `QueueFull`; a swap in one request fits, and removing a region frees its tiles |
+| `CustomNavigation.Residency.StalledReader` | A held query keeps its replaced mesh alive: builds are `QueueFull` at `MaxRetainedMeshBytes` and unloads pass; the query ends `MeshUnavailable`, and loads pass again once it lets go |
+| `CustomNavigation.Residency.Saturation` | With the build table full, a load is `QueueFull` and an unload is accepted beyond the limit; `Shutdown` gives every request a terminal result |
+| `CustomNavigation.Residency.Streaming` | A 3 × 3 window streamed across a 6 × 3 grid: each step bakes only the entering column and the result equals the window loaded at once; logs bake, assembly and publication times and memory |
+| `CustomNavigation.Residency.Interleaved` | A request accepted while another is being planned: input removed in between makes the other's load `MissingInput`; a load in between is superseded by the other's build, which publishes both loads |
 | `CustomNavigation.API.*`, `CustomNavigation.Workflow.*` | Raw Recast and Detour smoke tests |
 
 Coordinator tests swap in a manual executor (`SetBuildExecutorForTesting`, `SetAutoScheduleForTesting(false)`), so the test decides exactly when jobs run (`FManualQueue::RunWorkers`) and when results are applied (`ProcessCompletedBuilds`). They also set a fake clock (`SetClockForTesting`) and zero debounce, so scheduling is deterministic. Path tests do the same through `FCustomNavPathTestEnv`, and tile tests through `FCustomNavTileTestEnv`, which counts launched jobs to prove which tiles went through Recast.
@@ -826,12 +898,12 @@ Runtime tests use the real workers. `FCustomNavRuntimeTestGate` holds them at a 
 
 ## Limitations and known issues
 
-- **Tiled regions are bounded and local to one region.** A tiled region holds at most 256 tiles and 65536 cm, must be a whole number of tiles and keeps every tile in memory; there is no tile streaming or World Partition integration. Tiles bake one at a time on the shared build thread, and every publication reassembles the whole Detour navmesh on the game thread from cached data. Single-region builds are still limited by `MaxGridCells`.
+- **Tiled regions are bounded and local to one region.** A tiled region holds at most 256 tiles and 65536 cm, must be a whole number of tiles and keeps every tile in memory. `FCustomNavRuntime` can load and unload the tiles of a [caller-driven region](#tile-residency), but within the same grid, and there is no World Partition integration. Tiles bake one at a time on the shared build thread, and every publication reassembles the whole Detour navmesh on the game thread from cached data. Single-region builds are still limited by `MaxGridCells`.
 - **Path queries search one region.** A route cannot cross from one region into another; inside a tiled region it crosses tile seams. The subsystem's queries run synchronously on the game thread (`FCustomNavRuntime` has its own query thread), all walkable areas cost the same for routes (only reachability searches of `FCustomNavRuntime` take area costs), and there are no off-mesh links.
 - **Geometry only from providers.** The level is not scanned: only registered boxes and static mesh components (and custom providers) contribute; there is no automatic collection of landscape or other collision yet.
 - **Static mesh collision.** Instanced and spline mesh components, tapered capsules and level sets are not supported. The core provider reads only complex collision, which has no inside: register obstacles that stand on a floor through an obstacle-only provider (`Area` = `Null`), whose walls and top block the agent, or enable CustomNavigationChaos for solid simple shapes; a floor enclosed by a closed complex mesh stays as an unreachable island. Static mesh LODs and per-section collision flags are honoured through `GetPhysicsTriMeshData`, but not covered by automation tests (that needs a built test mesh). The providers have been verified in the editor (automation tests, cooked path simulated); a packaged build has not been tested yet.
 - **One build thread for the whole process.** Builds of all worlds (editor, PIE clients) run one after another on `CustomNavBuild`; there is no parallelism across cores yet.
-- **The data-only runtime is not connected to a world.** It has no providers, no drawing and no editor preview, and the subsystem does not run on top of it. It has one build and one query thread per runtime, builds tiled regions only and never publishes a stale mesh.
+- **The data-only runtime is not connected to a world.** It has no providers, no drawing and no editor preview, and the subsystem does not run on top of it. It has one build and one query thread per runtime, builds tiled regions only and never publishes a stale mesh. A caller-driven region rebuilds and reassembles as a whole: while one tile bakes, the entire region is `MeshUnavailable`, and each publication assembles every resident tile again.
 - **One build per world at a time.** Under constant changes a region gets a stale mesh about every `MaxLatencySeconds`, not a current one.
 - **Vendored Recast lives in `CustomNavRecast`.** The engine's `Navmesh` module has its own Recast and Detour with the same names, so the vendored copy is wrapped in a namespace to link into one binary in monolithic (Game) builds. Code that calls it directly writes `using namespace CustomNavRecast;` or qualifies the names.
 - Actor rotation is ignored for the debug actor's volume. Only axis-aligned bounds are supported.

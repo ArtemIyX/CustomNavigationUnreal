@@ -28,5 +28,13 @@ enum class ECustomNavPathStatus : uint8
 	/** Detour reported an unexpected failure. */
 	QueryFailed,
 	/** FCustomNavRuntime only: the query was cancelled, or the runtime shut down before it finished. */
-	Cancelled
+	Cancelled,
+	/**
+	 * FCustomNavRuntime, caller-driven regions: no walkable polygon around the start, and the projection box around it
+	 * reaches a tile of the region that is not loaded, so the surface may be there. StartOffMesh when the box lies on
+	 * loaded tiles only.
+	 */
+	StartUnloaded,
+	/** The same for the goal. */
+	GoalUnloaded
 };

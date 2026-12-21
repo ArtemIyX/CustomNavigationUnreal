@@ -71,6 +71,11 @@ public:
 	/** Counts matches and emits coordinates only when that count fits in MaxToEmit. */
 	[[nodiscard]] int32 FindTilesWithClippedGeometry(
 		const FBox& Bounds, int32 MaxToEmit, TArray<FIntPoint>& OutTiles) const;
+	/**
+	 * Replaces OutTiles with the tiles whose core the clip bounds of Coord reach, Coord included, in stable order: the
+	 * coordinates whose geometry the tile reads. The relation is symmetric, so they are also the tiles that read Coord.
+	 */
+	void FindInputTiles(const FIntPoint& Coord, TArray<FIntPoint>& OutTiles) const;
 	/** True if Bounds reaches geometry a tile keeps: the region plus the clip slack its outer tiles rasterize. */
 	[[nodiscard]] bool IsAffectedBy(const FBox& Bounds) const;
 	[[nodiscard]] TArray<FIntPoint> GetAllTiles() const;

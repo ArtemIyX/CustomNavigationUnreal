@@ -22,5 +22,10 @@ enum class ECustomNavSubmitStatus : uint8
 	/** The runtime is shut down. */
 	ShutDown,
 	/** Another update changed the region revision. Rebase the geometry and dirty bounds before retrying. */
-	StaleRevision
+	StaleRevision,
+	/**
+	 * A tile residency request would leave a resident tile without the input of a coordinate it reads. The diagnostics
+	 * name the tile and the coordinate. Supply that geometry (an empty array if it holds nothing) or unload the tile.
+	 */
+	MissingInput
 };

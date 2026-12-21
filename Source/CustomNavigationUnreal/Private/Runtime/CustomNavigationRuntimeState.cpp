@@ -11,7 +11,9 @@ FCustomNavRuntimeState::FCustomNavRuntimeState(const FCustomNavRuntimeConfig& Co
 	: Builds(Config.MaxBuildRequests)
 	, Queries(Config)
 	, GeometryBudget(MakeShared<FCustomNavMemoryBudget, ESPMode::ThreadSafe>(Config.MaxGeometryBytes))
+	, RetainedMeshes(Config.MaxRetainedMeshBytes)
 	, MaxRegions(Config.MaxRegions)
+	, MaxResidentTiles(Config.MaxResidentTiles)
 #if WITH_DEV_AUTOMATION_TESTS
 	, ProbeForTesting(Config.ProbeForTesting)
 #endif
@@ -68,6 +70,12 @@ FCustomNavRuntimeStats FCustomNavRuntimeState::GetStats() const
 	Stats.NumBuildRequests = Builds.Num();
 	Stats.GeometryBytes = GeometryBudget->GetReserved();
 	Stats.NumRegions = Regions.Num();
+	Stats.NumResidentTiles = NumResidentTiles;
+	for (const TPair<FCustomNavRegionKey, FCustomNavRuntimeRegion>& Pair : Regions)
+	{
+		Stats.TileCacheBytes += Pair.Value.TileCacheBytes;
+	}
+	Stats.RetainedMeshBytes = RetainedMeshes.CountBytes();
 	return Stats;
 }
 
@@ -153,6 +161,15 @@ void FCustomNavRuntimeState::DetachRegion(
 	CancelPreparation(Region);
 	CancelBake(Region);
 	BuildOrder.Remove(Key);
+	RetireMesh(Region, Released);
+	ResetResidency(Region, Released);
 	Released.Regions.Add(MoveTemp(Region));
 	Regions.Remove(Key);
+}
+
+void FCustomNavRuntimeState::RetireMesh(FCustomNavRuntimeRegion& Region, FCustomNavReleasedData& Released)
+{
+	RetainedMeshes.Retire(Region.Outcome.Mesh, Region.MeshBytes);
+	Released.Meshes.Add(MoveTemp(Region.Outcome.Mesh));
+	Region.MeshBytes = 0;
 }

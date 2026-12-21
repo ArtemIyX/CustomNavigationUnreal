@@ -16,9 +16,15 @@ struct FCustomNavRuntimeStats
 	int64 PathResultBytes = 0;
 	/** Region submissions without a collected result. */
 	int32 NumBuildRequests = 0;
-	/** Geometry held for unfinished builds [bytes]. */
+	/** Geometry held for unfinished builds and as input of caller-driven regions [bytes]. */
 	int64 GeometryBytes = 0;
 	int32 NumRegions = 0;
+	/** Resident tiles of all caller-driven regions. */
+	int32 NumResidentTiles = 0;
+	/** Baked tile data kept by the builder for later publications, as of its latest turn [bytes]. */
+	int64 TileCacheBytes = 0;
+	/** Meshes that are no longer current but are still held by a reader [bytes]. */
+	int64 RetainedMeshBytes = 0;
 #if WITH_DEV_AUTOMATION_TESTS
 	/** Pending queue entries, including cancelled IDs awaiting compaction. */
 	int32 NumQueuedPathIdsForTesting = 0;

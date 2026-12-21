@@ -28,6 +28,8 @@ bool FCustomNavRuntimeState::BeginBuildTurn(FCustomNavBuildTurn& OutTurn)
 	OutTurn.PreparationCancellation = Region.PreparationCancellation;
 	OutTurn.Geometry = Region.Geometry;
 	OutTurn.Build = Region.Build;
+	OutTurn.Residency = Region.Residency.Mode;
+	OutTurn.Inputs = Region.Residency.Inputs;
 	return true;
 }
 
@@ -49,8 +51,9 @@ TSharedPtr<FCustomNavCancellation, ESPMode::ThreadSafe> FCustomNavRuntimeState::
 
 void FCustomNavRuntimeState::ReleaseGeometry(FCustomNavBuildTurn& Turn)
 {
-	// Both references are dropped when the function returns, after the lock.
+	// The references are dropped when the function returns, after the lock.
 	const FCustomNavGeometryLeasePtr TurnGeometry = MoveTemp(Turn.Geometry);
+	const FCustomNavCoordinateInputMapPtr TurnInputs = MoveTemp(Turn.Inputs);
 	FCustomNavGeometryLeasePtr RegionGeometry;
 	const FScopeLock ScopeLock(&Lock);
 	FCustomNavRuntimeRegion* const Region = FindTurnRegion(Turn);
@@ -62,6 +65,11 @@ void FCustomNavRuntimeState::ReleaseGeometry(FCustomNavBuildTurn& Turn)
 
 bool FCustomNavRuntimeState::FinishBuild(const FCustomNavBuildTurn& Turn, const FCustomNavBuildOutcome& Outcome)
 {
+	// Measured before the lock: the retained limit needs the size of the mesh once readers are the only holders.
+	const int64 MeshBytes = Outcome.Mesh.IsValid()
+							  ? static_cast<int64>(sizeof(FCustomNavRegionMesh) + Outcome.Mesh->GetAllocatedSize())
+							  : 0;
+	FCustomNavReleasedData Released;
 	const FScopeLock ScopeLock(&Lock);
 	FCustomNavRuntimeRegion* const Region = FindTurnRegion(Turn);
 	if (Region == nullptr)
@@ -69,11 +77,13 @@ bool FCustomNavRuntimeState::FinishBuild(const FCustomNavBuildTurn& Turn, const 
 		return false;
 	}
 	ResolveBuild(*Region, Outcome.Status, Outcome.Diagnostics);
+	RetireMesh(*Region, Released);
 	Region->Outcome = Outcome;
+	Region->MeshBytes = MeshBytes;
 	return true;
 }
 
-void FCustomNavRuntimeState::EndBuildTurn(const FCustomNavBuildTurn& Turn)
+void FCustomNavRuntimeState::EndBuildTurn(const FCustomNavBuildTurn& Turn, const int64 TileCacheBytes)
 {
 	const FScopeLock ScopeLock(&Lock);
 	FCustomNavRuntimeRegion* const Region = FindInstance(Turn.Request.Key, Turn.RegionInstanceId);
@@ -81,6 +91,7 @@ void FCustomNavRuntimeState::EndBuildTurn(const FCustomNavBuildTurn& Turn)
 	{
 		return;
 	}
+	Region->TileCacheBytes = TileCacheBytes;
 	Region->PreparationCancellation.Reset();
 	Region->RunningBake = FCustomNavRunningBake();
 	const bool bIsWaiting = BuildOrder.Contains(Turn.Request.Key);

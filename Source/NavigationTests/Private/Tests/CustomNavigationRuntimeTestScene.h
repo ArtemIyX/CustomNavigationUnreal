@@ -31,6 +31,8 @@ public:
 	/** An obstacle in the way of MakeCrossTilePath, far enough from the seams to change tile (0, 0) only. */
 	[[nodiscard]] static FBox MakeRouteObstacle(const FVector& Center);
 	[[nodiscard]] static FCustomNavGeometryChunkPtr MakeBox(const FBox& Box);
+	/** Only the upper side of the box, facing up: a floor without walls at its edges. */
+	[[nodiscard]] static FCustomNavGeometryChunkPtr MakePlane(const FBox& Box);
 	/**
 	 * A box with enough vertices for the runtime to remember its bounds. Allocated apart from its reference count, so the
 	 * next chunk can get the address of one that was freed although the runtime still points to it weakly.

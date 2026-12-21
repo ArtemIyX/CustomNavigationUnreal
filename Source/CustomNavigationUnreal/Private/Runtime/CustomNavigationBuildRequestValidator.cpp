@@ -15,6 +15,12 @@ bool FCustomNavBuildRequestValidator::ValidateRegion(
 		Diagnostics.Error(ECustomNavDiagnosticCode::InvalidSubmission, StageName, TEXT("The region has no id"));
 		return false;
 	}
+	if (Request.Residency == ECustomNavTileResidency::CallerDriven && !Request.Geometry.IsEmpty())
+	{
+		Diagnostics.Error(ECustomNavDiagnosticCode::InvalidSubmission, StageName,
+			TEXT("A caller-driven region takes its geometry per tile, so Geometry must be empty"));
+		return false;
+	}
 	if (!ValidateGeometry(Request.Geometry, Diagnostics))
 	{
 		return false;

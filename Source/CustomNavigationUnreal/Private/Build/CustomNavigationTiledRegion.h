@@ -33,6 +33,10 @@ public:
 
 	/** Starts over with new bounds or settings: derives the grid, drops every result and marks every tile dirty. */
 	void Reset(const FBox& RegionBounds, const FCustomNavBuildSettings& Settings, FRevision Revision);
+	/** Starts over with new bounds or settings like Reset, but marks no tile dirty: the owner decides which ones exist. */
+	void Clear(const FBox& RegionBounds, const FCustomNavBuildSettings& Settings);
+	/** Forgets everything about the tile: its dirty mark and its staged and cached results. */
+	void Remove(const FIntPoint& Coord);
 	/** Marks the tiles dirty at Revision. Drops their staged results unless the batch is frozen. */
 	void MarkDirty(const TArray<FIntPoint>& Coords, FRevision Revision);
 	/** Defers this tile behind untried work after its collection was interrupted by a geometry change. */
@@ -78,6 +82,8 @@ public:
 	void DiscardBatch();
 	/** Every tile of the grid in grid order: its staged result if any, otherwise its cached one. */
 	[[nodiscard]] TArray<FCustomNavTileCandidate> ComposeCandidates() const;
+	/** The same for the given tiles only, which must be in grid order. */
+	[[nodiscard]] TArray<FCustomNavTileCandidate> ComposeCandidates(const TArray<FIntPoint>& Coords) const;
 	/** The staged results become the cache, and the batch is done. Tiles changed after Revision stay dirty. */
 	void Commit(FRevision Revision);
 

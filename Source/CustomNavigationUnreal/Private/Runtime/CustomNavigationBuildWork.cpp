@@ -23,7 +23,7 @@ bool FCustomNavBuildWork::RunNext()
 	}
 	if (!Turn.Build->Absorb(Turn))
 	{
-		State.EndBuildTurn(Turn);
+		State.EndBuildTurn(Turn, Turn.Build->GetCacheBytes());
 		return true;
 	}
 	FIntPoint Coord;
@@ -31,7 +31,7 @@ bool FCustomNavBuildWork::RunNext()
 	{
 		BakeTile(Turn, Coord);
 	}
-	else
+	else if (!Turn.Build->RedirtyStaleTiles(Turn))
 	{
 		const FCustomNavBuildOutcome Outcome = Turn.Build->Assemble(Turn);
 		if (Outcome.Status != ECustomNavBuildStatus::Cancelled)
@@ -39,7 +39,7 @@ bool FCustomNavBuildWork::RunNext()
 			Finish(Turn, Outcome);
 		}
 	}
-	State.EndBuildTurn(Turn);
+	State.EndBuildTurn(Turn, Turn.Build->GetCacheBytes());
 	return true;
 }
 

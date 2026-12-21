@@ -7,12 +7,25 @@ const FName FCustomNavTiledRegion::StageName(TEXT("Tiles"));
 void FCustomNavTiledRegion::Reset(
 	const FBox& RegionBounds, const FCustomNavBuildSettings& Settings, const FRevision Revision)
 {
+	Clear(RegionBounds, Settings);
+	MarkDirty(Grid.GetAllTiles(), Revision);
+}
+
+void FCustomNavTiledRegion::Clear(const FBox& RegionBounds, const FCustomNavBuildSettings& Settings)
+{
 	GridDiagnostics = FCustomNavDiagnostics();
 	Grid = FCustomNavTileGrid::Make(RegionBounds, Settings, GridDiagnostics);
 	Cache.Empty();
 	Dirty.Empty();
 	DiscardBatch();
-	MarkDirty(Grid.GetAllTiles(), Revision);
+}
+
+void FCustomNavTiledRegion::Remove(const FIntPoint& Coord)
+{
+	Dirty.Remove(Coord);
+	Staged.Remove(Coord);
+	Cache.Remove(Coord);
+	Interrupted.Remove(Coord);
 }
 
 void FCustomNavTiledRegion::MarkDirty(const TArray<FIntPoint>& Coords, const FRevision Revision)
@@ -199,7 +212,11 @@ void FCustomNavTiledRegion::DiscardBatch()
 
 TArray<FCustomNavTileCandidate> FCustomNavTiledRegion::ComposeCandidates() const
 {
-	const TArray<FIntPoint> Coords = Grid.GetAllTiles();
+	return ComposeCandidates(Grid.GetAllTiles());
+}
+
+TArray<FCustomNavTileCandidate> FCustomNavTiledRegion::ComposeCandidates(const TArray<FIntPoint>& Coords) const
+{
 	TArray<FCustomNavTileCandidate> Candidates;
 	Candidates.Reserve(Coords.Num());
 	for (const FIntPoint& Coord : Coords)
