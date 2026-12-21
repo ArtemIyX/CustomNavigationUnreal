@@ -87,7 +87,7 @@ void FCustomNavRuntimeState::EndBuildTurn(const FCustomNavBuildTurn& Turn, const
 {
 	const FScopeLock ScopeLock(&Lock);
 	FCustomNavRuntimeRegion* const Region = FindInstance(Turn.Request.Key, Turn.RegionInstanceId);
-	if (Region == nullptr)
+	if (Region == nullptr || Region->Build != Turn.Build)
 	{
 		return;
 	}

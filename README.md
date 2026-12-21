@@ -319,7 +319,7 @@ const FCustomNavSubmitResult Query = Runtime->SubmitPath(Path);
 | `NumQueryWorkers` | 4 | Independent query workers, shared by paths and spatial queries. Set to 1 for serial completion or 2–3 to limit query threads. |
 | `MaxPathRequests` | 4096 | Queries of every kind (paths, projections, raycasts, reachability searches) that are queued, running or finished and not collected |
 | `MaxPathResultBytes` | 32 MiB | Waypoints and reachable polygons. A path reserves room for its `MaxWaypoints`, a reachability search for its `Limits.MaxPolygons` (`EstimateReachabilityResultBytes`); projections and raycasts reserve nothing. A query gives back unused bytes when it finishes. If cancelled while running, it keeps its reservation until the worker has finished with it, even if the cancellation result has already been collected. |
-| `MaxBuildRequests` | 256 | Region submissions that are waiting, running or finished and not collected |
+| `MaxBuildRequests` | 256 | Region submissions that are waiting, running or finished and not collected. Release-only requests can exceed this limit within the bound described under [tile residency](#tile-residency). |
 | `MaxGeometryBytes` | 256 MiB | Geometry reserved for submissions being prepared or for unfinished builds. Every submission counts its chunks in full, also shared ones. A build that was cancelled or replaced while it ran counts until the builder stops reading its geometry, which can be after its result was collected: on `QueueFull`, try again later |
 | `MaxRegions` | 64 | Regions that exist. Each keeps its mesh and its cached tiles, bounded by its grid and not by `MaxGeometryBytes` |
 | `MaxResidentTiles`, `MaxRetainedMeshBytes` | 4096, 512 MiB | Resident tiles of caller-driven regions and replaced meshes that readers still hold; see [tile residency](#tile-residency) |
@@ -405,10 +405,11 @@ Runtime->SubmitRegion(Region);                                 // publishes a me
 FCustomNavTileResidencyRequest Change;
 Change.Key = Region.Region.Key;
 Change.CoordinateFrame = Region.CoordinateFrame;
-Change.SetGeometry = {{FIntPoint(4, 2), {Floor42}}, {FIntPoint(5, 2), {Floor52}}, {FIntPoint(3, 2), {}}};   // {}: known to be empty
+// With typical 3 x 3 input reach, assuming all nine coordinates exist; {} means known empty.
+Change.SetGeometry = {{FIntPoint(3, 1), {}}, {FIntPoint(4, 1), {}}, {FIntPoint(5, 1), {}},
+    {FIntPoint(3, 2), {}}, {FIntPoint(4, 2), {Floor42}}, {FIntPoint(5, 2), {Floor52}},
+    {FIntPoint(3, 3), {}}, {FIntPoint(4, 3), {}}, {FIntPoint(5, 3), {}}};
 Change.LoadTiles = {FIntPoint(4, 2)};
-Change.UnloadTiles = {FIntPoint(1, 2)};
-Change.RemoveGeometry = {FIntPoint(0, 2)};
 const FCustomNavSubmitResult Result = Runtime->SubmitTileResidency(Change);
 // Collected with CollectBuilds like any build. MissingInput: Result.Diagnostics names every missing coordinate.
 ```
@@ -420,7 +421,7 @@ Rules:
 - **One revision per request.** Input, loads, unloads and the rebakes they cause form one revision, published in one step. While it builds, the whole region is `MeshUnavailable`; other regions keep answering. A request that touches no resident tile, such as input of a coordinate no resident tile reads, completes at once with the published mesh and revision when the region's last build succeeded and none is running. Otherwise it replaces the running, failed or cancelled build and the region is built again. The new input is used when a tile that reads it loads.
 - **Generations.** A loaded tile carries the revision of its load as `FCustomNavTileInfo::Generation`, and `InputRevision` names the newest input it read. Unloading drops the tile's cached data, cancels its running bake and removes every link to its neighbours. A bake of an older generation or input is never published, also after the tile is loaded again at the same coordinate.
 - **Mode and frame.** `SubmitUpdate` refuses caller-driven regions and `SubmitTileResidency` refuses regions that build every tile, both with `InvalidInput`. A request in another frame is `UnknownRegion`. `SubmitRegion` for the region always forgets its residency and input, also when the request is unchanged, so the caller loads again. `ExpectedRevision` works as for updates.
-- **Failures and cancellation.** As for other builds, nothing is published until every dirty tile has a result, and a failed or cancelled build leaves the region without a mesh. `Cancel` ends the build, not the residency change: the tiles stay loaded and the next request, even an empty one, builds them.
+- **Failures and cancellation.** As for other builds, nothing is published until every dirty tile has a result, and a failed or cancelled build leaves the region without a mesh. `Cancel` ends the build, not the residency change: desired tiles stay loaded. The old cache is released when any running turn drains; the next request, even an empty one, rebuilds the desired survivors.
 - **Releases always pass.** A request that only unloads tiles or removes input is accepted even when the build table, the resident tile limit or the retained mesh budget is full, so a caller can always shrink. Each such request adds one build record until it is collected. It frees at least one tile or input coordinate, so the table grows past `MaxBuildRequests` by at most the number of resident tiles and input coordinates. `Shutdown` and `RemoveRegion` work as before.
 
 Queries on a caller-driven region:
@@ -433,12 +434,14 @@ Queries on a caller-driven region:
 | Loaded endpoints with the crossing on an unloaded tile | `Partial`, ending where the loaded tiles end | A raycast is blocked at the last loaded seam |
 | A region that is building | `MeshUnavailable` | `MeshUnavailable` |
 
+Runtime staging rejects a candidate with `TileAssemblyFailed` if its serialized tile data exceeds `FCustomNavDetourMesh::MaxTileDataBytes` or its allocated Detour and debug payload exceeds twice that value. Each region's cache and staged bank are separately bounded by this payload limit, plus one active tile output. Diagnostics, maps, assembly allocations and native meshes are excluded.
+
 Limits and memory, besides those of every build:
 
 | Limit | Default | Counts |
 |---|---|---|
-| `MaxResidentTiles` | 4096 | Resident tiles of all caller-driven regions together (`NumResidentTiles`). The builder keeps the baked data of each (`TileCacheBytes`). A load past the limit is `QueueFull`. |
-| `MaxRetainedMeshBytes` | 512 MiB | Replaced or removed meshes that a reader still holds: a running query or a `GetCurrentMesh` pointer (`RetainedMeshBytes`). At the limit every build submission except a release is `QueueFull`, so a stalled reader cannot make the runtime keep every revision. Room returns when the readers let go. |
+| `MaxResidentTiles` | 4096 | Desired resident tiles of all caller-driven regions together (`NumResidentTiles`). `TileCacheBytes` estimates allocated Detour and debug payload in cached and staged tiles, sampled after a worker turn. A load past the limit is `QueueFull`. |
+| `MaxRetainedMeshBytes` | 512 MiB | Soft admission threshold for replaced or removed meshes still held by readers (`RetainedMeshBytes`). It is sampled at admission; a later retirement can cross it. At the threshold every build submission except a release is `QueueFull`. Room returns when readers let go. |
 | `MaxGeometryBytes` | 256 MiB | The input of a caller-driven region counts for as long as its coordinate has input (`GeometryBytes`), because a neighbour's rebake reads it again. New input that does not fit is `QueueFull`, input that can never fit `InvalidInput`. Replacing input needs room for the new input while the old one is still held, so near the limit remove the old input in a request of its own first. |
 
 `CustomNavigation.Residency.Streaming` moves a window of 3 × 3 tiles across a 6 × 3 grid of flat floors, one column per request. In a Development editor build, the first window baked 9 tiles in 6.3 ms and was published 7.8 ms after submission. Each step baked the 3 entering tiles in 2.0–2.5 ms and was published after 2.6–4.0 ms, depending on the run. Assembling the Detour navmesh took about 0.01 ms. The runtime held 30–32 KiB of tile cache, 3–4 KiB of input and no retained mesh. Latencies include the test's 1 ms polling.

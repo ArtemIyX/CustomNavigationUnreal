@@ -8,7 +8,7 @@ class ICustomNavRuntimeProbe;
 
 /**
  * Limits of one FCustomNavRuntime, fixed for its lifetime. A request counts from its submission until its result is
- * collected, so a consumer that stops collecting cannot make the runtime grow past them.
+ * collected. Release-only residency changes may exceed the build request limit by a bounded amount.
  */
 struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRuntimeConfig
 {
@@ -35,7 +35,7 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRuntimeConfig
 	 * the worker has discarded the result. Projections and raycasts reserve nothing.
 	 */
 	FByteCount MaxPathResultBytes = DefaultMaxPathResultBytes;
-	/** Region submissions that are waiting, running or finished and not collected. */
+	/** Region submissions waiting, running or uncollected; release-only changes can exceed this limit. */
 	int32 MaxBuildRequests = DefaultMaxBuildRequests;
 	/**
 	 * Geometry held for unfinished builds [bytes]. Every submission counts its chunks in full, also when it shares them
@@ -48,14 +48,14 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRuntimeConfig
 	/** Regions that exist at the same time. Each keeps its published mesh and the tile data needed to rebuild a part. */
 	int32 MaxRegions = DefaultMaxRegions;
 	/**
-	 * Resident tiles of all caller-driven regions together. Each keeps its baked tile data for later publications. A
+	 * Desired resident tiles of all caller-driven regions together. Each keeps its baked tile data for later publications. A
 	 * request that loads tiles past the limit is refused with QueueFull; unloading is always accepted.
 	 */
 	int32 MaxResidentTiles = DefaultMaxResidentTiles;
 	/**
-	 * Meshes that are no longer current but are still held by a reader [bytes]. While they reach the limit, submissions
-	 * that publish a new mesh are refused with QueueFull, so a stalled reader cannot make the runtime keep every revision.
-	 * Requests that only unload tiles are still accepted and may exceed the limit by the meshes they replace.
+	 * Soft admission threshold for meshes no longer current but still held by a reader [bytes]. Submissions except
+	 * release-only changes are refused with QueueFull when the threshold is reached at admission. Later retirements can
+	 * cross the threshold.
 	 */
 	FByteCount MaxRetainedMeshBytes = DefaultMaxRetainedMeshBytes;
 	/** Automation tests only: called on navigation workers, see ICustomNavRuntimeProbe. */

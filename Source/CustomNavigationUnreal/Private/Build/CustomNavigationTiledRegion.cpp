@@ -1,6 +1,7 @@
 // Created by Stalker7274
 
 #include "Build/CustomNavigationTiledRegion.h"
+#include "Query/CustomNavigationDetourMesh.h"
 
 const FName FCustomNavTiledRegion::StageName(TEXT("Tiles"));
 
@@ -199,6 +200,36 @@ void FCustomNavTiledRegion::Stage(const FCustomNavTileOutputPtr& Output)
 	{
 		++TilesBaked;
 	}
+}
+
+bool FCustomNavTiledRegion::TryStage(const FCustomNavTileOutputPtr& Output)
+{
+	constexpr int64 MaxPayloadBytes = static_cast<int64>(FCustomNavDetourMesh::MaxTileDataBytes) * 2;
+	int64 CandidateBytes = Output->DetourData.Num();
+	int64 CandidatePayloadBytes = GetOutputBytes(Output);
+	for (const TPair<FIntPoint, FCustomNavTileOutputPtr>& Pair : Staged)
+	{
+		if (Pair.Key != Output->Coord)
+		{
+			CandidateBytes += Pair.Value->DetourData.Num();
+			CandidatePayloadBytes += GetOutputBytes(Pair.Value);
+		}
+	}
+	// Dirty cache entries are replaced before publication.
+	for (const TPair<FIntPoint, FCustomNavTileOutputPtr>& Pair : Cache)
+	{
+		if (Pair.Key != Output->Coord && !Dirty.Contains(Pair.Key) && !Staged.Contains(Pair.Key))
+		{
+			CandidateBytes += Pair.Value->DetourData.Num();
+			CandidatePayloadBytes += GetOutputBytes(Pair.Value);
+		}
+	}
+	if (CandidateBytes > FCustomNavDetourMesh::MaxTileDataBytes || CandidatePayloadBytes > MaxPayloadBytes)
+	{
+		return false;
+	}
+	Stage(Output);
+	return true;
 }
 
 void FCustomNavTiledRegion::DiscardBatch()

@@ -21,7 +21,7 @@ struct FCustomNavRuntimeStats
 	int32 NumRegions = 0;
 	/** Resident tiles of all caller-driven regions. */
 	int32 NumResidentTiles = 0;
-	/** Baked tile data kept by the builder for later publications, as of its latest turn [bytes]. */
+	/** Estimated allocated Detour and debug payload of cached and staged tiles, sampled after the latest turn [bytes]. */
 	int64 TileCacheBytes = 0;
 	/** Meshes that are no longer current but are still held by a reader [bytes]. */
 	int64 RetainedMeshBytes = 0;

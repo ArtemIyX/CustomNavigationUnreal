@@ -147,7 +147,21 @@ void FCustomNavRuntimeState::CancelBuild(FCustomNavRuntimeRegion& Region, FCusto
 	ResolveBuild(Region, ECustomNavBuildStatus::Cancelled, FCustomNavDiagnostics());
 	CancelPreparation(Region);
 	CancelBake(Region);
-	// Pending stays: the tiles it names were never rebuilt, so the next submission of the region has to bake them.
+	if (Region.Residency.Mode == ECustomNavTileResidency::CallerDriven)
+	{
+		// Cancelled publication may never absorb pending unloads. Retire its cache without touching an active turn.
+		Released.Builds.Add(MoveTemp(Region.Build));
+		Region.Build = MakeShared<FCustomNavRegionBuild, ESPMode::ThreadSafe>();
+		Region.TileCacheBytes = 0;
+		Region.Pending = FCustomNavPendingInput();
+		Region.Pending.bIsReset = true;
+		if (Region.Residency.ResidentTiles.IsValid())
+		{
+			Region.Pending.LoadedTiles = *Region.Residency.ResidentTiles;
+		}
+		Region.PreparationCancellation.Reset();
+		Region.RunningBake = FCustomNavRunningBake();
+	}
 	Region.Outcome.Status = ECustomNavBuildStatus::Cancelled;
 	Released.Geometry.Add(MoveTemp(Region.Geometry));
 	BuildOrder.Remove(Region.Request.Key);

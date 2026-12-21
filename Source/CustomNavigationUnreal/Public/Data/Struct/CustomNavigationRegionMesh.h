@@ -71,7 +71,7 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRegionMesh
 	int32 NumRebuiltTiles() const;
 	/** The tile of the navmesh at Coord, or nullptr when the grid has no such tile or the tile is not resident. */
 	[[nodiscard]] const FCustomNavTileInfo* FindTile(const FIntPoint& Coord) const;
-	/** True when Box overlaps, seen from above, a tile of the grid that is not part of this navmesh. */
+	/** True when Box overlaps a tile core that is not part of this navmesh. */
 	[[nodiscard]] bool ReachesUnloadedTile(const FBox& Box) const;
 	SIZE_T GetAllocatedSize() const;
 };

@@ -12,6 +12,7 @@
 struct FCustomNavReleasedData
 {
 	TArray<FCustomNavRuntimeRegion> Regions;
+	TArray<FCustomNavRegionBuildPtr> Builds;
 	TArray<FCustomNavRegionMeshPtr> Meshes;
 	TArray<FCustomNavGeometryLeasePtr> Geometry;
 	TArray<FCustomNavCoordinateInputMapPtr> Inputs;

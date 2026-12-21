@@ -264,7 +264,8 @@ void FCustomNavTileGrid::FindInputTiles(const FIntPoint& Coord, TArray<FIntPoint
 		return;
 	}
 	const FBox ClipBounds = GetClipBounds(Coord);
-	const int32 Reach = FMath::CeilToInt32((BorderCells * CellSize + ClipMargin) / TileWorldSize);
+	// Keep exact boundary contacts despite rounding in the translated core and clip bounds.
+	const int32 Reach = FMath::CeilToInt32((BorderCells * CellSize + ClipMargin) / TileWorldSize) + 1;
 	const int32 FirstX = FMath::Max(0, Coord.X - Reach);
 	const int32 FirstY = FMath::Max(0, Coord.Y - Reach);
 	const int32 LastX = FMath::Min(TilesX - 1, Coord.X + Reach);

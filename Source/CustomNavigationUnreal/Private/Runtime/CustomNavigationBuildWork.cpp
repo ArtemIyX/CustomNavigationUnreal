@@ -62,7 +62,15 @@ void FCustomNavBuildWork::BakeTile(FCustomNavBuildTurn& Turn, const FIntPoint& C
 	}
 	if (Output->Status == ECustomNavBuildStatus::Success || FCustomNavTiledRegion::IsEmptyStatus(Output->Status))
 	{
-		Turn.Build->Stage(Output);
+		if (Turn.Build->TryStage(Output))
+		{
+			return;
+		}
+		FCustomNavBuildOutcome Outcome;
+		Outcome.Status = ECustomNavBuildStatus::BuildFailed;
+		Outcome.Diagnostics.Error(ECustomNavDiagnosticCode::TileAssemblyFailed, FCustomNavTiledRegion::StageName,
+			TEXT("Tile data exceeds the region staging budget"));
+		Finish(Turn, Outcome);
 		return;
 	}
 	FailTile(Turn, *Output);

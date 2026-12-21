@@ -78,6 +78,7 @@ public:
 	[[nodiscard]] double GetFreezeTime() const;
 
 	void Stage(const FCustomNavTileOutputPtr& Output);
+	[[nodiscard]] bool TryStage(const FCustomNavTileOutputPtr& Output);
 	/** Drops the staged results and unfreezes; the tiles stay dirty. */
 	void DiscardBatch();
 	/** Every tile of the grid in grid order: its staged result if any, otherwise its cached one. */

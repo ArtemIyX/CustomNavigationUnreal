@@ -30,7 +30,7 @@ public:
 	[[nodiscard]] FCustomNavTileOutputPtr BakeTile(
 		const FCustomNavBuildTurn& Turn, const FIntPoint& Coord, const FCustomNavCancellation& Cancellation) const;
 	/** Keeps the result of a finished tile for the next publication. */
-	void Stage(const FCustomNavTileOutputPtr& Output);
+	[[nodiscard]] bool TryStage(const FCustomNavTileOutputPtr& Output);
 	/**
 	 * Caller-driven regions: marks every resident tile dirty again whose result was baked for another generation or from
 	 * other input, so it is baked before the region is assembled. Returns true when it marked any.

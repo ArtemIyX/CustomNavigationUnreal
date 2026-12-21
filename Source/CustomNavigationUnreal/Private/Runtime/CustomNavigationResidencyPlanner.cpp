@@ -78,8 +78,7 @@ void FCustomNavResidencyPlanner::FindDirtyTiles(
 	TArray<FIntPoint> Readers;
 	for (const FIntPoint& Coord : ChangedCoords)
 	{
-		// Reading is symmetric: the tiles that read Coord are the coordinates Coord's own tile reads.
-		Grid.FindInputTiles(Coord, Readers);
+		Grid.FindTilesWithClippedGeometry(Grid.GetCoreBounds(Coord), Readers);
 		for (const FIntPoint& Reader : Readers)
 		{
 			if (Change.ResidentTiles->Contains(Reader) && !Change.LoadedTiles.Contains(Reader))

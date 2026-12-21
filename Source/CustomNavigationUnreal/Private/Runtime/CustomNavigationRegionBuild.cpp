@@ -119,9 +119,9 @@ void FCustomNavRegionBuild::BakeSources(const FCustomNavBuildTurn& Turn, const F
 	}
 }
 
-void FCustomNavRegionBuild::Stage(const FCustomNavTileOutputPtr& Output)
+bool FCustomNavRegionBuild::TryStage(const FCustomNavTileOutputPtr& Output)
 {
-	Tiles.Stage(Output);
+	return Tiles.TryStage(Output);
 }
 
 FCustomNavBuildOutcome FCustomNavRegionBuild::Assemble(const FCustomNavBuildTurn& Turn) const
