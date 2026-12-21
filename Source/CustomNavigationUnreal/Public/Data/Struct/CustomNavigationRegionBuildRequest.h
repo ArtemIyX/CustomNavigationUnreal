@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Data/Enums/CustomNavigationTileResidency.h"
 #include "Data/Struct/CustomNavigationGeometryChunk.h"
 #include "Data/Struct/CustomNavigationRegionRequest.h"
 
@@ -22,7 +23,12 @@ struct FCustomNavRegionBuildRequest
 	/**
 	 * All geometry of the region. The runtime shares the chunks, so they must never change after the submission, not even
 	 * once the build ended: a later update that passes the same chunk relies on what was read before. Changed geometry
-	 * needs a new chunk.
+	 * needs a new chunk. Must be empty for a CallerDriven region, which takes its geometry per tile.
 	 */
 	TArray<FCustomNavGeometryChunkPtr> Geometry;
+	/**
+	 * AllTiles builds every tile from Geometry and takes SubmitUpdate. CallerDriven starts with no resident tile and
+	 * publishes a navmesh without tiles; FCustomNavRuntime::SubmitTileResidency then loads tiles and supplies geometry.
+	 */
+	ECustomNavTileResidency Residency = ECustomNavTileResidency::AllTiles;
 };

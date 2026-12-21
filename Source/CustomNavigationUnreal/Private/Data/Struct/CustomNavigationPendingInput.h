@@ -9,6 +9,10 @@ struct FCustomNavPendingInput
 {
 	/** Tiles touched by updates. */
 	TSet<FIntPoint> DirtyTiles;
+	/** Caller-driven regions: tiles that became resident, with their generation. */
+	TMap<FIntPoint, uint64> LoadedTiles;
+	/** Caller-driven regions: tiles that left the navmesh. A tile loaded again later is in LoadedTiles too. */
+	TSet<FIntPoint> UnloadedTiles;
 	/** Bounds or settings were replaced: every tile starts over. */
 	uint8 bIsReset : 1 = 0;
 	/** The region has geometry the builder has not seen yet. */

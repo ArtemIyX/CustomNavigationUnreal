@@ -14,6 +14,7 @@
 #include "Runtime/CustomNavigationBuildTable.h"
 #include "Runtime/CustomNavigationMemoryBudget.h"
 #include "Runtime/CustomNavigationQueryTable.h"
+#include "Runtime/CustomNavigationRetainedMeshes.h"
 #include <atomic>
 
 class ICustomNavRuntimeProbe;
@@ -30,7 +31,10 @@ struct FCustomNavReachabilityCompletion;
 struct FCustomNavReachabilitySubmission;
 struct FCustomNavRegionBuildRequest;
 struct FCustomNavRegionUpdateRequest;
+struct FCustomNavResidencyCapture;
+struct FCustomNavResidencyChange;
 struct FCustomNavRuntimeConfig;
+struct FCustomNavTileResidencyRequest;
 
 /**
  * Everything the callers of FCustomNavRuntime and its workers share, behind one lock. The lock is only held to move
@@ -57,6 +61,7 @@ public:
 	// Callers of the runtime, any thread. FCustomNavRuntime documents them.
 	[[nodiscard]] FCustomNavSubmitResult SubmitRegion(const FCustomNavRegionBuildRequest& Request);
 	[[nodiscard]] FCustomNavSubmitResult SubmitUpdate(const FCustomNavRegionUpdateRequest& Request);
+	[[nodiscard]] FCustomNavSubmitResult SubmitTileResidency(const FCustomNavTileResidencyRequest& Request);
 	[[nodiscard]] FCustomNavSubmitResult SubmitPath(const FCustomNavPathSubmission& Submission, bool& bOutNeedsWake);
 	[[nodiscard]] FCustomNavSubmitResult SubmitProjection(
 		const FCustomNavProjectionSubmission& Submission, bool& bOutNeedsWake);
@@ -99,7 +104,8 @@ public:
 	 * replaced, cancelled or removed meanwhile.
 	 */
 	[[nodiscard]] bool FinishBuild(const FCustomNavBuildTurn& Turn, const FCustomNavBuildOutcome& Outcome);
-	void EndBuildTurn(const FCustomNavBuildTurn& Turn);
+	/** @param TileCacheBytes Tile data the region's builder keeps after the turn. */
+	void EndBuildTurn(const FCustomNavBuildTurn& Turn, int64 TileCacheBytes);
 
 	// Query worker
 	/** Takes the next query of any kind together with the mesh that is current now. Returns false when none waits. */
@@ -119,6 +125,26 @@ private:
 		const TArray<FCustomNavGeometryChunkPtr>& Chunks, FByteCount Bytes) const;
 	[[nodiscard]] static TSet<FIntPoint> FindDirtyTiles(
 		const FCustomNavTileGrid& Grid, const TArray<FBox>& DirtyBounds);
+
+	// Tile residency, CustomNavigationRuntimeStateResidency.cpp
+	/**
+	 * Validates the request and captures its region. Returns false with the final Result when it is refused; then the
+	 * request must not go on.
+	 */
+	[[nodiscard]] bool AdmitResidency(const FCustomNavTileResidencyRequest& Request,
+		FCustomNavResidencyCapture& OutCapture, FCustomNavSubmitResult& Result);
+	[[nodiscard]] ECustomNavSubmitStatus CaptureResidency(
+		const FCustomNavTileResidencyRequest& Request, FCustomNavResidencyCapture& OutCapture);
+	/** One lease per entry of Request.SetGeometry; false, with none, when the geometry budget has no room. */
+	[[nodiscard]] bool PrepareTileGeometry(
+		const FCustomNavTileResidencyRequest& Request, TArray<FCustomNavGeometryLeasePtr>& OutLeases) const;
+	[[nodiscard]] static FByteCount ComputeTileGeometryBytes(const FCustomNavTileResidencyRequest& Request);
+	/**
+	 * Applies a planned change, or refuses it in Result. Returns false, refreshing InOutCapture, when another submission
+	 * changed the region's tiles meanwhile, so the change has to be planned again.
+	 */
+	[[nodiscard]] bool TryApplyResidency(const FCustomNavTileResidencyRequest& Request,
+		FCustomNavResidencyChange& Change, FCustomNavResidencyCapture& InOutCapture, FCustomNavSubmitResult& Result);
 
 	/** Adds a diagnostic and returns false when the geometry would not fit even into an empty budget. */
 	[[nodiscard]] bool CanEverHold(FByteCount GeometryBytes, FCustomNavDiagnostics& Diagnostics) const;
@@ -154,13 +180,31 @@ private:
 	/** The region of the turn, or nullptr when it does not work on the turn's build any more. */
 	[[nodiscard]] FCustomNavRuntimeRegion* FindTurnRegion(const FCustomNavBuildTurn& Turn);
 	[[nodiscard]] bool IsCurrent(const FCustomNavRegionKey& Key, FInstanceId InstanceId, FRevision Revision) const;
-	[[nodiscard]] ECustomNavSubmitStatus CheckBuildAdmission(const FCustomNavRegionKey& Key) const;
+	[[nodiscard]] ECustomNavSubmitStatus CheckBuildAdmission(const FCustomNavRegionKey& Key);
+	[[nodiscard]] FCustomNavRuntimeRegion* FindResidencyRegion(const FCustomNavTileResidencyRequest& Request);
+	/** Limits of a residency change; a change that only frees resources passes all of them. */
+	[[nodiscard]] ECustomNavSubmitStatus CheckResidencyAdmission(const FCustomNavResidencyChange& Change);
+	/** Applies an admitted change and returns the id of its request. */
+	FRequestId ApplyResidency(
+		FCustomNavRuntimeRegion& Region, FCustomNavResidencyChange& Change, FCustomNavReleasedData& Released);
+	/** Hands the tiles a change loads, unloads or dirties to the builder and starts the build that publishes them. */
+	FRequestId StartResidencyBuild(FCustomNavRuntimeRegion& Region, const FCustomNavResidencyChange& Change,
+		FRevision Revision, FCustomNavReleasedData& Released);
+	/** Forgets the tiles and input of a region that starts over or goes away. */
+	void ResetResidency(FCustomNavRuntimeRegion& Region, FCustomNavReleasedData& Released);
 	/** The region a submission builds: the existing one, or a new one when there is none in its coordinate frame. */
 	[[nodiscard]] FCustomNavRuntimeRegion& PrepareRegion(
 		const FCustomNavRegionBuildRequest& Request, FCustomNavReleasedData& Released);
 	/** Replaces the region's unfinished build by a new one for its changed input and returns the id of its request. */
 	FRequestId StartBuild(
 		FCustomNavRuntimeRegion& Region, const FCustomNavGeometryLeasePtr& Geometry, FCustomNavReleasedData& Released);
+	/**
+	 * Supersedes the region's unfinished build, retires its mesh and queues a build of Revision. Returns the id of the new
+	 * build's request. Admission checked the request limit, unless the request only frees resources.
+	 */
+	FRequestId ReplaceBuild(FCustomNavRuntimeRegion& Region, FRevision Revision, FCustomNavReleasedData& Released);
+	/** The region's mesh stops being current. Readers may keep it; it counts as retained while they do. */
+	void RetireMesh(FCustomNavRuntimeRegion& Region, FCustomNavReleasedData& Released);
 	/** Accepts an update that changes no tile: it is finished at once and the mesh stays current. */
 	FRequestId CompleteUnchanged(const FCustomNavRuntimeRegion& Region);
 	/** Ends the request of the region's unfinished build, if there is one. */
@@ -184,7 +228,11 @@ private:
 	FCustomNavBuildTable Builds;
 	FCustomNavQueryTable Queries;
 	const FCustomNavMemoryBudgetRef GeometryBudget;
+	FCustomNavRetainedMeshes RetainedMeshes;
 	const int32 MaxRegions;
+	const int32 MaxResidentTiles;
+	/** Resident tiles of every caller-driven region. */
+	int32 NumResidentTiles = 0;
 #if WITH_DEV_AUTOMATION_TESTS
 	const TSharedPtr<ICustomNavRuntimeProbe, ESPMode::ThreadSafe> ProbeForTesting;
 #endif

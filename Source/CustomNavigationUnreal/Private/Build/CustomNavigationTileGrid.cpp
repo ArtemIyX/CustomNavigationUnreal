@@ -256,6 +256,34 @@ int32 FCustomNavTileGrid::FindClippedAxisLimit(const double Bound, const int32 A
 	return First;
 }
 
+void FCustomNavTileGrid::FindInputTiles(const FIntPoint& Coord, TArray<FIntPoint>& OutTiles) const
+{
+	OutTiles.Reset();
+	if (!Contains(Coord))
+	{
+		return;
+	}
+	const FBox ClipBounds = GetClipBounds(Coord);
+	// Keep exact boundary contacts despite rounding in the translated core and clip bounds.
+	const int32 Reach = FMath::CeilToInt32((BorderCells * CellSize + ClipMargin) / TileWorldSize) + 1;
+	const int32 FirstX = FMath::Max(0, Coord.X - Reach);
+	const int32 FirstY = FMath::Max(0, Coord.Y - Reach);
+	const int32 LastX = FMath::Min(TilesX - 1, Coord.X + Reach);
+	const int32 LastY = FMath::Min(TilesY - 1, Coord.Y + Reach);
+	OutTiles.Reserve((LastX - FirstX + 1) * (LastY - FirstY + 1));
+	for (int32 TileY = FirstY; TileY <= LastY; ++TileY)
+	{
+		for (int32 TileX = FirstX; TileX <= LastX; ++TileX)
+		{
+			const FIntPoint Neighbour(TileX, TileY);
+			if (GetCoreBounds(Neighbour).Intersect(ClipBounds))
+			{
+				OutTiles.Add(Neighbour);
+			}
+		}
+	}
+}
+
 bool FCustomNavTileGrid::IsAffectedBy(const FBox& Bounds) const
 {
 	if (!IsValid() || !Bounds.IsValid)

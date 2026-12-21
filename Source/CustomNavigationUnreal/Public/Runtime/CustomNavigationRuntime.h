@@ -19,6 +19,7 @@
 #include "Data/Struct/CustomNavigationRuntimeConfig.h"
 #include "Data/Struct/CustomNavigationRuntimeStats.h"
 #include "Data/Struct/CustomNavigationSubmitResult.h"
+#include "Data/Struct/CustomNavigationTileResidencyRequest.h"
 #include "HAL/CriticalSection.h"
 #include "Templates/UniquePtr.h"
 
@@ -68,6 +69,19 @@ public:
 	 * tile of a finished region completes at once and leaves its mesh current.
 	 */
 	[[nodiscard]] FCustomNavSubmitResult SubmitUpdate(const FCustomNavRegionUpdateRequest& Request);
+	/**
+	 * Changes the tiles and the input geometry of a CallerDriven region in one step: sets and removes the input of tile
+	 * coordinates, loads and unloads tiles, and publishes the result as one revision. Only resident tiles whose input
+	 * changed and loaded tiles are baked; the others are reinstalled. An unfinished build of the region ends as Superseded
+	 * and its baked tiles are carried over.
+	 *
+	 * Requests that touch the region at the same time compose: each applies its own change to the state the other left.
+	 * A request that only unloads tiles or removes input is accepted even when the request or retained mesh limits are
+	 * reached, so a caller can always shrink the runtime. A change that leaves the resident tiles as they are completes at
+	 * once and keeps the mesh current when the region's last build succeeded and none is running; otherwise it replaces
+	 * that build and the region is built again.
+	 */
+	[[nodiscard]] FCustomNavSubmitResult SubmitTileResidency(const FCustomNavTileResidencyRequest& Request);
 	/**
 	 * Removes a region. Its unfinished build ends as Cancelled, and queries submitted for it yield MeshUnavailable.
 	 * Returns false if there is no such region.

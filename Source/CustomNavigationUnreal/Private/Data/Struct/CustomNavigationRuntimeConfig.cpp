@@ -43,5 +43,6 @@ FCustomNavRuntimeConfig::FByteCount FCustomNavRuntimeConfig::EstimateAllocationB
 bool FCustomNavRuntimeConfig::IsValid() const
 {
 	return MaxPathRequests > 0 && MaxPathResultBytes > 0 && MaxBuildRequests > 0 && MaxGeometryBytes > 0
-		&& MaxRegions > 0 && NumQueryWorkers > 0 && NumQueryWorkers <= MaxQueryWorkers;
+		&& MaxRegions > 0 && MaxResidentTiles > 0 && MaxRetainedMeshBytes > 0 && NumQueryWorkers > 0
+		&& NumQueryWorkers <= MaxQueryWorkers;
 }

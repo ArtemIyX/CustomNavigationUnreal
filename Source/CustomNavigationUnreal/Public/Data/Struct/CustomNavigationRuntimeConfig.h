@@ -8,7 +8,7 @@ class ICustomNavRuntimeProbe;
 
 /**
  * Limits of one FCustomNavRuntime, fixed for its lifetime. A request counts from its submission until its result is
- * collected, so a consumer that stops collecting cannot make the runtime grow past them.
+ * collected. Release-only residency changes may exceed the build request limit by a bounded amount.
  */
 struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRuntimeConfig
 {
@@ -21,6 +21,8 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRuntimeConfig
 	static constexpr int32 DefaultNumQueryWorkers = 4;
 	static constexpr FByteCount DefaultMaxPathResultBytes = 32ll * 1024ll * 1024ll;
 	static constexpr FByteCount DefaultMaxGeometryBytes = 256ll * 1024ll * 1024ll;
+	static constexpr int32 DefaultMaxResidentTiles = 4096;
+	static constexpr FByteCount DefaultMaxRetainedMeshBytes = 512ll * 1024ll * 1024ll;
 
 	/**
 	 * Queries that are queued, running or finished and not collected: paths, projections, raycasts and reachability
@@ -33,17 +35,29 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRuntimeConfig
 	 * the worker has discarded the result. Projections and raycasts reserve nothing.
 	 */
 	FByteCount MaxPathResultBytes = DefaultMaxPathResultBytes;
-	/** Region submissions that are waiting, running or finished and not collected. */
+	/** Region submissions waiting, running or uncollected; release-only changes can exceed this limit. */
 	int32 MaxBuildRequests = DefaultMaxBuildRequests;
 	/**
 	 * Geometry held for unfinished builds [bytes]. Every submission counts its chunks in full, also when it shares them
 	 * with another one. An update needs room next to the geometry of the build it replaces. A build that was cancelled or
 	 * replaced while the builder worked on it counts until the builder stops reading its geometry, which can be after its
-	 * result was collected.
+	 * result was collected. The input geometry of a caller-driven region counts for as long as its coordinate has input,
+	 * because rebuilding a neighbour reads it again.
 	 */
 	FByteCount MaxGeometryBytes = DefaultMaxGeometryBytes;
 	/** Regions that exist at the same time. Each keeps its published mesh and the tile data needed to rebuild a part. */
 	int32 MaxRegions = DefaultMaxRegions;
+	/**
+	 * Desired resident tiles of all caller-driven regions together. Each keeps its baked tile data for later publications. A
+	 * request that loads tiles past the limit is refused with QueueFull; unloading is always accepted.
+	 */
+	int32 MaxResidentTiles = DefaultMaxResidentTiles;
+	/**
+	 * Soft admission threshold for retired region meshes and independently held Detour allocations [bytes]. Submissions except
+	 * release-only changes are refused with QueueFull when the threshold is reached at admission. Later retirements can
+	 * cross the threshold.
+	 */
+	FByteCount MaxRetainedMeshBytes = DefaultMaxRetainedMeshBytes;
 	/** Automation tests only: called on navigation workers, see ICustomNavRuntimeProbe. */
 	TSharedPtr<ICustomNavRuntimeProbe, ESPMode::ThreadSafe> ProbeForTesting;
 	/** Independent query workers. Set to one for serial completion. */

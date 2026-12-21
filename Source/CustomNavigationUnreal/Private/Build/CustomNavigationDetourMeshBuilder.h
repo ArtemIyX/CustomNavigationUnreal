@@ -25,6 +25,8 @@ class FCustomNavDetourMeshBuilder
 public:
 	/** Stage name for timings and diagnostics. */
 	static const FName StageName;
+	/** Every tile of a region is the only one at its coordinate. */
+	static constexpr int32 TileLayer = 0;
 
 	/**
 	 * Builds the navmesh. Area ids are kept, and every polygon with a walkable area gets

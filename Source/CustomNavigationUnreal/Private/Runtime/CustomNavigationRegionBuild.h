@@ -10,6 +10,7 @@
 struct FCustomNavBuildOutcome;
 struct FCustomNavBuildTurn;
 struct FCustomNavCancellation;
+struct FCustomNavGeometryChunk;
 
 /**
  * Tiles of one runtime region: what is dirty, baked and published. Used by the builder thread only, so baking and
@@ -29,17 +30,49 @@ public:
 	[[nodiscard]] FCustomNavTileOutputPtr BakeTile(
 		const FCustomNavBuildTurn& Turn, const FIntPoint& Coord, const FCustomNavCancellation& Cancellation) const;
 	/** Keeps the result of a finished tile for the next publication. */
-	void Stage(const FCustomNavTileOutputPtr& Output);
+	[[nodiscard]] bool TryStage(const FCustomNavTileOutputPtr& Output);
+	/**
+	 * Caller-driven regions: marks every resident tile dirty again whose result was baked for another generation or from
+	 * other input, so it is baked before the region is assembled. Returns true when it marked any.
+	 */
+	[[nodiscard]] bool RedirtyStaleTiles(const FCustomNavBuildTurn& Turn);
 	/** Puts the whole region together from new and cached tiles. Changes nothing until Commit. */
 	[[nodiscard]] FCustomNavBuildOutcome Assemble(const FCustomNavBuildTurn& Turn) const;
 	/** The assembled outcome was published: its new tiles become the cache. */
 	void Commit(FRevision Revision);
 	/** The build failed: its new tiles are dropped and stay dirty, so the next submission bakes them again. */
 	void Discard();
+	/** Bytes of the baked tile data kept for later publications. */
+	[[nodiscard]] int64 GetCacheBytes() const;
 
 private:
+	using FTileSources = TArray<const FCustomNavGeometryChunk*>;
+
+	// Caller-driven regions, CustomNavigationRegionBuildResidency.cpp
+	void AbsorbResidency(const FCustomNavBuildTurn& Turn);
+	/**
+	 * Geometry the resident tile of Output reads: the chunks of every coordinate its clip bounds reach, in grid order.
+	 * Fills the tile's generation and input revision. Returns false, with a failed Output, when an input is missing.
+	 */
+	[[nodiscard]] bool FindResidentSources(
+		const FCustomNavBuildTurn& Turn, FTileSources& OutSources, FCustomNavTileOutput& Output) const;
+	[[nodiscard]] TArray<FIntPoint> GetResidentTiles() const;
+	/** Latest revision among the inputs the tile reads, or none when one of them is missing. */
+	[[nodiscard]] TOptional<FRevision> FindInputRevision(const FCustomNavBuildTurn& Turn, const FIntPoint& Coord) const;
+	/** The output was baked for the tile's current generation and from its current input. */
+	[[nodiscard]] bool IsOutputCurrent(const FCustomNavBuildTurn& Turn, const FCustomNavTileOutput& Output) const;
+	[[nodiscard]] FCustomNavBuildOutcome AssembleResident(const FCustomNavBuildTurn& Turn) const;
+
+	/** Geometry the tile of Output reads. Returns false, with a failed Output, when it cannot be found. */
+	[[nodiscard]] bool FindSources(const FCustomNavBuildTurn& Turn, const FCustomNavCancellation& Cancellation,
+		FTileSources& OutSources, FCustomNavTileOutput& Output) const;
+	void BakeSources(const FCustomNavBuildTurn& Turn, const FTileSources& Sources,
+		const FCustomNavCancellation& Cancellation, FCustomNavTileOutput& Output) const;
+
 	FCustomNavTiledRegion Tiles;
 	FCustomNavChunkBoundsCache ChunkBounds;
+	/** Caller-driven regions: generation of every resident tile. */
+	TMap<FIntPoint, FRevision> Generations;
 };
 
 using FCustomNavRegionBuildPtr = TSharedPtr<FCustomNavRegionBuild, ESPMode::ThreadSafe>;

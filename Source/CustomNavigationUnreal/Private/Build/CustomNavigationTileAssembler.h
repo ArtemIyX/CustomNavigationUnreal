@@ -48,6 +48,8 @@ private:
 		const FCustomNavCancellation* Cancellation);
 	[[nodiscard]] static bool AddTile(
 		CustomNavRecast::dtNavMesh& NavMesh, const FCustomNavTileOutput& Tile, FCustomNavDiagnostics& Diagnostics);
+	/** Detour places a tile by its header, so data baked for another coordinate or layer must never be installed. */
+	[[nodiscard]] static bool ValidateHeader(const FCustomNavTileOutput& Tile, FCustomNavDiagnostics& Diagnostics);
 	static void ReserveMesh(const FCustomNavTileAssemblyInput& Input, FCustomNavRegionMesh& Mesh);
 	[[nodiscard]] static bool IsCancelled(const FCustomNavCancellation* Cancellation);
 	[[nodiscard]] static bool AppendDebugMesh(const FCustomNavRegionMesh& Source, FCustomNavRegionMesh& Target,

@@ -12,9 +12,15 @@
 
 bool FCustomNavRegionBuild::Absorb(const FCustomNavBuildTurn& Turn)
 {
+	if (Turn.Residency == ECustomNavTileResidency::CallerDriven)
+	{
+		AbsorbResidency(Turn);
+		return !Turn.PreparationCancellation->IsCancelled();
+	}
 	// The next turn inherits this dirty state even if the build was superseded before indexing its geometry.
 	if (Turn.Pending.bIsReset)
 	{
+		Generations.Empty();
 		Tiles.Reset(Turn.Request.WorldBounds, Turn.Request.Settings, Turn.Revision);
 	}
 	else if (!Turn.Pending.DirtyTiles.IsEmpty())
@@ -58,38 +64,64 @@ FCustomNavTileOutputPtr FCustomNavRegionBuild::BakeTile(
 		MakeShared<FCustomNavTileOutput, ESPMode::ThreadSafe>();
 	Output->Coord = Coord;
 	Output->SourceRevision = Turn.Revision;
-
-	const uint64 StartCycles = FPlatformTime::Cycles64();
-	const FCustomNavTileGrid& Grid = Tiles.GetGrid();
-	FCustomNavBuildSnapshot Snapshot;
-	const TArray<const FCustomNavGeometryChunk*> Sources = FCustomNavChunkBoundsCache::FindSources(
-		Turn.Geometry->GetChunks(), Grid, Coord, Cancellation, Turn.Geometry->GetSourceIndex());
-	Output->Status = CustomNavigation::BuildSnapshotFromSources(MakeToken(Turn, Coord), Grid.MakeSnapshotFrame(Coord),
-		Turn.Request.Settings, Sources, Snapshot, Output->Diagnostics, &Cancellation);
-	Output->CollectMs = FPlatformTime::ToMilliseconds64(FPlatformTime::Cycles64() - StartCycles);
-	if (Output->Status != ECustomNavBuildStatus::Success)
+	FTileSources Sources;
+	if (FindSources(Turn, Cancellation, Sources, *Output))
 	{
-		return Output;
-	}
-
-	Snapshot.Tile = Grid.MakeSnapshotTile(Coord);
-	Output->NumInputTriangles = Snapshot.NumTriangles();
-	FCustomNavBuildResult Result = FCustomNavRecastBuilder::Build(Snapshot, &Cancellation);
-	Output->Status = Result.Status;
-	Output->BakeMs = Result.TotalBuildMs;
-	Output->bIsBaked = true;
-	Output->Diagnostics.Append(Result.Diagnostics);
-	if (Result.Status == ECustomNavBuildStatus::Success)
-	{
-		Output->DetourData = MoveTemp(Result.DetourTileData);
-		Output->DebugMesh = Result.Mesh;
+		BakeSources(Turn, Sources, Cancellation, *Output);
 	}
 	return Output;
 }
 
-void FCustomNavRegionBuild::Stage(const FCustomNavTileOutputPtr& Output)
+bool FCustomNavRegionBuild::FindSources(const FCustomNavBuildTurn& Turn, const FCustomNavCancellation& Cancellation,
+	FTileSources& OutSources, FCustomNavTileOutput& Output) const
 {
-	Tiles.Stage(Output);
+	const uint64 StartCycles = FPlatformTime::Cycles64();
+	bool bIsFound = true;
+	if (Turn.Residency == ECustomNavTileResidency::CallerDriven)
+	{
+		bIsFound = FindResidentSources(Turn, OutSources, Output);
+	}
+	else
+	{
+		OutSources = FCustomNavChunkBoundsCache::FindSources(
+			Turn.Geometry->GetChunks(), Tiles.GetGrid(), Output.Coord, Cancellation, Turn.Geometry->GetSourceIndex());
+	}
+	Output.CollectMs = FPlatformTime::ToMilliseconds64(FPlatformTime::Cycles64() - StartCycles);
+	return bIsFound;
+}
+
+void FCustomNavRegionBuild::BakeSources(const FCustomNavBuildTurn& Turn, const FTileSources& Sources,
+	const FCustomNavCancellation& Cancellation, FCustomNavTileOutput& Output) const
+{
+	const uint64 StartCycles = FPlatformTime::Cycles64();
+	const FCustomNavTileGrid& Grid = Tiles.GetGrid();
+	const FIntPoint& Coord = Output.Coord;
+	FCustomNavBuildSnapshot Snapshot;
+	Output.Status = CustomNavigation::BuildSnapshotFromSources(MakeToken(Turn, Coord), Grid.MakeSnapshotFrame(Coord),
+		Turn.Request.Settings, Sources, Snapshot, Output.Diagnostics, &Cancellation);
+	Output.CollectMs += FPlatformTime::ToMilliseconds64(FPlatformTime::Cycles64() - StartCycles);
+	if (Output.Status != ECustomNavBuildStatus::Success)
+	{
+		return;
+	}
+
+	Snapshot.Tile = Grid.MakeSnapshotTile(Coord);
+	Output.NumInputTriangles = Snapshot.NumTriangles();
+	FCustomNavBuildResult Result = FCustomNavRecastBuilder::Build(Snapshot, &Cancellation);
+	Output.Status = Result.Status;
+	Output.BakeMs = Result.TotalBuildMs;
+	Output.bIsBaked = true;
+	Output.Diagnostics.Append(Result.Diagnostics);
+	if (Result.Status == ECustomNavBuildStatus::Success)
+	{
+		Output.DetourData = MoveTemp(Result.DetourTileData);
+		Output.DebugMesh = Result.Mesh;
+	}
+}
+
+bool FCustomNavRegionBuild::TryStage(const FCustomNavTileOutputPtr& Output)
+{
+	return Tiles.TryStage(Output);
 }
 
 FCustomNavBuildOutcome FCustomNavRegionBuild::Assemble(const FCustomNavBuildTurn& Turn) const
@@ -100,6 +132,10 @@ FCustomNavBuildOutcome FCustomNavRegionBuild::Assemble(const FCustomNavBuildTurn
 	{
 		Outcome.Status = ECustomNavBuildStatus::Cancelled;
 		return Outcome;
+	}
+	if (Turn.Residency == ECustomNavTileResidency::CallerDriven)
+	{
+		return AssembleResident(Turn);
 	}
 	FCustomNavTileAssemblyInput Input;
 	Input.Key = Turn.Request.Key;
@@ -131,4 +167,9 @@ void FCustomNavRegionBuild::Commit(const FRevision Revision)
 void FCustomNavRegionBuild::Discard()
 {
 	Tiles.DiscardBatch();
+}
+
+int64 FCustomNavRegionBuild::GetCacheBytes() const
+{
+	return Tiles.GetCacheBytes();
 }

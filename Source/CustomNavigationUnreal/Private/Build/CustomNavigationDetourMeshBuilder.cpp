@@ -153,7 +153,7 @@ void FCustomNavDetourMeshBuilder::FillTileParams(
 	const FCustomNavSnapshotTile& Tile = *Input.Tile;
 	OutParams.tileX = Input.TileCoord.X;
 	OutParams.tileY = Input.TileCoord.Y;
-	OutParams.tileLayer = 0;
+	OutParams.tileLayer = TileLayer;
 	// Horizontal bounds only; the vertical range stays the polygon mesh's, which every tile of the region shares.
 	OutParams.bmin[0] = Tile.CoreBoundsMin.X;
 	OutParams.bmin[2] = Tile.CoreBoundsMin.Z;

@@ -54,6 +54,13 @@ FCustomNavSubmitResult FCustomNavRuntime::SubmitUpdate(const FCustomNavRegionUpd
 	return Result;
 }
 
+FCustomNavSubmitResult FCustomNavRuntime::SubmitTileResidency(const FCustomNavTileResidencyRequest& Request)
+{
+	const FCustomNavSubmitResult Result = State->SubmitTileResidency(Request);
+	WakeIfAccepted(Result, *BuildThread);
+	return Result;
+}
+
 bool FCustomNavRuntime::RemoveRegion(const FCustomNavRegionKey& Key)
 {
 	return State->RemoveRegion(Key);

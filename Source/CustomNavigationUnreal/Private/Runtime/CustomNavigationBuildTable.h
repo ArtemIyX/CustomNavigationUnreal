@@ -16,7 +16,10 @@ public:
 	[[nodiscard]] bool IsFull() const { return Records.Num() >= MaxRequests; }
 	[[nodiscard]] int32 Num() const { return Records.Num(); }
 	[[nodiscard]] const FCustomNavBuildRecord* Find(FRequestId Id) const { return Records.Find(Id); }
-	/** The table must not be full. */
+	/**
+	 * Admission checks IsFull first. Only requests that free resources, such as unloading tiles, are added to a full
+	 * table, so the caller can always shrink the runtime; FCustomNavRuntimeState bounds how far they exceed the limit.
+	 */
 	void Add(FRequestId Id, const FCustomNavBuildRecord& Record);
 	/** Sets the terminal result. Every record is finished exactly once. */
 	void Finish(FRequestId Id, ECustomNavBuildStatus Status, const FCustomNavDiagnostics& Diagnostics);

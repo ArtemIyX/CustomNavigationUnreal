@@ -9,6 +9,8 @@
 struct FCustomNavDiagnostics;
 struct FCustomNavRegionBuildRequest;
 struct FCustomNavRegionUpdateRequest;
+struct FCustomNavTileGeometry;
+struct FCustomNavTileResidencyRequest;
 
 /**
  * Checks of a region submission that need no runtime state, so they run on the caller's thread without the lock. The
@@ -25,8 +27,24 @@ public:
 		const FCustomNavRegionBuildRequest& Request, FCustomNavTileGrid& OutGrid, FCustomNavDiagnostics& Diagnostics);
 	[[nodiscard]] static bool ValidateUpdate(
 		const FCustomNavRegionUpdateRequest& Request, FCustomNavDiagnostics& Diagnostics);
+	/** Checks of a tile residency request that need neither its region nor its grid. */
+	[[nodiscard]] static bool ValidateResidency(
+		const FCustomNavTileResidencyRequest& Request, FCustomNavDiagnostics& Diagnostics);
+	/** Every coordinate the request names must be a tile of Grid. */
+	[[nodiscard]] static bool ValidateTileCoords(const FCustomNavTileResidencyRequest& Request,
+		const FCustomNavTileGrid& Grid, FCustomNavDiagnostics& Diagnostics);
 
 private:
+	// Tile residency, CustomNavigationBuildRequestValidatorResidency.cpp
+	/** Null chunks and coordinates set twice. @param OutCoords The coordinates that are set. */
+	[[nodiscard]] static bool ValidateTileGeometry(const TArray<FCustomNavTileGeometry>& SetGeometry,
+		TArray<FIntPoint>& OutCoords, FCustomNavDiagnostics& Diagnostics);
+	/** Finds a coordinate that is in both arrays. */
+	[[nodiscard]] static bool FindSharedCoord(
+		const TArray<FIntPoint>& First, const TArray<FIntPoint>& Second, FIntPoint& OutCoord);
+	[[nodiscard]] static bool ValidateTileCoords(
+		const TArray<FIntPoint>& Coords, const FCustomNavTileGrid& Grid, FCustomNavDiagnostics& Diagnostics);
+
 	[[nodiscard]] static bool ValidateGeometry(
 		const TArray<FCustomNavGeometryChunkPtr>& Geometry, FCustomNavDiagnostics& Diagnostics);
 	[[nodiscard]] static bool ValidateDirtyBounds(const TArray<FBox>& DirtyBounds, FCustomNavDiagnostics& Diagnostics);

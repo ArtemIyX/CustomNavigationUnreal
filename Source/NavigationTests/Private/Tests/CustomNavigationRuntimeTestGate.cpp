@@ -114,6 +114,34 @@ void FCustomNavRuntimeTestGate::OnUpdateGridCaptured()
 		Update.IsSet() ? Runtime->SubmitUpdate(Update.GetValue()).Handle : Runtime->SubmitRegion(Request).Handle;
 }
 
+void FCustomNavRuntimeTestGate::ChangeResidencyOnNextCapture(
+	FCustomNavRuntime& Runtime, const FCustomNavTileResidencyRequest& Interleaved)
+{
+	const FScopeLock ScopeLock(&Lock);
+	RuntimeToChangeOnResidency = &Runtime;
+	InterleavedResidency = Interleaved;
+	ReplacementHandle = FCustomNavRequestHandle();
+}
+
+void FCustomNavRuntimeTestGate::OnResidencyCaptured()
+{
+	FCustomNavRuntime* Runtime = nullptr;
+	TOptional<FCustomNavTileResidencyRequest> Interleaved;
+	{
+		const FScopeLock ScopeLock(&Lock);
+		Runtime = RuntimeToChangeOnResidency;
+		if (Runtime == nullptr)
+		{
+			return;
+		}
+		// Cleared first, so the interleaved submission does not interleave again.
+		RuntimeToChangeOnResidency = nullptr;
+		Interleaved = MoveTemp(InterleavedResidency);
+		InterleavedResidency.Reset();
+	}
+	ReplacementHandle = Runtime->SubmitTileResidency(Interleaved.GetValue()).Handle;
+}
+
 void FCustomNavRuntimeTestGate::CancelOnNextCollectionBlock(
 	FCustomNavRuntime& Runtime, const FCustomNavRequestHandle& Handle)
 {

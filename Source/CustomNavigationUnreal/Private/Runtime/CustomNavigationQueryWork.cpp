@@ -4,6 +4,7 @@
 #include "Data/Struct/CustomNavigationQueryJob.h"
 #include "Data/Struct/CustomNavigationRequestHandle.h"
 #include "Query/CustomNavigationDetourMesh.h"
+#include "Query/CustomNavigationTileCoverage.h"
 #include "Runtime/CustomNavigationQueryResults.h"
 #include "Runtime/CustomNavigationRuntimeProbe.h"
 #include "Runtime/CustomNavigationRuntimeState.h"
@@ -71,6 +72,7 @@ FCustomNavQueryResult FCustomNavQueryWork::FindPath(
 	{
 		Result.Revision = Mesh.Revision;
 	}
+	FCustomNavTileCoverage::ClassifyPath(Mesh, Request, Result);
 	// Growing an array leaves slack, and a short route must not hold more than its MaxWaypoints reserved.
 	Result.Waypoints.Shrink();
 	return FCustomNavQueryResult(TInPlaceType<FCustomNavPathResult>(), MoveTemp(Result));
@@ -82,7 +84,9 @@ FCustomNavQueryResult FCustomNavQueryWork::Project(
 #if CPUPROFILERTRACE_ENABLED
 	TRACE_CPUPROFILER_EVENT_SCOPE(CustomNav_Project);
 #endif
-	return FCustomNavQueryResult(TInPlaceType<FCustomNavProjectionResult>(), SpatialQuery.Project(Mesh, Request));
+	FCustomNavProjectionResult Result = SpatialQuery.Project(Mesh, Request);
+	FCustomNavTileCoverage::ClassifyProjection(Mesh, Request, Result);
+	return FCustomNavQueryResult(TInPlaceType<FCustomNavProjectionResult>(), MoveTemp(Result));
 }
 
 FCustomNavQueryResult FCustomNavQueryWork::Raycast(
@@ -91,7 +95,9 @@ FCustomNavQueryResult FCustomNavQueryWork::Raycast(
 #if CPUPROFILERTRACE_ENABLED
 	TRACE_CPUPROFILER_EVENT_SCOPE(CustomNav_Raycast);
 #endif
-	return FCustomNavQueryResult(TInPlaceType<FCustomNavRaycastResult>(), SpatialQuery.Raycast(Mesh, Request));
+	FCustomNavRaycastResult Result = SpatialQuery.Raycast(Mesh, Request);
+	FCustomNavTileCoverage::ClassifyRaycast(Mesh, Request, Result);
+	return FCustomNavQueryResult(TInPlaceType<FCustomNavRaycastResult>(), MoveTemp(Result));
 }
 
 FCustomNavQueryResult FCustomNavQueryWork::FindReachable(
@@ -100,6 +106,7 @@ FCustomNavQueryResult FCustomNavQueryWork::FindReachable(
 #if CPUPROFILERTRACE_ENABLED
 	TRACE_CPUPROFILER_EVENT_SCOPE(CustomNav_FindReachable);
 #endif
-	return FCustomNavQueryResult(
-		TInPlaceType<FCustomNavReachabilityResult>(), SpatialQuery.FindReachable(Mesh, Request));
+	FCustomNavReachabilityResult Result = SpatialQuery.FindReachable(Mesh, Request);
+	FCustomNavTileCoverage::ClassifyReachability(Mesh, Request, Result);
+	return FCustomNavQueryResult(TInPlaceType<FCustomNavReachabilityResult>(), MoveTemp(Result));
 }

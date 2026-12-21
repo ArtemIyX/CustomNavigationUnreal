@@ -44,6 +44,13 @@ FCustomNavGeometryChunkPtr FCustomNavRuntimeTestScene::MakeBox(const FBox& Box)
 	return Chunk;
 }
 
+FCustomNavGeometryChunkPtr FCustomNavRuntimeTestScene::MakePlane(const FBox& Box)
+{
+	const TSharedRef<FCustomNavGeometryChunk, ESPMode::ThreadSafe> Chunk = MakeChunk();
+	AddTop(*Chunk, Box);
+	return Chunk;
+}
+
 FCustomNavGeometryChunkPtr FCustomNavRuntimeTestScene::MakeLargeBox(const FBox& Box)
 {
 	TUniquePtr<FCustomNavGeometryChunk> Chunk = MakeUnique<FCustomNavGeometryChunk>();

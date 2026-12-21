@@ -13,6 +13,16 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavTileInfo
 	FBox CoreBounds = FBox(ForceInit);
 	/** Desired revision of the batch that baked this tile's data. */
 	uint64 SourceRevision = 0;
+	/**
+	 * Caller-driven regions: revision of the submission that made the tile resident. A tile that is unloaded and loaded
+	 * again gets a new, higher one. 0 for other regions.
+	 */
+	uint64 Generation = 0;
+	/**
+	 * Caller-driven regions: the latest revision at which the input of a coordinate this tile reads was set. 0 for other
+	 * regions.
+	 */
+	uint64 InputRevision = 0;
 	/** Input collection and snapshot time of the tile when it was baked [ms]. */
 	double CollectMs = 0.0;
 	/** Worker build time of the tile when it was baked [ms]; 0 when collection found no geometry. */

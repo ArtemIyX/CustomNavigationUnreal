@@ -23,7 +23,7 @@ bool FCustomNavBuildWork::RunNext()
 	}
 	if (!Turn.Build->Absorb(Turn))
 	{
-		State.EndBuildTurn(Turn);
+		State.EndBuildTurn(Turn, Turn.Build->GetCacheBytes());
 		return true;
 	}
 	FIntPoint Coord;
@@ -31,7 +31,7 @@ bool FCustomNavBuildWork::RunNext()
 	{
 		BakeTile(Turn, Coord);
 	}
-	else
+	else if (!Turn.Build->RedirtyStaleTiles(Turn))
 	{
 		const FCustomNavBuildOutcome Outcome = Turn.Build->Assemble(Turn);
 		if (Outcome.Status != ECustomNavBuildStatus::Cancelled)
@@ -39,7 +39,7 @@ bool FCustomNavBuildWork::RunNext()
 			Finish(Turn, Outcome);
 		}
 	}
-	State.EndBuildTurn(Turn);
+	State.EndBuildTurn(Turn, Turn.Build->GetCacheBytes());
 	return true;
 }
 
@@ -62,7 +62,15 @@ void FCustomNavBuildWork::BakeTile(FCustomNavBuildTurn& Turn, const FIntPoint& C
 	}
 	if (Output->Status == ECustomNavBuildStatus::Success || FCustomNavTiledRegion::IsEmptyStatus(Output->Status))
 	{
-		Turn.Build->Stage(Output);
+		if (Turn.Build->TryStage(Output))
+		{
+			return;
+		}
+		FCustomNavBuildOutcome Outcome;
+		Outcome.Status = ECustomNavBuildStatus::BuildFailed;
+		Outcome.Diagnostics.Error(ECustomNavDiagnosticCode::TileAssemblyFailed, FCustomNavTiledRegion::StageName,
+			TEXT("Tile data exceeds the region staging budget"));
+		Finish(Turn, Outcome);
 		return;
 	}
 	FailTile(Turn, *Output);

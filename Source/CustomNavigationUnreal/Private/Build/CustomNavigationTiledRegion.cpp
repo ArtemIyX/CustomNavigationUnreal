@@ -1,18 +1,32 @@
 // Created by Stalker7274
 
 #include "Build/CustomNavigationTiledRegion.h"
+#include "Query/CustomNavigationDetourMesh.h"
 
 const FName FCustomNavTiledRegion::StageName(TEXT("Tiles"));
 
 void FCustomNavTiledRegion::Reset(
 	const FBox& RegionBounds, const FCustomNavBuildSettings& Settings, const FRevision Revision)
 {
+	Clear(RegionBounds, Settings);
+	MarkDirty(Grid.GetAllTiles(), Revision);
+}
+
+void FCustomNavTiledRegion::Clear(const FBox& RegionBounds, const FCustomNavBuildSettings& Settings)
+{
 	GridDiagnostics = FCustomNavDiagnostics();
 	Grid = FCustomNavTileGrid::Make(RegionBounds, Settings, GridDiagnostics);
 	Cache.Empty();
 	Dirty.Empty();
 	DiscardBatch();
-	MarkDirty(Grid.GetAllTiles(), Revision);
+}
+
+void FCustomNavTiledRegion::Remove(const FIntPoint& Coord)
+{
+	Dirty.Remove(Coord);
+	Staged.Remove(Coord);
+	Cache.Remove(Coord);
+	Interrupted.Remove(Coord);
 }
 
 void FCustomNavTiledRegion::MarkDirty(const TArray<FIntPoint>& Coords, const FRevision Revision)
@@ -188,6 +202,36 @@ void FCustomNavTiledRegion::Stage(const FCustomNavTileOutputPtr& Output)
 	}
 }
 
+bool FCustomNavTiledRegion::TryStage(const FCustomNavTileOutputPtr& Output)
+{
+	constexpr int64 MaxPayloadBytes = static_cast<int64>(FCustomNavDetourMesh::MaxTileDataBytes) * 2;
+	int64 CandidateBytes = Output->DetourData.Num();
+	int64 CandidatePayloadBytes = GetOutputBytes(Output);
+	for (const TPair<FIntPoint, FCustomNavTileOutputPtr>& Pair : Staged)
+	{
+		if (Pair.Key != Output->Coord)
+		{
+			CandidateBytes += Pair.Value->DetourData.Num();
+			CandidatePayloadBytes += GetOutputBytes(Pair.Value);
+		}
+	}
+	// Dirty cache entries are replaced before publication.
+	for (const TPair<FIntPoint, FCustomNavTileOutputPtr>& Pair : Cache)
+	{
+		if (Pair.Key != Output->Coord && !Dirty.Contains(Pair.Key) && !Staged.Contains(Pair.Key))
+		{
+			CandidateBytes += Pair.Value->DetourData.Num();
+			CandidatePayloadBytes += GetOutputBytes(Pair.Value);
+		}
+	}
+	if (CandidateBytes > FCustomNavDetourMesh::MaxTileDataBytes || CandidatePayloadBytes > MaxPayloadBytes)
+	{
+		return false;
+	}
+	Stage(Output);
+	return true;
+}
+
 void FCustomNavTiledRegion::DiscardBatch()
 {
 	Staged.Empty();
@@ -199,7 +243,11 @@ void FCustomNavTiledRegion::DiscardBatch()
 
 TArray<FCustomNavTileCandidate> FCustomNavTiledRegion::ComposeCandidates() const
 {
-	const TArray<FIntPoint> Coords = Grid.GetAllTiles();
+	return ComposeCandidates(Grid.GetAllTiles());
+}
+
+TArray<FCustomNavTileCandidate> FCustomNavTiledRegion::ComposeCandidates(const TArray<FIntPoint>& Coords) const
+{
 	TArray<FCustomNavTileCandidate> Candidates;
 	Candidates.Reserve(Coords.Num());
 	for (const FIntPoint& Coord : Coords)

@@ -53,10 +53,15 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRegionMesh
 	FCustomNavDetourMeshPtr DetourMesh;
 
 	/**
-	 * Tiled builds only: one entry per tile of the grid, in grid order, empty tiles included. Polygons and detail
-	 * triangles above are the tiles' meshes concatenated in the same order. Empty for a single-region build.
+	 * Tiled builds only: one entry per tile of the navmesh, in grid order, empty tiles included. That is every tile of the
+	 * grid, or only the resident ones of a caller-driven region. Polygons and detail triangles above are the tiles'
+	 * meshes concatenated in the same order. Empty for a single-region build.
 	 */
 	TArray<FCustomNavTileInfo> Tiles;
+	/** Tiled builds only: tiles of the grid along X and Y; zero for a single-region build. */
+	FIntPoint TileGridSize = FIntPoint::ZeroValue;
+	/** Tiled builds only: width of one tile [cm]. Tile (0, 0) starts at the minimum X and Y of WorldBounds. */
+	double TileSize = 0.0;
 
 	int32 NumPolygons() const { return FMath::Max(0, PolyOffsets.Num() - 1); }
 	int32 NumPolygonVerts(int32 PolyIndex) const { return PolyOffsets[PolyIndex + 1] - PolyOffsets[PolyIndex]; }
@@ -64,6 +69,10 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRegionMesh
 	double ComputeProjectedArea() const;
 	/** Tiles baked by Recast for this publication; the others were reinstalled from cached data. */
 	int32 NumRebuiltTiles() const;
+	/** The tile of the navmesh at Coord, or nullptr when the grid has no such tile or the tile is not resident. */
+	[[nodiscard]] const FCustomNavTileInfo* FindTile(const FIntPoint& Coord) const;
+	/** True when Box overlaps a tile core that is not part of this navmesh. */
+	[[nodiscard]] bool ReachesUnloadedTile(const FBox& Box) const;
 	SIZE_T GetAllocatedSize() const;
 };
 
