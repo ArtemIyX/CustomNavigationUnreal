@@ -116,11 +116,13 @@ ECustomNavSubmitStatus FCustomNavTileLifecycle::DecideUnload(
 	const FCustomNavTileTarget& Target = Slot.Target;
 	if (!Target.IsLoaded())
 	{
-		// The tile is unloaded in every state the region can publish, so there is nothing to wait for but an
-		// unfinished unload.
+		if (!Slot.Waiting.IsEmpty() && Slot.PendingUnloadGeneration != Request.ExpectedGeneration)
+		{
+			return ECustomNavSubmitStatus::StaleRevision;
+		}
 		OutDecision.Transition =
 			Slot.Waiting.IsEmpty() ? ECustomNavTileTransition::Complete : ECustomNavTileTransition::Join;
-		OutDecision.Generation = Request.ExpectedGeneration;
+		OutDecision.Generation = Slot.Waiting.IsEmpty() ? Request.ExpectedGeneration : Slot.PendingUnloadGeneration;
 		OutDecision.CompleteStatus = ECustomNavBuildStatus::Success;
 		return ECustomNavSubmitStatus::Accepted;
 	}

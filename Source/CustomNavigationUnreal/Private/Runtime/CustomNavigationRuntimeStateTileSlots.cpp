@@ -30,6 +30,9 @@ void FCustomNavRuntimeState::ChangeTile(FCustomNavRuntimeRegion& Region, const F
 		Builds.Finish(Id, ECustomNavBuildStatus::Superseded, FCustomNavDiagnostics(), UnpublishedRevision);
 	}
 	Slot.Waiting.Reset();
+	Slot.PendingUnloadGeneration = Request.Kind == ECustomNavTileRequestKind::Unload
+									 ? InOutDecision.Generation
+									 : FCustomNavTileTarget::UnloadedGeneration;
 	if (Request.Kind == ECustomNavTileRequestKind::Load)
 	{
 		InOutDecision.Generation = ++LastTileGeneration;
@@ -84,6 +87,7 @@ void FCustomNavRuntimeState::ResolveTileWaiters(FCustomNavRuntimeRegion& Region,
 			Builds.Finish(Id, Status, Diagnostics, Revision);
 		}
 		Slot.Waiting.Reset();
+		Slot.PendingUnloadGeneration = FCustomNavTileTarget::UnloadedGeneration;
 		Released.Geometry.Add(MoveTemp(Slot.Settled.Geometry));
 		Slot.Settled = Slot.Target;
 		if (!Slot.Target.IsLoaded())
@@ -103,7 +107,12 @@ void FCustomNavRuntimeState::CancelTile(
 	const int32 NumRemoved = Slot.Waiting.RemoveSingle(Id);
 	check(NumRemoved == 1);
 	Builds.Finish(Id, ECustomNavBuildStatus::Cancelled, FCustomNavDiagnostics(), UnpublishedRevision);
-	if (!Slot.Waiting.IsEmpty() || Slot.Target.IsSameAs(Slot.Settled))
+	if (!Slot.Waiting.IsEmpty())
+	{
+		return;
+	}
+	Slot.PendingUnloadGeneration = FCustomNavTileTarget::UnloadedGeneration;
+	if (Slot.Target.IsSameAs(Slot.Settled))
 	{
 		return;
 	}

@@ -9,6 +9,6 @@
 struct FCustomNavTileUnloadRequest
 {
 	FCustomNavTileKey Key;
-	/** Generation of the loaded tile, from the accepted load. Another generation of the same tile is StaleRevision. */
+	/** Generation from the accepted load. A pending unload joins only the same generation; another is StaleRevision. */
 	uint64 ExpectedGeneration = 0;
 };

@@ -38,6 +38,9 @@ public:
 	void ChangeResidencyOnNextCapture(FCustomNavRuntime& Runtime, const FCustomNavTileResidencyRequest& Interleaved);
 	/** Shuts the runtime down from the submitting thread once a submission prepared its geometry, before it is admitted. */
 	void ShutdownOnNextGeometryPrepared(FCustomNavRuntime& Runtime);
+	/** Replaces the region while a submission's geometry is prepared, before its final admission. */
+	void ReplaceRegionOnNextGeometryPrepared(
+		FCustomNavRuntime& Runtime, const FCustomNavRegionBuildRequest& Replacement);
 	[[nodiscard]] int32 GetNumPreparedGeometry() const;
 	void CancelOnNextCollectionBlock(FCustomNavRuntime& Runtime, const FCustomNavRequestHandle& Handle);
 	[[nodiscard]] FCustomNavRequestHandle GetReplacementHandle() const { return ReplacementHandle; }
@@ -88,6 +91,8 @@ private:
 	TOptional<FCustomNavTileResidencyRequest> InterleavedResidency;
 	int32 NumPreparedGeometry = 0;
 	FCustomNavRuntime* RuntimeToStopOnPrepared = nullptr;
+	FCustomNavRuntime* RuntimeToReplaceOnPrepared = nullptr;
+	FCustomNavRegionBuildRequest PreparedReplacementRequest;
 	FCustomNavRequestHandle ReplacementHandle;
 	FCustomNavRuntime* RuntimeToCancelOnCollect = nullptr;
 	FCustomNavRequestHandle HandleToCancelOnCollect;

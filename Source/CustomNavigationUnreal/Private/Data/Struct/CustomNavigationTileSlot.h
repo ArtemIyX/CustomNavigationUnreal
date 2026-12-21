@@ -17,4 +17,6 @@ struct FCustomNavTileSlot
 	FCustomNavTileTarget Settled;
 	/** Unfinished requests that wait for the build that publishes Target. Duplicates share it. */
 	TArray<FRequestId> Waiting;
+	/** Generation targeted by an unfinished unload. */
+	FCustomNavTileTarget::FGeneration PendingUnloadGeneration = FCustomNavTileTarget::UnloadedGeneration;
 };

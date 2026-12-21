@@ -114,10 +114,11 @@ ECustomNavSubmitStatus FCustomNavRuntimeState::DecideTile(
 		return ECustomNavSubmitStatus::ShutDown;
 	}
 	const FCustomNavRuntimeRegion* const Region = FindTileRegion(Request.Key);
-	if (Region == nullptr)
+	if (Region == nullptr || (OutDecision.GridRevision != 0 && OutDecision.GridRevision != Region->GridRevision))
 	{
 		return ECustomNavSubmitStatus::UnknownRegion;
 	}
+	OutDecision.GridRevision = Region->GridRevision;
 	const ECustomNavSubmitStatus Status = FCustomNavTileLifecycle::Decide(Request, *Region, OutDecision, Diagnostics);
 	if (Status != ECustomNavSubmitStatus::Accepted)
 	{
