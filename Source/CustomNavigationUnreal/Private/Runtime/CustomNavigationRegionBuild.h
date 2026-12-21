@@ -4,6 +4,8 @@
 
 #include "CoreMinimal.h"
 #include "Build/CustomNavigationTiledRegion.h"
+#include "Data/Enums/CustomNavigationRegionMode.h"
+#include "Data/Struct/CustomNavigationBuilderTile.h"
 #include "Data/Struct/CustomNavigationBuildToken.h"
 #include "Runtime/CustomNavigationChunkBoundsCache.h"
 
@@ -11,10 +13,14 @@ struct FCustomNavBuildOutcome;
 struct FCustomNavBuildTurn;
 struct FCustomNavCancellation;
 struct FCustomNavGeometryChunk;
+struct FCustomNavTileTarget;
 
 /**
  * Tiles of one runtime region: what is dirty, baked and published. Used by the builder thread only, so baking and
  * assembling need no lock. It survives from build to build, which lets an update rebake only the tiles it touches.
+ *
+ * A streaming region keeps the loaded tiles with their own geometry. A tile change makes the tile dirty, an unload
+ * drops it, and every publication holds exactly the loaded tiles.
  */
 class FCustomNavRegionBuild
 {
@@ -68,11 +74,22 @@ private:
 		FTileSources& OutSources, FCustomNavTileOutput& Output) const;
 	void BakeSources(const FCustomNavBuildTurn& Turn, const FTileSources& Sources,
 		const FCustomNavCancellation& Cancellation, FCustomNavTileOutput& Output) const;
+	void Reset(const FCustomNavBuildTurn& Turn);
+	/** Applies the tile changes of a streaming region and indexes the geometry of tiles with new input. */
+	[[nodiscard]] bool AbsorbTiles(const FCustomNavBuildTurn& Turn);
+	void ApplyTile(const FIntPoint& Coord, const FCustomNavTileTarget& Target, FRevision Revision);
+	[[nodiscard]] bool IndexTiles(const FCustomNavCancellation& Cancellation);
+	/** What a bake of the tile reads: the region's geometry, or the tile's own in a streaming region. */
+	[[nodiscard]] const FCustomNavGeometryLease& GetBakeGeometry(
+		const FCustomNavBuildTurn& Turn, const FIntPoint& Coord) const;
 
 	FCustomNavTiledRegion Tiles;
 	FCustomNavChunkBoundsCache ChunkBounds;
 	/** Caller-driven regions: generation of every resident tile. */
 	TMap<FIntPoint, FRevision> Generations;
+	ECustomNavRegionMode Mode = ECustomNavRegionMode::Full;
+	/** Streaming regions only. */
+	TMap<FIntPoint, FCustomNavBuilderTile> LoadedTiles;
 };
 
 using FCustomNavRegionBuildPtr = TSharedPtr<FCustomNavRegionBuild, ESPMode::ThreadSafe>;

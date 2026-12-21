@@ -35,14 +35,14 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRuntimeConfig
 	 * the worker has discarded the result. Projections and raycasts reserve nothing.
 	 */
 	FByteCount MaxPathResultBytes = DefaultMaxPathResultBytes;
-	/** Region submissions waiting, running or uncollected; release-only changes can exceed this limit. */
+	/** Region submissions and tile requests waiting, running or uncollected; release-only residency changes may exceed this limit. */
 	int32 MaxBuildRequests = DefaultMaxBuildRequests;
 	/**
 	 * Geometry held for unfinished builds [bytes]. Every submission counts its chunks in full, also when it shares them
 	 * with another one. An update needs room next to the geometry of the build it replaces. A build that was cancelled or
 	 * replaced while the builder worked on it counts until the builder stops reading its geometry, which can be after its
-	 * result was collected. The input geometry of a caller-driven region counts for as long as its coordinate has input,
-	 * because rebuilding a neighbour reads it again.
+	 * result was collected. The input of a caller-driven coordinate counts for as long as it has input, because rebaking
+	 * a neighbour reads it again. The input of a loaded streaming tile counts for as long as the tile is loaded.
 	 */
 	FByteCount MaxGeometryBytes = DefaultMaxGeometryBytes;
 	/** Regions that exist at the same time. Each keeps its published mesh and the tile data needed to rebuild a part. */

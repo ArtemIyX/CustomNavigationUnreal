@@ -8,11 +8,31 @@ const FName FCustomNavTiledRegion::StageName(TEXT("Tiles"));
 void FCustomNavTiledRegion::Reset(
 	const FBox& RegionBounds, const FCustomNavBuildSettings& Settings, const FRevision Revision)
 {
-	Clear(RegionBounds, Settings);
+	ResetGrid(RegionBounds, Settings);
+	bHasUnloadedTiles = false;
 	MarkDirty(Grid.GetAllTiles(), Revision);
 }
 
 void FCustomNavTiledRegion::Clear(const FBox& RegionBounds, const FCustomNavBuildSettings& Settings)
+{
+	ResetGrid(RegionBounds, Settings);
+	bHasUnloadedTiles = false;
+}
+
+void FCustomNavTiledRegion::ResetUnloaded(const FBox& RegionBounds, const FCustomNavBuildSettings& Settings)
+{
+	ResetGrid(RegionBounds, Settings);
+	bHasUnloadedTiles = true;
+}
+
+void FCustomNavTiledRegion::Unload(const FIntPoint& Coord)
+{
+	// Frozen batches and running jobs belong to the world subsystem, which never unloads tiles.
+	check(bHasUnloadedTiles && !IsFrozen() && !IsRunning(Coord));
+	Remove(Coord);
+}
+
+void FCustomNavTiledRegion::ResetGrid(const FBox& RegionBounds, const FCustomNavBuildSettings& Settings)
 {
 	GridDiagnostics = FCustomNavDiagnostics();
 	Grid = FCustomNavTileGrid::Make(RegionBounds, Settings, GridDiagnostics);
@@ -254,9 +274,11 @@ TArray<FCustomNavTileCandidate> FCustomNavTiledRegion::ComposeCandidates(const T
 	{
 		const FCustomNavTileOutputPtr* const StagedOutput = Staged.Find(Coord);
 		const FCustomNavTileOutputPtr* const CachedOutput = Cache.Find(Coord);
-		// Every tile is dirty until its first result is staged, so a complete batch covers the whole grid.
-		if (!ensure(StagedOutput != nullptr || CachedOutput != nullptr))
+		// Every tile is dirty until its first result is staged, so a complete batch covers the whole grid, or every
+		// loaded tile when the others are unloaded.
+		if (StagedOutput == nullptr && CachedOutput == nullptr)
 		{
+			ensure(bHasUnloadedTiles);
 			continue;
 		}
 		FCustomNavTileCandidate& Candidate = Candidates.AddDefaulted_GetRef();

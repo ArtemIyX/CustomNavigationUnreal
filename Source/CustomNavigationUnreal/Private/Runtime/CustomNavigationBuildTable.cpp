@@ -23,6 +23,13 @@ void FCustomNavBuildTable::Finish(
 	Record.Diagnostics = Diagnostics;
 }
 
+void FCustomNavBuildTable::Finish(const FRequestId Id, const ECustomNavBuildStatus Status,
+	const FCustomNavDiagnostics& Diagnostics, const FRevision Revision)
+{
+	Finish(Id, Status, Diagnostics);
+	Records.FindChecked(Id).Revision = Revision;
+}
+
 FCustomNavBuildRecord FCustomNavBuildTable::Take(const FRequestId Id)
 {
 	FCustomNavBuildRecord Record = MoveTemp(Records.FindChecked(Id));

@@ -50,6 +50,14 @@ FCustomNavSubmitResult FCustomNavRuntimeState::SubmitRegion(const FCustomNavRegi
 		return Result;
 	}
 	FCustomNavRuntimeRegion& Region = PrepareRegion(Request, Released);
+	// Ends the requests of the old mode before its tiles go.
+	ResolveBuild(Region, ECustomNavBuildStatus::Superseded, FCustomNavDiagnostics(), Released);
+	ReleaseTiles(Region, Released);
+	if (Region.Mode == ECustomNavRegionMode::Streaming || Request.Mode == ECustomNavRegionMode::Streaming)
+	{
+		RenewBuild(Region, Released);
+	}
+	Region.Mode = Request.Mode;
 	Region.Request = Request.Region;
 	Region.Grid = Grid;
 	ResetResidency(Region, Released);
@@ -58,7 +66,8 @@ FCustomNavSubmitResult FCustomNavRuntimeState::SubmitRegion(const FCustomNavRegi
 	Region.Pending.LoadedTiles.Empty();
 	Region.Pending.UnloadedTiles.Empty();
 	Region.Pending.bIsReset = true;
-	Result.Handle.Id = StartBuild(Region, Geometry, Released);
+	Result.Handle.Id = Request.Mode == ECustomNavRegionMode::Streaming ? StartStreaming(Region, Released)
+																	   : StartBuild(Region, Geometry, Released);
 	Region.GridRevision = Region.Revision;
 	Result.Revision = Region.Revision;
 	return Result;
@@ -80,13 +89,7 @@ FCustomNavSubmitResult FCustomNavRuntimeState::SubmitUpdate(const FCustomNavRegi
 	FCustomNavTileGrid Grid;
 	FRevision GridRevision = 0;
 	FRevision Revision = 0;
-	Result.Status = CaptureUpdateGrid(Request, Grid, GridRevision, Revision);
-	if (Result.Status == ECustomNavSubmitStatus::InvalidInput)
-	{
-		Result.Diagnostics.Error(ECustomNavDiagnosticCode::InvalidSubmission,
-			FCustomNavBuildRequestValidator::StageName,
-			TEXT("The region is caller-driven: change its geometry with SubmitTileResidency"));
-	}
+	Result.Status = CaptureUpdateGrid(Request, Grid, GridRevision, Revision, Result.Diagnostics);
 	if (!Result.IsAccepted())
 	{
 		return Result;
@@ -163,7 +166,7 @@ bool FCustomNavRuntimeState::IsClosed() const
 }
 
 ECustomNavSubmitStatus FCustomNavRuntimeState::CaptureUpdateGrid(const FCustomNavRegionUpdateRequest& Request,
-	FCustomNavTileGrid& OutGrid, FRevision& OutGridRevision, FRevision& OutRevision)
+	FCustomNavTileGrid& OutGrid, FRevision& OutGridRevision, FRevision& OutRevision, FCustomNavDiagnostics& Diagnostics)
 {
 	const FScopeLock ScopeLock(&Lock);
 	if (IsClosed())
@@ -175,8 +178,16 @@ ECustomNavSubmitStatus FCustomNavRuntimeState::CaptureUpdateGrid(const FCustomNa
 	{
 		return ECustomNavSubmitStatus::UnknownRegion;
 	}
+	if (Region->Mode == ECustomNavRegionMode::Streaming)
+	{
+		Diagnostics.Error(ECustomNavDiagnosticCode::InvalidTileRequest, FCustomNavBuildRequestValidator::StageName,
+			TEXT("A streaming region changes with tile requests, not with updates"));
+		return ECustomNavSubmitStatus::InvalidInput;
+	}
 	if (Region->Residency.Mode != ECustomNavTileResidency::AllTiles)
 	{
+		Diagnostics.Error(ECustomNavDiagnosticCode::InvalidSubmission, FCustomNavBuildRequestValidator::StageName,
+			TEXT("The region is caller-driven: change its geometry with SubmitTileResidency"));
 		return ECustomNavSubmitStatus::InvalidInput;
 	}
 	if (Request.ExpectedRevision.IsSet() && Request.ExpectedRevision.GetValue() != Region->Revision)
@@ -273,6 +284,7 @@ FCustomNavRuntimeRegion& FCustomNavRuntimeState::PrepareRegion(
 FCustomNavRuntimeState::FRequestId FCustomNavRuntimeState::StartBuild(
 	FCustomNavRuntimeRegion& Region, const FCustomNavGeometryLeasePtr& Geometry, FCustomNavReleasedData& Released)
 {
+
 	// A running bake of a tile the change does not touch stays useful for the new build.
 	if (Region.Pending.bIsReset || Region.Pending.DirtyTiles.Contains(Region.RunningBake.Coord))
 	{
@@ -287,7 +299,7 @@ FCustomNavRuntimeState::FRequestId FCustomNavRuntimeState::StartBuild(
 FCustomNavRuntimeState::FRequestId FCustomNavRuntimeState::ReplaceBuild(
 	FCustomNavRuntimeRegion& Region, const FRevision Revision, FCustomNavReleasedData& Released)
 {
-	ResolveBuild(Region, ECustomNavBuildStatus::Superseded, FCustomNavDiagnostics());
+	ResolveBuild(Region, ECustomNavBuildStatus::Superseded, FCustomNavDiagnostics(), Released);
 	CancelPreparation(Region);
 	RetireMesh(Region, Released);
 	Region.Outcome = FCustomNavBuildOutcome();

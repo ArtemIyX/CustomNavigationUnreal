@@ -68,4 +68,9 @@ enum class ECustomNavDiagnosticCode : uint8
 	InvalidTileCoordinate,
 	/** FCustomNavRuntime: a resident tile would read a coordinate that has no input geometry. */
 	TileInputMissing,
+	/**
+	 * FCustomNavRuntime: a tile request names a region that is not streaming or a tile outside its grid, or loads a loaded
+	 * tile with other input; or SubmitUpdate names a streaming region.
+	 */
+	InvalidTileRequest,
 };

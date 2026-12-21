@@ -5,11 +5,15 @@
 #include "CoreMinimal.h"
 #include "Data/Struct/CustomNavigationBuildRecord.h"
 
-/** Accepted region submissions whose result was not collected. Guarded by the lock of FCustomNavRuntimeState. */
+/**
+ * Accepted region submissions and tile requests whose result was not collected. Guarded by the lock of
+ * FCustomNavRuntimeState.
+ */
 class FCustomNavBuildTable
 {
 public:
 	using FRequestId = uint64;
+	using FRevision = uint64;
 
 	explicit FCustomNavBuildTable(int32 InMaxRequests);
 
@@ -23,6 +27,9 @@ public:
 	void Add(FRequestId Id, const FCustomNavBuildRecord& Record);
 	/** Sets the terminal result. Every record is finished exactly once. */
 	void Finish(FRequestId Id, ECustomNavBuildStatus Status, const FCustomNavDiagnostics& Diagnostics);
+	/** Same, and records the revision that was published for the request. */
+	void Finish(
+		FRequestId Id, ECustomNavBuildStatus Status, const FCustomNavDiagnostics& Diagnostics, FRevision Revision);
 	/** Removes a finished record. */
 	[[nodiscard]] FCustomNavBuildRecord Take(FRequestId Id);
 

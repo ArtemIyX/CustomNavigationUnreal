@@ -4,11 +4,13 @@
 
 #include "CoreMinimal.h"
 #include "Build/CustomNavigationTileGrid.h"
+#include "Data/Enums/CustomNavigationRegionMode.h"
 #include "Data/Struct/CustomNavigationBuildOutcome.h"
 #include "Data/Struct/CustomNavigationMeshAllocationSizes.h"
 #include "Data/Struct/CustomNavigationPendingInput.h"
 #include "Data/Struct/CustomNavigationRunningBake.h"
 #include "Data/Struct/CustomNavigationTileResidencyState.h"
+#include "Data/Struct/CustomNavigationTileSlot.h"
 #include "Runtime/CustomNavigationGeometryLease.h"
 #include "Runtime/CustomNavigationRegionBuild.h"
 
@@ -18,6 +20,7 @@ struct FCustomNavRuntimeRegion
 	/** Unique in the runtime: a region removed and submitted again, or moved to another frame, gets a new id. */
 	uint64 InstanceId = 0;
 	uint64 CoordinateFrame = 0;
+	ECustomNavRegionMode Mode = ECustomNavRegionMode::Full;
 	FCustomNavRegionRequest Request;
 	/** Grid of Request, to find the tiles an update touches. */
 	FCustomNavTileGrid Grid;
@@ -25,10 +28,15 @@ struct FCustomNavRuntimeRegion
 	uint64 GridRevision = 0;
 	/** Revision of the latest accepted submission that changes the mesh. */
 	uint64 Revision = 0;
-	/** Handle id of the unfinished build, 0 when Outcome is final for Revision. */
+	/**
+	 * Id of the unfinished build, 0 when Outcome is final for Revision. For a full region it is the handle of the region
+	 * submission. The build of a streaming region has no handle of its own: its tile requests wait in TileSlots.
+	 */
 	uint64 BuildId = 0;
 	FCustomNavBuildOutcome Outcome;
 	FCustomNavPendingInput Pending;
+	/** Streaming regions only: tiles that are loaded, were loaded by the last build, or have requests waiting. */
+	TMap<FIntPoint, FCustomNavTileSlot> TileSlots;
 	/** Geometry of the latest submission; released as soon as no tile needs it any more. */
 	FCustomNavGeometryLeasePtr Geometry;
 	/** Shared with the builder thread, which alone looks inside. */

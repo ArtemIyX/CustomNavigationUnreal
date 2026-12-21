@@ -37,6 +37,13 @@ public:
 	void Clear(const FBox& RegionBounds, const FCustomNavBuildSettings& Settings);
 	/** Forgets everything about the tile: its dirty mark and its staged and cached results. */
 	void Remove(const FIntPoint& Coord);
+	/**
+	 * Starts over like Reset, but with every tile unloaded: nothing is dirty, and a tile belongs to the region from the
+	 * moment it is marked dirty until it is unloaded. Batches compose only the tiles that belong to it.
+	 */
+	void ResetUnloaded(const FBox& RegionBounds, const FCustomNavBuildSettings& Settings);
+	/** After ResetUnloaded: the tile leaves the region with its dirty mark and its staged and cached results. */
+	void Unload(const FIntPoint& Coord);
 	/** Marks the tiles dirty at Revision. Drops their staged results unless the batch is frozen. */
 	void MarkDirty(const TArray<FIntPoint>& Coords, FRevision Revision);
 	/** Defers this tile behind untried work after its collection was interrupted by a geometry change. */
@@ -81,7 +88,10 @@ public:
 	[[nodiscard]] bool TryStage(const FCustomNavTileOutputPtr& Output);
 	/** Drops the staged results and unfreezes; the tiles stay dirty. */
 	void DiscardBatch();
-	/** Every tile of the grid in grid order: its staged result if any, otherwise its cached one. */
+	/**
+	 * Every tile of the grid in grid order: its staged result if any, otherwise its cached one. After ResetUnloaded only
+	 * the tiles that have one of them.
+	 */
 	[[nodiscard]] TArray<FCustomNavTileCandidate> ComposeCandidates() const;
 	/** The same for the given tiles only, which must be in grid order. */
 	[[nodiscard]] TArray<FCustomNavTileCandidate> ComposeCandidates(const TArray<FIntPoint>& Coords) const;
@@ -109,6 +119,8 @@ public:
 private:
 	/** True if Coord is a better next tile than Best; on a tie Best stays. */
 	[[nodiscard]] bool IsBetterNextTile(const FIntPoint& Coord, const FIntPoint& Best) const;
+	/** Derives the grid and drops every result and dirty mark. */
+	void ResetGrid(const FBox& RegionBounds, const FCustomNavBuildSettings& Settings);
 	[[nodiscard]] static int64 GetOutputBytes(const FCustomNavTileOutputPtr& Output);
 
 	FCustomNavTileGrid Grid;
@@ -123,4 +135,6 @@ private:
 	int32 RejectedFreezeTileCount = 0;
 	TSharedPtr<FCustomNavTileOutput, ESPMode::ThreadSafe> Running;
 	int32 TilesBaked = 0;
+	/** Set by ResetUnloaded: a tile without a result is unloaded, not missing. */
+	uint8 bHasUnloadedTiles : 1 = 0;
 };

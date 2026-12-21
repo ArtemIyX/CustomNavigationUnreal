@@ -53,8 +53,8 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRegionMesh
 	FCustomNavDetourMeshPtr DetourMesh;
 
 	/**
-	 * Tiled builds only: one entry per tile of the navmesh, in grid order, empty tiles included. That is every tile of the
-	 * grid, or only the resident ones of a caller-driven region. Polygons and detail triangles above are the tiles'
+	 * Tiled builds only: one entry per tile of the grid, in grid order, empty tiles included; for a caller-driven or
+	 * streaming region of FCustomNavRuntime only loaded tiles. Polygons and detail triangles above are the tiles'
 	 * meshes concatenated in the same order. Empty for a single-region build.
 	 */
 	TArray<FCustomNavTileInfo> Tiles;

@@ -20,6 +20,10 @@
 #include "Data/Struct/CustomNavigationRuntimeStats.h"
 #include "Data/Struct/CustomNavigationSubmitResult.h"
 #include "Data/Struct/CustomNavigationTileResidencyRequest.h"
+#include "Data/Struct/CustomNavigationTileCompletion.h"
+#include "Data/Struct/CustomNavigationTileLoadRequest.h"
+#include "Data/Struct/CustomNavigationTileUnloadRequest.h"
+#include "Data/Struct/CustomNavigationTileUpdateRequest.h"
 #include "HAL/CriticalSection.h"
 #include "Templates/UniquePtr.h"
 
@@ -61,12 +65,16 @@ public:
 	 * Builds a region from scratch. Replaces the region with the same key; its unfinished build ends as Superseded.
 	 * The geometry itself is checked by the builder when it bakes a tile the chunk reaches, so a malformed chunk is
 	 * reported by the completion, and one that reaches no baked tile is not reported at all.
+	 *
+	 * A Streaming region starts with every tile unloaded and completes at once as NoGeometry. Replacing a region ends its
+	 * unfinished tile requests as Superseded and drops its loaded tiles.
 	 */
 	[[nodiscard]] FCustomNavSubmitResult SubmitRegion(const FCustomNavRegionBuildRequest& Request);
 	/**
 	 * Rebuilds the tiles of a region that the change touches and reuses the others. An unfinished build of the region ends
 	 * as Superseded and its tiles are carried over, as are those of a failed or cancelled build. A change that touches no
-	 * tile of a finished region completes at once and leaves its mesh current.
+	 * tile of a finished region completes at once and leaves its mesh current. CallerDriven and Streaming regions
+	 * return InvalidInput: use their respective tile residency or tile lifecycle APIs.
 	 */
 	[[nodiscard]] FCustomNavSubmitResult SubmitUpdate(const FCustomNavRegionUpdateRequest& Request);
 	/**
@@ -82,6 +90,34 @@ public:
 	 * that build and the region is built again.
 	 */
 	[[nodiscard]] FCustomNavSubmitResult SubmitTileResidency(const FCustomNavTileResidencyRequest& Request);
+
+	/**
+	 * Loads one tile of a Streaming region and gives it a new generation. The builder bakes it from Request.Geometry alone
+	 * and publishes the region with every other loaded tile; tile changes that arrive before the publication join it.
+	 *
+	 * A duplicate (the tile is loaded with the same InputRevision) is accepted with the tile's generation and bakes
+	 * nothing: it completes at once while the region is published, otherwise with the next publication, which carries the
+	 * tile too, or with the failure of that build. After a failed build a duplicate starts the build again, which bakes the
+	 * failed tiles once more. A load of a loaded tile with another InputRevision is InvalidInput. A region that is unknown
+	 * in the key's frame is UnknownRegion; a region that is not streaming or a tile outside the grid is InvalidInput.
+	 *
+	 * Tile requests share MaxBuildRequests and MaxGeometryBytes with region submissions. The retained mesh limit also
+	 * applies to loads and updates. A tile keeps its geometry for as long as it is loaded, and the caller may drop its
+	 * own references as soon as the call returns.
+	 */
+	[[nodiscard]] FCustomNavSubmitResult SubmitTileLoad(const FCustomNavTileLoadRequest& Request);
+	/**
+	 * Replaces the input of a loaded tile and bakes it again. An unloaded tile is UnknownTile, another generation of the
+	 * tile StaleRevision. The same InputRevision as the tile's current input is a duplicate, as for SubmitTileLoad.
+	 */
+	[[nodiscard]] FCustomNavSubmitResult SubmitTileUpdate(const FCustomNavTileUpdateRequest& Request);
+	/**
+	 * Removes a loaded tile, with its connections to its neighbours, from the region. A tile of the grid that is not loaded
+	 * is accepted without touching the mesh: it completes at once as Success, with the current revision or zero while the
+	 * region builds, unless an unfinished unload of the tile is waiting, which it then joins. Another generation of a
+	 * loaded tile is StaleRevision.
+	 */
+	[[nodiscard]] FCustomNavSubmitResult SubmitTileUnload(const FCustomNavTileUnloadRequest& Request);
 	/**
 	 * Removes a region. Its unfinished build ends as Cancelled, and queries submitted for it yield MeshUnavailable.
 	 * Returns false if there is no such region.
@@ -114,16 +150,21 @@ public:
 
 	/**
 	 * Ends an unfinished request as Cancelled; the result still has to be collected. Returns false if the request is
-	 * finished or unknown. A region whose build was cancelled has no mesh until its next submission.
+	 * finished or unknown. A region whose build was cancelled has no mesh until its next submission. A cancelled tile
+	 * request withdraws its change once no duplicate waits for it: the tile returns to what the region's last finished
+	 * build was for, which a failed build did not publish, and the region is built again.
 	 */
 	bool Cancel(const FCustomNavRequestHandle& Handle);
 
 	/**
 	 * Appends finished builds to OutCompletions, releasing the lock between blocks of handles. Each looked-up handle that
-	 * is still unfinished remains in InOutHandles. Collected and unknown handles (including query handles) are removed.
+	 * is still unfinished remains in InOutHandles. Collected and unknown handles (including query and tile handles) are
+	 * removed.
 	 */
 	void CollectBuilds(
 		TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavBuildCompletion>& OutCompletions);
+	/** Same as CollectBuilds, for tile requests. Region build handles are unknown here. */
+	void CollectTiles(TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavTileCompletion>& OutCompletions);
 	/**
 	 * Same for path submissions. Build handles and handles of other query kinds are unknown here; their results stay for
 	 * their own collector. Freshness is checked when each result is extracted.

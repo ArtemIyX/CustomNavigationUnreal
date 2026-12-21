@@ -60,8 +60,7 @@ bool FCustomNavRuntimeState::AdmitResidency(const FCustomNavTileResidencyRequest
 	if (Result.Status == ECustomNavSubmitStatus::InvalidInput)
 	{
 		Result.Diagnostics.Error(ECustomNavDiagnosticCode::InvalidSubmission,
-			FCustomNavBuildRequestValidator::StageName,
-			TEXT("The region builds every tile: change its geometry with SubmitUpdate"));
+			FCustomNavBuildRequestValidator::StageName, TEXT("Tile residency requests require a caller-driven region"));
 	}
 	if (!Result.IsAccepted())
 	{

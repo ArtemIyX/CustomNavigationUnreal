@@ -81,6 +81,21 @@ void FCustomNavRuntimeTestGate::UpdateRegionOnNextGridCapture(
 	ReplacementHandle = FCustomNavRequestHandle();
 }
 
+void FCustomNavRuntimeTestGate::ShutdownOnNextGeometryPrepared(FCustomNavRuntime& Runtime)
+{
+	const FScopeLock ScopeLock(&Lock);
+	RuntimeToStopOnPrepared = &Runtime;
+}
+
+void FCustomNavRuntimeTestGate::ReplaceRegionOnNextGeometryPrepared(
+	FCustomNavRuntime& Runtime, const FCustomNavRegionBuildRequest& Replacement)
+{
+	const FScopeLock ScopeLock(&Lock);
+	RuntimeToReplaceOnPrepared = &Runtime;
+	PreparedReplacementRequest = Replacement;
+	ReplacementHandle = FCustomNavRequestHandle();
+}
+
 int32 FCustomNavRuntimeTestGate::GetNumPreparedGeometry() const
 {
 	const FScopeLock ScopeLock(&Lock);
@@ -89,8 +104,29 @@ int32 FCustomNavRuntimeTestGate::GetNumPreparedGeometry() const
 
 void FCustomNavRuntimeTestGate::OnGeometryPrepared()
 {
-	const FScopeLock ScopeLock(&Lock);
-	++NumPreparedGeometry;
+	FCustomNavRuntime* RuntimeToStop = nullptr;
+	FCustomNavRuntime* RuntimeToReplace = nullptr;
+	FCustomNavRegionBuildRequest Replacement;
+	{
+		const FScopeLock ScopeLock(&Lock);
+		++NumPreparedGeometry;
+		RuntimeToStop = RuntimeToStopOnPrepared;
+		RuntimeToStopOnPrepared = nullptr;
+		RuntimeToReplace = RuntimeToReplaceOnPrepared;
+		RuntimeToReplaceOnPrepared = nullptr;
+		if (RuntimeToReplace != nullptr)
+		{
+			Replacement = MoveTemp(PreparedReplacementRequest);
+		}
+	}
+	if (RuntimeToStop != nullptr)
+	{
+		RuntimeToStop->Shutdown();
+	}
+	if (RuntimeToReplace != nullptr)
+	{
+		ReplacementHandle = RuntimeToReplace->SubmitRegion(Replacement).Handle;
+	}
 }
 
 void FCustomNavRuntimeTestGate::OnUpdateGridCaptured()

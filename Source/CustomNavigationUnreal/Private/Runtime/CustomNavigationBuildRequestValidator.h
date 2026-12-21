@@ -11,6 +11,7 @@ struct FCustomNavRegionBuildRequest;
 struct FCustomNavRegionUpdateRequest;
 struct FCustomNavTileGeometry;
 struct FCustomNavTileResidencyRequest;
+struct FCustomNavTileAdmission;
 
 /**
  * Checks of a region submission that need no runtime state, so they run on the caller's thread without the lock. The
@@ -33,6 +34,8 @@ public:
 	/** Every coordinate the request names must be a tile of Grid. */
 	[[nodiscard]] static bool ValidateTileCoords(const FCustomNavTileResidencyRequest& Request,
 		const FCustomNavTileGrid& Grid, FCustomNavDiagnostics& Diagnostics);
+	/** The tile itself is checked against the region grid under the lock. */
+	[[nodiscard]] static bool ValidateTile(const FCustomNavTileAdmission& Request, FCustomNavDiagnostics& Diagnostics);
 
 private:
 	// Tile residency, CustomNavigationBuildRequestValidatorResidency.cpp

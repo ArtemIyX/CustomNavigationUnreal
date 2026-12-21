@@ -69,6 +69,25 @@ public:
 		const FString& What, const FCustomNavRequestHandle& Handle) const;
 	[[nodiscard]] FCustomNavPathResult WaitForPath(const FString& What, const FCustomNavRequestHandle& Handle) const;
 
+	/** Sets up a streaming region and expects it to complete at once without a mesh. */
+	[[nodiscard]] bool SetUpStreaming(const FCustomNavRegionBuildRequest& Request) const;
+	/** Submits the load and waits for its publication. Returns the generation of the tile, 0 after a failure. */
+	[[nodiscard]] uint64 LoadTile(const FCustomNavTileLoadRequest& Request) const;
+	/** Submits the unload and waits for its result. */
+	[[nodiscard]] FCustomNavTileCompletion UnloadTile(const FCustomNavTileUnloadRequest& Request) const;
+	/** Expects a tile result with this status, and a revision exactly when the status is one of a publication. */
+	void TestTile(
+		const FString& What, const FCustomNavTileCompletion& Completion, ECustomNavBuildStatus Expected) const;
+	[[nodiscard]] TArray<FCustomNavTileCompletion> WaitForTiles(
+		const FString& What, const TArray<FCustomNavRequestHandle>& Handles) const;
+	[[nodiscard]] FCustomNavTileCompletion WaitForTile(
+		const FString& What, const FCustomNavRequestHandle& Handle) const;
+	/**
+	 * Polls until no geometry is held. The builder drops the tiles of a removed region when its turn ends, which can be
+	 * after the results were collected.
+	 */
+	[[nodiscard]] bool WaitForGeometryRelease(const FString& What) const;
+
 private:
 	static constexpr double TimeoutSeconds = 60.0;
 	static constexpr float PollSeconds = 0.001f;

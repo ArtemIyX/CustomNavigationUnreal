@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Data/Enums/CustomNavigationTileResidency.h"
+#include "Data/Enums/CustomNavigationRegionMode.h"
 #include "Data/Struct/CustomNavigationGeometryChunk.h"
 #include "Data/Struct/CustomNavigationRegionRequest.h"
 
@@ -23,7 +24,7 @@ struct FCustomNavRegionBuildRequest
 	/**
 	 * All geometry of the region. The runtime shares the chunks, so they must never change after the submission, not even
 	 * once the build ended: a later update that passes the same chunk relies on what was read before. Changed geometry
-	 * needs a new chunk. Must be empty for a CallerDriven region, which takes its geometry per tile.
+	 * needs a new chunk. Must be empty for a CallerDriven or Streaming region, which takes geometry per tile.
 	 */
 	TArray<FCustomNavGeometryChunkPtr> Geometry;
 	/**
@@ -31,4 +32,11 @@ struct FCustomNavRegionBuildRequest
 	 * publishes a navmesh without tiles; FCustomNavRuntime::SubmitTileResidency then loads tiles and supplies geometry.
 	 */
 	ECustomNavTileResidency Residency = ECustomNavTileResidency::AllTiles;
+
+	/**
+	 * Full uses Residency to select whole-region or caller-driven updates. Streaming requires the default AllTiles
+	 * residency setting and sets up the grid with every tile unloaded; the submission completes as NoGeometry and
+	 * the tile load, update and unload requests fill the grid.
+	 */
+	ECustomNavRegionMode Mode = ECustomNavRegionMode::Full;
 };
