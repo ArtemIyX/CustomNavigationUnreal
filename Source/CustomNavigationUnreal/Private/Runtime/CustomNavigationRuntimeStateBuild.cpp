@@ -3,9 +3,11 @@
 #include "Data/Struct/CustomNavigationBuildCompletion.h"
 #include "Data/Struct/CustomNavigationBuildTurn.h"
 #include "Query/CustomNavigationDetourMesh.h"
+#include "Data/Struct/CustomNavigationTileCompletion.h"
 #include "Runtime/CustomNavigationRuntimeProbe.h"
 #include "Runtime/CustomNavigationRuntimeState.h"
 #include "Misc/ScopeLock.h"
+#include <type_traits>
 
 bool FCustomNavRuntimeState::BeginBuildTurn(FCustomNavBuildTurn& OutTurn)
 {
@@ -21,6 +23,7 @@ bool FCustomNavRuntimeState::BeginBuildTurn(FCustomNavBuildTurn& OutTurn)
 	OutTurn.Request = Region.Request;
 	OutTurn.RegionInstanceId = Region.InstanceId;
 	OutTurn.CoordinateFrame = Region.CoordinateFrame;
+	OutTurn.Mode = Region.Mode;
 	OutTurn.Revision = Region.Revision;
 	OutTurn.BuildId = Region.BuildId;
 	OutTurn.Pending = MoveTemp(Region.Pending);
@@ -82,7 +85,7 @@ bool FCustomNavRuntimeState::FinishBuild(const FCustomNavBuildTurn& Turn, const 
 	{
 		return false;
 	}
-	ResolveBuild(*Region, Outcome.Status, Outcome.Diagnostics);
+	ResolveBuild(*Region, Outcome.Status, Outcome.Diagnostics, Released);
 	RetireMesh(*Region, Released);
 	Region->Outcome = Outcome;
 	Region->MeshBytes = MeshBytes;
@@ -110,21 +113,34 @@ void FCustomNavRuntimeState::EndBuildTurn(const FCustomNavBuildTurn& Turn, const
 void FCustomNavRuntimeState::CollectBuilds(
 	TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavBuildCompletion>& OutCompletions)
 {
+	CollectRecords(InOutHandles, OutCompletions);
+}
+
+void FCustomNavRuntimeState::CollectTiles(
+	TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavTileCompletion>& OutCompletions)
+{
+	CollectRecords(InOutHandles, OutCompletions);
+}
+
+template <typename TCompletion>
+void FCustomNavRuntimeState::CollectRecords(
+	TArray<FCustomNavRequestHandle>& InOutHandles, TArray<TCompletion>& OutCompletions)
+{
 	int32 NumPending = 0;
-	TArray<FCustomNavBuildCompletion> Block;
+	TArray<TCompletion> Block;
 	Block.Reserve(FMath::Min(CollectBlockSize, InOutHandles.Num()));
 	TSet<FRequestId> CollectedIds;
 	for (int32 First = 0; First < InOutHandles.Num();)
 	{
 		const int32 End = First + FMath::Min(CollectBlockSize, InOutHandles.Num() - First);
-		CollectBuildBlock(InOutHandles, First, End, NumPending, Block);
+		CollectRecordBlock(InOutHandles, First, End, NumPending, Block);
 #if WITH_DEV_AUTOMATION_TESTS
 		if (ProbeForTesting.IsValid())
 		{
 			ProbeForTesting->OnCollectionBlockFinished();
 		}
 #endif
-		for (FCustomNavBuildCompletion& Completion : Block)
+		for (TCompletion& Completion : Block)
 		{
 			if (NumPending > 0)
 			{
@@ -156,21 +172,24 @@ void FCustomNavRuntimeState::FinalizeCollectedHandles(
 	InOutHandles.SetNum(Kept, EAllowShrinking::No);
 }
 
-void FCustomNavRuntimeState::CollectBuildBlock(TArray<FCustomNavRequestHandle>& InOutHandles, const int32 First,
-	const int32 End, int32& InOutNumPending, TArray<FCustomNavBuildCompletion>& OutCompletions)
+template <typename TCompletion>
+void FCustomNavRuntimeState::CollectRecordBlock(TArray<FCustomNavRequestHandle>& InOutHandles, const int32 First,
+	const int32 End, int32& InOutNumPending, TArray<TCompletion>& OutCompletions)
 {
+	constexpr bool bIsTileCollection = std::is_same_v<TCompletion, FCustomNavTileCompletion>;
 	const FScopeLock ScopeLock(&Lock);
 	for (int32 Index = First; Index < End; ++Index)
 	{
 		const FCustomNavRequestHandle Handle = InOutHandles[Index];
 		const FCustomNavBuildRecord* const Record = Builds.Find(Handle.Id);
-		if (Record == nullptr)
+		// A record of the other kind is unknown here and stays for its own collector.
+		if (Record == nullptr || (Record->bIsTile != 0) != bIsTileCollection)
 		{
 			continue;
 		}
 		if (Record->bIsFinished)
 		{
-			OutCompletions.Add(TakeBuild(Handle));
+			TakeRecord(Handle, OutCompletions);
 			continue;
 		}
 		InOutHandles[InOutNumPending] = Handle;
@@ -184,15 +203,28 @@ FCustomNavRuntimeRegion* FCustomNavRuntimeState::FindTurnRegion(const FCustomNav
 	return Region != nullptr && Region->BuildId == Turn.BuildId ? Region : nullptr;
 }
 
-FCustomNavBuildCompletion FCustomNavRuntimeState::TakeBuild(const FCustomNavRequestHandle& Handle)
+void FCustomNavRuntimeState::TakeRecord(
+	const FCustomNavRequestHandle& Handle, TArray<FCustomNavBuildCompletion>& OutCompletions)
 {
 	FCustomNavBuildRecord Record = Builds.Take(Handle.Id);
-	FCustomNavBuildCompletion Completion;
+	FCustomNavBuildCompletion& Completion = OutCompletions.AddDefaulted_GetRef();
 	Completion.Handle = Handle;
 	Completion.Key = Record.Key;
 	Completion.Status = Record.Status;
 	Completion.Revision = Record.Revision;
 	Completion.Diagnostics = MoveTemp(Record.Diagnostics);
 	Completion.bIsCurrent = IsCurrent(Record.Key, Record.RegionInstanceId, Record.Revision);
-	return Completion;
+}
+
+void FCustomNavRuntimeState::TakeRecord(
+	const FCustomNavRequestHandle& Handle, TArray<FCustomNavTileCompletion>& OutCompletions)
+{
+	FCustomNavBuildRecord Record = Builds.Take(Handle.Id);
+	FCustomNavTileCompletion& Completion = OutCompletions.AddDefaulted_GetRef();
+	Completion.Handle = Handle;
+	Completion.Key = Record.Tile;
+	Completion.Generation = Record.Generation;
+	Completion.Revision = Record.Revision;
+	Completion.Status = Record.Status;
+	Completion.Diagnostics = MoveTemp(Record.Diagnostics);
 }

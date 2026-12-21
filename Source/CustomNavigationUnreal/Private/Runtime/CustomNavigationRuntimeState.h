@@ -35,6 +35,13 @@ struct FCustomNavResidencyCapture;
 struct FCustomNavResidencyChange;
 struct FCustomNavRuntimeConfig;
 struct FCustomNavTileResidencyRequest;
+struct FCustomNavTileAdmission;
+struct FCustomNavTileCompletion;
+struct FCustomNavTileDecision;
+struct FCustomNavTileKey;
+struct FCustomNavTileLoadRequest;
+struct FCustomNavTileUnloadRequest;
+struct FCustomNavTileUpdateRequest;
 
 /**
  * Everything the callers of FCustomNavRuntime and its workers share, behind one lock. The lock is only held to move
@@ -44,6 +51,10 @@ struct FCustomNavTileResidencyRequest;
  * A region that waits for the builder is in BuildOrder. The builder takes it out for one turn and puts it back while its
  * build is unfinished. Submissions go to the back and the region being built to the front, so a region that is submitted
  * again and again cannot keep the others waiting.
+ *
+ * A tile request of a streaming region changes what its tile is asked to be and replaces the region's unfinished build
+ * by one for the new revision, without ending the other requests of the region: they all wait for the build that
+ * publishes them, which ends each of them once.
  */
 class FCustomNavRuntimeState
 {
@@ -51,7 +62,11 @@ public:
 	using FRequestId = FCustomNavRequestHandle::FId;
 	using FInstanceId = uint64;
 	using FRevision = uint64;
+	using FGeneration = uint64;
 	using FByteCount = FCustomNavMemoryBudget::FByteCount;
+
+	/** Revision of a finished tile request that no publication carries. */
+	static constexpr FRevision UnpublishedRevision = 0;
 
 	explicit FCustomNavRuntimeState(const FCustomNavRuntimeConfig& Config);
 
@@ -62,6 +77,9 @@ public:
 	[[nodiscard]] FCustomNavSubmitResult SubmitRegion(const FCustomNavRegionBuildRequest& Request);
 	[[nodiscard]] FCustomNavSubmitResult SubmitUpdate(const FCustomNavRegionUpdateRequest& Request);
 	[[nodiscard]] FCustomNavSubmitResult SubmitTileResidency(const FCustomNavTileResidencyRequest& Request);
+	[[nodiscard]] FCustomNavSubmitResult SubmitTileLoad(const FCustomNavTileLoadRequest& Request);
+	[[nodiscard]] FCustomNavSubmitResult SubmitTileUpdate(const FCustomNavTileUpdateRequest& Request);
+	[[nodiscard]] FCustomNavSubmitResult SubmitTileUnload(const FCustomNavTileUnloadRequest& Request);
 	[[nodiscard]] FCustomNavSubmitResult SubmitPath(const FCustomNavPathSubmission& Submission, bool& bOutNeedsWake);
 	[[nodiscard]] FCustomNavSubmitResult SubmitProjection(
 		const FCustomNavProjectionSubmission& Submission, bool& bOutNeedsWake);
@@ -73,6 +91,7 @@ public:
 	bool Cancel(const FCustomNavRequestHandle& Handle);
 	void CollectBuilds(
 		TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavBuildCompletion>& OutCompletions);
+	void CollectTiles(TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavTileCompletion>& OutCompletions);
 	void CollectPaths(TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavPathCompletion>& OutCompletions);
 	void CollectProjections(
 		TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavProjectionCompletion>& OutCompletions);
@@ -120,11 +139,17 @@ private:
 	[[nodiscard]] static FRequestId MakeRequestId();
 	[[nodiscard]] bool IsClosed() const;
 	[[nodiscard]] ECustomNavSubmitStatus CaptureUpdateGrid(const FCustomNavRegionUpdateRequest& Request,
-		FCustomNavTileGrid& OutGrid, FRevision& OutGridRevision, FRevision& OutRevision);
+		FCustomNavTileGrid& OutGrid, FRevision& OutGridRevision, FRevision& OutRevision,
+		FCustomNavDiagnostics& Diagnostics);
 	[[nodiscard]] FCustomNavGeometryLeasePtr PrepareGeometry(
 		const TArray<FCustomNavGeometryChunkPtr>& Chunks, FByteCount Bytes) const;
 	[[nodiscard]] static TSet<FIntPoint> FindDirtyTiles(
 		const FCustomNavTileGrid& Grid, const TArray<FBox>& DirtyBounds);
+	/** Admission of a tile request of any kind: decides, reserves its input outside the lock and decides again. */
+	[[nodiscard]] FCustomNavSubmitResult SubmitTile(const FCustomNavTileAdmission& Request);
+	/** Returns false when the input would not fit even into an empty budget; a null lease means the budget is full now. */
+	[[nodiscard]] bool PrepareTileGeometry(const FCustomNavTileAdmission& Request, FCustomNavTileDecision& OutDecision,
+		FCustomNavDiagnostics& Diagnostics) const;
 
 	// Tile residency, CustomNavigationRuntimeStateResidency.cpp
 	/**
@@ -171,8 +196,12 @@ private:
 	static void FinalizeCollectedHandles(
 		TArray<FCustomNavRequestHandle>& InOutHandles, int32 NumPending, const TSet<FRequestId>& CollectedIds);
 
-	void CollectBuildBlock(TArray<FCustomNavRequestHandle>& InOutHandles, int32 First, int32 End,
-		int32& InOutNumPending, TArray<FCustomNavBuildCompletion>& OutCompletions);
+	/** Collects the records of the completion's kind: region submissions or tile requests. */
+	template <typename TCompletion>
+	void CollectRecords(TArray<FCustomNavRequestHandle>& InOutHandles, TArray<TCompletion>& OutCompletions);
+	template <typename TCompletion>
+	void CollectRecordBlock(TArray<FCustomNavRequestHandle>& InOutHandles, int32 First, int32 End,
+		int32& InOutNumPending, TArray<TCompletion>& OutCompletions);
 
 	// The lock must be held for everything below.
 	[[nodiscard]] FCustomNavRuntimeRegion* FindUpdateRegion(const FCustomNavRegionUpdateRequest& Request);
@@ -207,15 +236,51 @@ private:
 	void RetireMesh(FCustomNavRuntimeRegion& Region, FCustomNavReleasedData& Released);
 	/** Accepts an update that changes no tile: it is finished at once and the mesh stays current. */
 	FRequestId CompleteUnchanged(const FCustomNavRuntimeRegion& Region);
-	/** Ends the request of the region's unfinished build, if there is one. */
-	void ResolveBuild(
-		FCustomNavRuntimeRegion& Region, ECustomNavBuildStatus Status, const FCustomNavDiagnostics& Diagnostics);
+	/**
+	 * Ends the requests of the region's unfinished build, if there is one: the region submission of a full region, every
+	 * waiting tile request of a streaming one.
+	 */
+	void ResolveBuild(FCustomNavRuntimeRegion& Region, ECustomNavBuildStatus Status,
+		const FCustomNavDiagnostics& Diagnostics, FCustomNavReleasedData& Released);
 	static void CancelPreparation(const FCustomNavRuntimeRegion& Region);
 	static void CancelBake(const FCustomNavRuntimeRegion& Region);
 	void CancelBuild(FCustomNavRuntimeRegion& Region, FCustomNavReleasedData& Released);
 	/** Removes a region. Its unfinished build ends with Status. */
 	void DetachRegion(const FCustomNavRegionKey& Key, ECustomNavBuildStatus Status, FCustomNavReleasedData& Released);
-	[[nodiscard]] FCustomNavBuildCompletion TakeBuild(const FCustomNavRequestHandle& Handle);
+	void TakeRecord(const FCustomNavRequestHandle& Handle, TArray<FCustomNavBuildCompletion>& OutCompletions);
+	void TakeRecord(const FCustomNavRequestHandle& Handle, TArray<FCustomNavTileCompletion>& OutCompletions);
+
+	// Streaming regions; the lock must be held here too.
+	/** Sets up a streaming region with every tile unloaded. The builder learns of it with the first tile change. */
+	FRequestId StartStreaming(FCustomNavRuntimeRegion& Region, FCustomNavReleasedData& Released);
+	/** The region of the key in the key's frame, of any mode, or nullptr. */
+	[[nodiscard]] FCustomNavRuntimeRegion* FindTileRegion(const FCustomNavTileKey& Key);
+	[[nodiscard]] ECustomNavSubmitStatus DecideTile(const FCustomNavTileAdmission& Request,
+		FCustomNavTileDecision& OutDecision, FCustomNavDiagnostics& Diagnostics);
+	/** Applies a decision of DecideTile and fills the result of the accepted request. */
+	void AcceptTile(const FCustomNavTileAdmission& Request, FCustomNavTileDecision& InOutDecision,
+		FCustomNavSubmitResult& OutResult, FCustomNavReleasedData& Released);
+	[[nodiscard]] FRequestId AddTileRecord(const FCustomNavRuntimeRegion& Region,
+		const FCustomNavTileAdmission& Request, const FCustomNavTileDecision& Decision);
+	/** Gives the tile its new target, supersedes what waited for the old one and starts a build for it. */
+	void ChangeTile(FCustomNavRuntimeRegion& Region, const FCustomNavTileAdmission& Request,
+		FCustomNavTileDecision& InOutDecision, FCustomNavReleasedData& Released);
+	/** Hands the tile's target to the builder and starts a build of the region for the new revision. */
+	void QueueTile(FCustomNavRuntimeRegion& Region, const FIntPoint& Coord, FCustomNavReleasedData& Released);
+	/** Replaces the region's unfinished build without ending its requests. A bake of Coord is cut short. */
+	void RestartTileBuild(FCustomNavRuntimeRegion& Region, const FIntPoint& Coord, FCustomNavReleasedData& Released);
+	/** Ends every waiting tile request; on publication they carry the region revision. */
+	void ResolveTileWaiters(FCustomNavRuntimeRegion& Region, ECustomNavBuildStatus Status,
+		const FCustomNavDiagnostics& Diagnostics, FCustomNavReleasedData& Released);
+	/** Ends an unfinished tile request; once nothing waits for its tile, the tile returns to its settled state. */
+	void CancelTile(const FCustomNavBuildRecord& Record, FRequestId Id, FCustomNavReleasedData& Released);
+	/** Drops every tile of a region whose tile requests were all resolved. */
+	static void ReleaseTiles(FCustomNavRuntimeRegion& Region, FCustomNavReleasedData& Released);
+	/**
+	 * Gives the region a builder state of its own. A streaming region's builder holds the input of its loaded tiles, and
+	 * no turn runs to drop it until a tile changes.
+	 */
+	static void RenewBuild(FCustomNavRuntimeRegion& Region, FCustomNavReleasedData& Released);
 	/** Takes a finished query and turns a result whose mesh is no longer current into MeshUnavailable. */
 	[[nodiscard]] FCustomNavQueryResult TakeQuery(const FCustomNavRequestHandle& Handle, FByteCount& OutReservedBytes);
 
@@ -239,6 +304,8 @@ private:
 	FInstanceId LastInstanceId = 0;
 	/** One counter for all regions, so a region that is removed and submitted again never repeats a revision. */
 	FRevision LastRevision = 0;
+	/** One counter for all tiles, so a tile that is unloaded and loaded again, anywhere, never repeats a generation. */
+	FGeneration LastTileGeneration = 0;
 	/** Lets callers refuse submissions before validating input or acquiring the runtime lock. */
 	std::atomic<bool> bIsClosed{false};
 };

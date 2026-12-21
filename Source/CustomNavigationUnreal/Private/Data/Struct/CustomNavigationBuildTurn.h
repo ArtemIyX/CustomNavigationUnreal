@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Data/Enums/CustomNavigationTileResidency.h"
+#include "Data/Enums/CustomNavigationRegionMode.h"
 #include "Data/Struct/CustomNavigationCancellation.h"
 #include "Data/Struct/CustomNavigationCoordinateInput.h"
 #include "Data/Struct/CustomNavigationPendingInput.h"
@@ -20,6 +21,7 @@ struct FCustomNavBuildTurn
 	FCustomNavRegionRequest Request;
 	uint64 RegionInstanceId = 0;
 	uint64 CoordinateFrame = 0;
+	ECustomNavRegionMode Mode = ECustomNavRegionMode::Full;
 	uint64 Revision = 0;
 	/** Build the step belongs to. The step's outcome counts only while the region still works on this build. */
 	uint64 BuildId = 0;

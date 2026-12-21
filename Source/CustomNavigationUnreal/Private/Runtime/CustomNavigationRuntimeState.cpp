@@ -45,6 +45,11 @@ bool FCustomNavRuntimeState::Cancel(const FCustomNavRequestHandle& Handle)
 	{
 		return false;
 	}
+	if (Record->bIsTile)
+	{
+		CancelTile(*Record, Handle.Id, Released);
+		return true;
+	}
 	FCustomNavRuntimeRegion* const Region = FindInstance(Record->Key, Record->RegionInstanceId);
 	check(Region != nullptr && Region->BuildId == Handle.Id);
 	CancelBuild(*Region, Released);
@@ -116,14 +121,22 @@ bool FCustomNavRuntimeState::IsCurrent(
 	return Region != nullptr && Region->InstanceId == InstanceId && Region->Revision == Revision;
 }
 
-void FCustomNavRuntimeState::ResolveBuild(
-	FCustomNavRuntimeRegion& Region, const ECustomNavBuildStatus Status, const FCustomNavDiagnostics& Diagnostics)
+void FCustomNavRuntimeState::ResolveBuild(FCustomNavRuntimeRegion& Region, const ECustomNavBuildStatus Status,
+	const FCustomNavDiagnostics& Diagnostics, FCustomNavReleasedData& Released)
 {
-	if (Region.BuildId != FCustomNavRequestHandle::InvalidId)
+	if (Region.BuildId == FCustomNavRequestHandle::InvalidId)
+	{
+		return;
+	}
+	if (Region.Mode == ECustomNavRegionMode::Streaming)
+	{
+		ResolveTileWaiters(Region, Status, Diagnostics, Released);
+	}
+	else
 	{
 		Builds.Finish(Region.BuildId, Status, Diagnostics);
-		Region.BuildId = FCustomNavRequestHandle::InvalidId;
 	}
+	Region.BuildId = FCustomNavRequestHandle::InvalidId;
 }
 
 void FCustomNavRuntimeState::CancelPreparation(const FCustomNavRuntimeRegion& Region)
@@ -144,7 +157,7 @@ void FCustomNavRuntimeState::CancelBake(const FCustomNavRuntimeRegion& Region)
 
 void FCustomNavRuntimeState::CancelBuild(FCustomNavRuntimeRegion& Region, FCustomNavReleasedData& Released)
 {
-	ResolveBuild(Region, ECustomNavBuildStatus::Cancelled, FCustomNavDiagnostics());
+	ResolveBuild(Region, ECustomNavBuildStatus::Cancelled, FCustomNavDiagnostics(), Released);
 	CancelPreparation(Region);
 	CancelBake(Region);
 	if (Region.Residency.Mode == ECustomNavTileResidency::CallerDriven)
@@ -171,7 +184,7 @@ void FCustomNavRuntimeState::DetachRegion(
 	const FCustomNavRegionKey& Key, const ECustomNavBuildStatus Status, FCustomNavReleasedData& Released)
 {
 	FCustomNavRuntimeRegion& Region = Regions.FindChecked(Key);
-	ResolveBuild(Region, Status, FCustomNavDiagnostics());
+	ResolveBuild(Region, Status, FCustomNavDiagnostics(), Released);
 	CancelPreparation(Region);
 	CancelBake(Region);
 	BuildOrder.Remove(Key);

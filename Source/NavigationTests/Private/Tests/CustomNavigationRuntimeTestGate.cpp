@@ -81,6 +81,12 @@ void FCustomNavRuntimeTestGate::UpdateRegionOnNextGridCapture(
 	ReplacementHandle = FCustomNavRequestHandle();
 }
 
+void FCustomNavRuntimeTestGate::ShutdownOnNextGeometryPrepared(FCustomNavRuntime& Runtime)
+{
+	const FScopeLock ScopeLock(&Lock);
+	RuntimeToStopOnPrepared = &Runtime;
+}
+
 int32 FCustomNavRuntimeTestGate::GetNumPreparedGeometry() const
 {
 	const FScopeLock ScopeLock(&Lock);
@@ -89,8 +95,17 @@ int32 FCustomNavRuntimeTestGate::GetNumPreparedGeometry() const
 
 void FCustomNavRuntimeTestGate::OnGeometryPrepared()
 {
-	const FScopeLock ScopeLock(&Lock);
-	++NumPreparedGeometry;
+	FCustomNavRuntime* Runtime = nullptr;
+	{
+		const FScopeLock ScopeLock(&Lock);
+		++NumPreparedGeometry;
+		Runtime = RuntimeToStopOnPrepared;
+		RuntimeToStopOnPrepared = nullptr;
+	}
+	if (Runtime != nullptr)
+	{
+		Runtime->Shutdown();
+	}
 }
 
 void FCustomNavRuntimeTestGate::OnUpdateGridCaptured()

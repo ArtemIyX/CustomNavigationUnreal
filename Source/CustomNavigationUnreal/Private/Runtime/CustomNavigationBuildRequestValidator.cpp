@@ -4,6 +4,7 @@
 #include "Build/CustomNavigationSnapshot.h"
 #include "Data/Struct/CustomNavigationRegionBuildRequest.h"
 #include "Data/Struct/CustomNavigationRegionUpdateRequest.h"
+#include "Data/Struct/CustomNavigationTileAdmission.h"
 
 const FName FCustomNavBuildRequestValidator::StageName(TEXT("Submit"));
 
@@ -15,10 +16,17 @@ bool FCustomNavBuildRequestValidator::ValidateRegion(
 		Diagnostics.Error(ECustomNavDiagnosticCode::InvalidSubmission, StageName, TEXT("The region has no id"));
 		return false;
 	}
-	if (Request.Residency == ECustomNavTileResidency::CallerDriven && !Request.Geometry.IsEmpty())
+	if (Request.Residency == ECustomNavTileResidency::CallerDriven && Request.Mode == ECustomNavRegionMode::Streaming)
 	{
 		Diagnostics.Error(ECustomNavDiagnosticCode::InvalidSubmission, StageName,
-			TEXT("A caller-driven region takes its geometry per tile, so Geometry must be empty"));
+			TEXT("Choose either caller-driven residency or streaming tile requests for a region"));
+		return false;
+	}
+	if ((Request.Residency == ECustomNavTileResidency::CallerDriven || Request.Mode == ECustomNavRegionMode::Streaming)
+		&& !Request.Geometry.IsEmpty())
+	{
+		Diagnostics.Error(ECustomNavDiagnosticCode::InvalidSubmission, StageName,
+			TEXT("A caller-driven or streaming region takes its geometry per tile, so Geometry must be empty"));
 		return false;
 	}
 	if (!ValidateGeometry(Request.Geometry, Diagnostics))
@@ -39,6 +47,18 @@ bool FCustomNavBuildRequestValidator::ValidateUpdate(
 	const FCustomNavRegionUpdateRequest& Request, FCustomNavDiagnostics& Diagnostics)
 {
 	return ValidateGeometry(Request.Geometry, Diagnostics) && ValidateDirtyBounds(Request.DirtyBounds, Diagnostics);
+}
+
+bool FCustomNavBuildRequestValidator::ValidateTile(
+	const FCustomNavTileAdmission& Request, FCustomNavDiagnostics& Diagnostics)
+{
+	if (Request.Key.Region.RegionId.IsNone())
+	{
+		Diagnostics.Error(
+			ECustomNavDiagnosticCode::InvalidSubmission, StageName, TEXT("The tile key has no region id"));
+		return false;
+	}
+	return Request.Geometry == nullptr || ValidateGeometry(*Request.Geometry, Diagnostics);
 }
 
 bool FCustomNavBuildRequestValidator::ValidateGeometry(

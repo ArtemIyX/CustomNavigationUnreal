@@ -307,10 +307,11 @@ const FCustomNavSubmitResult Query = Runtime->SubmitPath(Path);
 | `Accepted` | The handle yields exactly one terminal result. |
 | `QueueFull` | A request, region, resident tile or memory limit is reached. Nothing was queued and the region did not change. |
 | `InvalidInput` | Malformed, or too large even for an idle runtime (`SubmissionTooLarge`). |
-| `UnknownRegion` | An update or residency change names a missing region or a different frame, or the grid was replaced while it was being prepared. |
+| `UnknownRegion` | An update, residency change or tile request names a missing region or a different frame, or the grid was replaced while it was being prepared. |
 | `ShutDown` | The runtime is shut down. |
-| `StaleRevision` | Another update changed the region revision. Rebase the snapshot and dirty bounds before retrying. |
+| `StaleRevision` | Another update changed the region revision. Rebase the snapshot and dirty bounds before retrying. A tile update or unload named another generation of the tile. |
 | `MissingInput` | A [residency change](#tile-residency) would leave a resident tile reading a coordinate without input. |
+| `UnknownTile` | A tile update names a tile that is not loaded. Load it instead. |
 
 `FCustomNavRuntimeConfig`, fixed for the lifetime of a runtime:
 
@@ -319,8 +320,8 @@ const FCustomNavSubmitResult Query = Runtime->SubmitPath(Path);
 | `NumQueryWorkers` | 4 | Independent query workers, shared by paths and spatial queries. Set to 1 for serial completion or 2–3 to limit query threads. |
 | `MaxPathRequests` | 4096 | Queries of every kind (paths, projections, raycasts, reachability searches) that are queued, running or finished and not collected |
 | `MaxPathResultBytes` | 32 MiB | Waypoints and reachable polygons. A path reserves room for its `MaxWaypoints`, a reachability search for its `Limits.MaxPolygons` (`EstimateReachabilityResultBytes`); projections and raycasts reserve nothing. A query gives back unused bytes when it finishes. If cancelled while running, it keeps its reservation until the worker has finished with it, even if the cancellation result has already been collected. |
-| `MaxBuildRequests` | 256 | Region submissions that are waiting, running or finished and not collected. Release-only requests can exceed this limit within the bound described under [tile residency](#tile-residency). |
-| `MaxGeometryBytes` | 256 MiB | Geometry reserved for submissions being prepared or for unfinished builds. Every submission counts its chunks in full, also shared ones. A build that was cancelled or replaced while it ran counts until the builder stops reading its geometry, which can be after its result was collected: on `QueueFull`, try again later |
+| `MaxBuildRequests` | 256 | Region submissions and tile requests that are waiting, running or finished and not collected. Release-only caller-driven residency requests can exceed this limit within the bound described under [tile residency](#tile-residency). |
+| `MaxGeometryBytes` | 256 MiB | Geometry reserved for submissions being prepared or for unfinished builds, the input of caller-driven coordinates, and the input of loaded streaming tiles. Every submission counts its chunks in full, also shared ones. A cancelled or replaced build counts until the builder stops reading its geometry, which can be after its result was collected: on `QueueFull`, try again later |
 | `MaxRegions` | 64 | Regions that exist. Each keeps its mesh and its cached tiles, bounded by its grid and not by `MaxGeometryBytes` |
 | `MaxResidentTiles`, `MaxRetainedMeshBytes` | 4096, 512 MiB | Resident tiles of caller-driven regions and replaced meshes that readers still hold; see [tile residency](#tile-residency) |
 
@@ -336,6 +337,43 @@ Rules:
 - **Shutdown.** `Shutdown` ends every unfinished request as `Cancelled`, removes all regions and tells all workers to stop. Calls from any navigation worker request the stop and return. A call to `Shutdown` or destruction from outside the navigation workers also joins all workers. Finished results can still be collected and previously found routes come back as `MeshUnavailable` because their region is gone.
 - **Order.** Queries take work from the queue in submission order. With multiple query workers, later requests can finish sooner. Match results by handle. Regions are built one at a time; one that is submitted again goes behind the others that wait, so constant changes to one region do not hold up the rest. There is no debounce and no stale publication: a region that changes faster than it builds has no mesh until the changes pause.
 - `GetCurrentMesh(Key)` returns the published `FCustomNavRegionMeshPtr`, for example to draw it. It stays alive as long as you hold it.
+
+### Streaming tiles
+
+A region submitted with `Mode = ECustomNavRegionMode::Streaming`, default `Residency = AllTiles`, and no geometry sets up the grid with every tile unloaded. Its submission completes at once as `NoGeometry`, and the region has no mesh until a tile is loaded. Its tiles are then loaded, updated and unloaded one at a time, from any thread. This mode takes each tile's padded geometry directly. For shared input across neighbouring tile coordinates, use [caller-driven tile residency](#tile-residency) instead. A region cannot select both modes.
+
+```cpp
+FCustomNavRegionBuildRequest Streamed = Region;
+Streamed.Mode = ECustomNavRegionMode::Streaming;
+Streamed.Geometry.Reset();
+const FCustomNavSubmitResult Setup = Runtime->SubmitRegion(Streamed);
+
+FCustomNavTileLoadRequest Load;
+Load.Key.Region = Streamed.Region.Key;
+Load.Key.CoordinateFrame = Streamed.CoordinateFrame;
+Load.Key.Coord = FIntPoint(0, 0);
+Load.InputRevision = 1;                          // the caller's version of the tile's input
+Load.Geometry = {Floor};                         // everything the tile's padded input bounds reach
+const FCustomNavSubmitResult Loaded = Runtime->SubmitTileLoad(Load);
+// Loaded.Generation names this load of the tile; updates and unloads must repeat it.
+
+TArray<FCustomNavRequestHandle> PendingTiles = {Loaded.Handle};
+TArray<FCustomNavTileCompletion> Tiles;
+Runtime->CollectTiles(PendingTiles, Tiles);      // like CollectBuilds
+
+FCustomNavTileUnloadRequest Unload;
+Unload.Key = Load.Key;
+Unload.ExpectedGeneration = Loaded.Generation;
+const FCustomNavSubmitResult Unloaded = Runtime->SubmitTileUnload(Unload);
+```
+
+- **Own input.** A tile is baked from its own geometry alone. Pass everything its padded input bounds reach, also the parts of its neighbours' geometry near the seams, or its edges will not match theirs. The runtime keeps the geometry for as long as the tile is loaded, so the caller may drop its references when the call returns. Loaded input counts against `MaxGeometryBytes`.
+- **Publication.** A tile change makes the region rebuild that tile and publish again with every loaded tile; changes that arrive meanwhile join the same publication. As for every build, the region has no mesh from the change until the publication. Every waiting tile request completes with the publication: its `Revision` is the mesh's revision, or of the empty region when the last tile was unloaded (`NoGeometry`). A failed build fails all of them; the next tile change bakes the failed tiles again.
+- **Generations.** Every accepted load of an unloaded tile gets a new generation, unique within the runtime. An update or unload with another generation is `StaleRevision`.
+- **Duplicates.** A load of a loaded tile with the same `InputRevision`, or an update with the input the tile already has, bakes nothing. It completes at once while the region is published; while the region builds for other changes it waits for that build and shares its result, failures included. After a failed build it starts the build again, which bakes the failed tiles once more. A load with another `InputRevision` is `InvalidInput`; use an update.
+- **Lifecycle answers.** An unload of a tile that is not loaded is accepted and completes at once as `Success` without touching the mesh, with the current revision, or 0 while the region builds; only an unfinished unload of the same tile makes it wait and join that one. An update of such a tile is `UnknownTile`. A tile outside the grid, a tile request for a region that is not streaming and `SubmitUpdate` for a streaming region are `InvalidInput` with an `InvalidTileRequest` error.
+- **Replaced and cancelled requests.** A later change of the same tile ends the unfinished one as `Superseded`. `Cancel` ends a tile request as `Cancelled`; when no duplicate still waits for it, the change is withdrawn: the tile returns to what the last finished build was for, and the region is built again. Submitting or removing the region ends all its tile requests as `Superseded` or `Cancelled` and drops its loaded tiles with their geometry; `Shutdown` cancels them too.
+- **Not yet.** Geometry is not shared between neighbouring tiles, and there is no residency budget that unloads tiles by itself.
 
 ### Spatial queries
 
@@ -420,7 +458,7 @@ Rules:
 - **Chunk placement.** Put each chunk under the coordinate whose core holds it, split at tile borders if it is larger. A tile reads only its own coordinate and its neighbours, so a chunk filed far from where it lies is missed by the tiles it touches. Changing the input of a coordinate rebakes every resident tile that reads it.
 - **One revision per request.** Input, loads, unloads and the rebakes they cause form one revision, published in one step. While it builds, the whole region is `MeshUnavailable`; other regions keep answering. A request that touches no resident tile, such as input of a coordinate no resident tile reads, completes at once with the published mesh and revision when the region's last build succeeded and none is running. Otherwise it replaces the running, failed or cancelled build and the region is built again. The new input is used when a tile that reads it loads.
 - **Generations.** A loaded tile carries the revision of its load as `FCustomNavTileInfo::Generation`, and `InputRevision` names the newest input it read. Unloading drops the tile's cached data, cancels its running bake and removes every link to its neighbours. A bake of an older generation or input is never published, also after the tile is loaded again at the same coordinate.
-- **Mode and frame.** `SubmitUpdate` refuses caller-driven regions and `SubmitTileResidency` refuses regions that build every tile, both with `InvalidInput`. A request in another frame is `UnknownRegion`. `SubmitRegion` for the region always forgets its residency and input, also when the request is unchanged, so the caller loads again. `ExpectedRevision` works as for updates.
+- **Mode and frame.** `SubmitUpdate` refuses caller-driven and streaming regions, and `SubmitTileResidency` requires a caller-driven region, both with `InvalidInput`. A request in another frame is `UnknownRegion`. `SubmitRegion` for the region always forgets its residency and input, also when the request is unchanged, so the caller loads again. `ExpectedRevision` works as for updates.
 - **Failures and cancellation.** As for other builds, nothing is published until every dirty tile has a result, and a failed or cancelled build leaves the region without a mesh. `Cancel` ends the build, not the residency change: desired tiles stay loaded. The old cache is released when any running turn drains; the next request, even an empty one, rebuilds the desired survivors.
 - **Releases always pass.** A request that only unloads tiles or removes input is accepted even when the build table, the resident tile limit or the retained mesh budget is full, so a caller can always shrink. Each such request adds one build record until it is collected. It frees at least one tile or input coordinate, so the table grows past `MaxBuildRequests` by at most the number of resident tiles and input coordinates. `Shutdown` and `RemoveRegion` work as before.
 
@@ -441,7 +479,7 @@ Limits and memory, besides those of every build:
 | Limit | Default | Counts |
 |---|---|---|
 | `MaxResidentTiles` | 4096 | Desired resident tiles of all caller-driven regions together (`NumResidentTiles`). `TileCacheBytes` estimates allocated Detour and debug payload in cached and staged tiles, sampled after a worker turn. A load past the limit is `QueueFull`. |
-| `MaxRetainedMeshBytes` | 512 MiB | Soft admission threshold for replaced or removed region meshes and independently held Detour allocations (`RetainedMeshBytes`). It is sampled at admission; a later retirement can cross it. At the threshold every build submission except a release is `QueueFull`. Room returns when readers let go. |
+| `MaxRetainedMeshBytes` | 512 MiB | Soft admission threshold for replaced or removed region meshes and independently held Detour allocations (`RetainedMeshBytes`). It is sampled at admission; a later retirement can cross it. At the threshold every build submission except a caller-driven release or a streaming tile unload is `QueueFull`. Room returns when readers let go. |
 | `MaxGeometryBytes` | 256 MiB | The input of a caller-driven region counts for as long as its coordinate has input (`GeometryBytes`), because a neighbour's rebake reads it again. New input that does not fit is `QueueFull`, input that can never fit `InvalidInput`. Replacing input needs room for the new input while the old one is still held, so near the limit remove the old input in a request of its own first. |
 
 `CustomNavigation.Residency.Streaming` moves a window of 3 × 3 tiles across a 6 × 3 grid of flat floors, one column per request. In a Development editor build, the first window baked 9 tiles in 6.3 ms and was published 7.8 ms after submission. Each step baked the 3 entering tiles in 2.0–2.5 ms and was published after 2.6–4.0 ms, depending on the run. Assembling the Detour navmesh took about 0.01 ms. The runtime held 30–32 KiB of tile cache, 3–4 KiB of input and no retained mesh. Latencies include the test's 1 ms polling.
@@ -857,6 +895,15 @@ Close the editor, build the editor target, then run:
 | `CustomNavigation.Runtime.Concurrency` | Three threads send 6,000 queries while one of two regions is rebuilt 100 times: one result each, no route older than a mesh seen before, and the other region answers every query |
 | `CustomNavigation.Runtime.Config`, `.InvalidRegion`, `.InvalidUpdate`, `.InvalidPath` | Limits that are not positive and malformed submissions are refused and leave nothing behind |
 | `CustomNavigation.Runtime.NoEffect` | Handles of the other kind and updates that touch no tile |
+| `CustomNavigation.Runtime.TileNeighborOrder` | The four tiles of a streaming region loaded in grid order, unloaded, then loaded in reverse order: both meshes equal a build from scratch, the route over both seams is the same, a reload gets a new generation, and nothing is held while every tile is unloaded |
+| `CustomNavigation.Runtime.TileDuplicate` | A duplicate load during the held bake joins it and a load with other input is `InvalidInput`: one bake, one `Success` per handle on the same revision; a later duplicate load or update completes at once and keeps the mesh |
+| `CustomNavigation.Runtime.TileInvalidLifecycle` | Update of an unloaded tile (`UnknownTile`), unload of one (accepted, keeps the mesh), other generations (`StaleRevision`), tiles outside the grid, unknown regions and frames, tile requests for a full region and `SubmitUpdate` for a streaming one: each has its answer, and neither mesh changes |
+| `CustomNavigation.Runtime.TileWithdraw` | A cancelled load is withdrawn and the region publishes without it; an update supersedes a held load; replacing or removing the region ends a held load as `Superseded` or `Cancelled`, and the geometry is freed |
+| `CustomNavigation.Runtime.TileStopRace` | A shutdown between preparing a tile load and admitting it: the load is `ShutDown` without a handle, the held one ends as `Cancelled` exactly once, and later tile requests are `ShutDown` |
+| `CustomNavigation.Runtime.TileOwnership` | A background thread streams four tiles with input it drops at once, finds a route and unloads them while the game thread is blocked: every tile is baked once, the input lives while loaded and is freed after the unload |
+| `CustomNavigation.Runtime.TileModeSwitch` | A streaming region submitted again frees the geometry of its loaded tiles with no later tile request; a full submission supersedes a held load and equals a build from scratch; a streaming submission after it drops the mesh and publishes only the tile loaded next |
+| `CustomNavigation.Runtime.TileFailedBuild` | A load with a malformed chunk fails with `TileBuildFailed` and publishes nothing; a duplicate bakes the failed tile again and fails too; an update with good input publishes the tile |
+| `CustomNavigation.Runtime.TileLimits` | Tile loads and no-op unloads over `MaxBuildRequests` are `QueueFull` and hold no geometry, a load that can never fit is `InvalidInput` with `SubmissionTooLarge`, and the build and tile collectors drop each other's handles without taking their results |
 | `CustomNavigation.Runtime.Projection.StackedFloors` | A deck over the floor: a box around either one finds it, and a box tall enough for both finds the nearer one, always inside the box |
 | `CustomNavigation.Runtime.Projection.SeamBox` | A box across the seam to a raised tile finds the raised surface beyond the seam; a box that stops short of the seam finds `NoSurface` |
 | `CustomNavigation.Runtime.Projection.AreaFilter` | `MeshUnavailable` before the region exists; a point on an area strip finds the strip, `NoSurface` with the strip excluded, and the walkable floor beside it with a wider box; a point far above the floor is `NoSurface` |

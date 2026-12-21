@@ -11,8 +11,7 @@ void FCustomNavRegionBuild::AbsorbResidency(const FCustomNavBuildTurn& Turn)
 	const FCustomNavPendingInput& Pending = Turn.Pending;
 	if (Pending.bIsReset)
 	{
-		Tiles.Clear(Turn.Request.WorldBounds, Turn.Request.Settings);
-		Generations.Empty();
+		Reset(Turn);
 	}
 	// Unloads first: a tile unloaded and loaded again since the last turn starts over at its new generation.
 	for (const FIntPoint& Coord : Pending.UnloadedTiles)

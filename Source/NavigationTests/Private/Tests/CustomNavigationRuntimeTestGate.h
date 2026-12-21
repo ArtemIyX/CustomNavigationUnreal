@@ -36,6 +36,8 @@ public:
 	void UpdateRegionOnNextGridCapture(FCustomNavRuntime& Runtime, const FCustomNavRegionUpdateRequest& Update);
 	/** The next tile residency submission lets Interleaved through right after it captured its region. */
 	void ChangeResidencyOnNextCapture(FCustomNavRuntime& Runtime, const FCustomNavTileResidencyRequest& Interleaved);
+	/** Shuts the runtime down from the submitting thread once a submission prepared its geometry, before it is admitted. */
+	void ShutdownOnNextGeometryPrepared(FCustomNavRuntime& Runtime);
 	[[nodiscard]] int32 GetNumPreparedGeometry() const;
 	void CancelOnNextCollectionBlock(FCustomNavRuntime& Runtime, const FCustomNavRequestHandle& Handle);
 	[[nodiscard]] FCustomNavRequestHandle GetReplacementHandle() const { return ReplacementHandle; }
@@ -85,6 +87,7 @@ private:
 	FCustomNavRuntime* RuntimeToChangeOnResidency = nullptr;
 	TOptional<FCustomNavTileResidencyRequest> InterleavedResidency;
 	int32 NumPreparedGeometry = 0;
+	FCustomNavRuntime* RuntimeToStopOnPrepared = nullptr;
 	FCustomNavRequestHandle ReplacementHandle;
 	FCustomNavRuntime* RuntimeToCancelOnCollect = nullptr;
 	FCustomNavRequestHandle HandleToCancelOnCollect;
