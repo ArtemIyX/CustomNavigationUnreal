@@ -78,6 +78,12 @@ bool FCustomNavRuntimeState::FinishBuild(const FCustomNavBuildTurn& Turn, const 
 		MeshBytes.RegionBytes =
 			static_cast<int64>(sizeof(FCustomNavRegionMesh) + Outcome.Mesh->GetAllocatedSize()) - MeshBytes.NativeBytes;
 	}
+#if WITH_DEV_AUTOMATION_TESTS
+	if (Outcome.Mesh.IsValid() && ProbeForTesting.IsValid())
+	{
+		ProbeForTesting->OnBuildReadyToPublish();
+	}
+#endif
 	FCustomNavReleasedData Released;
 	const FScopeLock ScopeLock(&Lock);
 	FCustomNavRuntimeRegion* const Region = FindTurnRegion(Turn);

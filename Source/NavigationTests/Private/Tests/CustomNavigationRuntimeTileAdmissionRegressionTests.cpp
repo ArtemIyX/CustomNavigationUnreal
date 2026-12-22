@@ -14,13 +14,14 @@ bool FCustomNavRuntimeTileReplaceDuringAdmissionTest::RunTest(const FString& Par
 	const FVector Center = FVector::ZeroVector;
 	const FVector ReplacementCenter(10000.0, 0.0, 0.0);
 	const FCustomNavRegionKey Key(TEXT("TileReplaceDuringAdmission"));
-	const FCustomNavTileKey Tile = FCustomNavRuntimeTileScene::MakeKey(Key, FIntPoint(0, 0));
 	FCustomNavRuntimeTestEnv Env(*this);
 	if (!Env.Init() || !Env.SetUpStreaming(FCustomNavRuntimeTileScene::MakeStreamingRegion(Key, Center)))
 	{
 		return false;
 	}
 	FCustomNavRuntime& Runtime = Env.GetRuntime();
+	const FCustomNavTileKey Tile = FCustomNavRuntimeTileScene::MakeKey(
+		Runtime, FCustomNavRuntimeTileScene::MakeStreamingRegion(Key, Center), FIntPoint(0, 0));
 	Env.GetGate().ReplaceRegionOnNextGeometryPrepared(
 		Runtime, FCustomNavRuntimeTileScene::MakeStreamingRegion(Key, ReplacementCenter));
 	const FCustomNavSubmitResult ReplacedLoad = Runtime.SubmitTileLoad(FCustomNavRuntimeTileScene::MakeLoad(
@@ -41,7 +42,9 @@ bool FCustomNavRuntimeTileReplaceDuringAdmissionTest::RunTest(const FString& Par
 	TestFalse(TEXT("No old mesh may publish in replacement grid"), Runtime.GetCurrentMesh(Key).IsValid());
 	TestTrue(TEXT("Correct replacement geometry can load"),
 		Env.LoadTile(FCustomNavRuntimeTileScene::MakeLoad(
-			Tile, FCustomNavRuntimeTileScene::FirstInput, FCustomNavRuntimeTestScene::MakeFloor(ReplacementCenter)))
+			FCustomNavRuntimeTileScene::MakeKey(
+				Runtime, FCustomNavRuntimeTileScene::MakeStreamingRegion(Key, ReplacementCenter), Tile.Coord),
+			FCustomNavRuntimeTileScene::FirstInput, FCustomNavRuntimeTestScene::MakeFloor(ReplacementCenter)))
 			!= 0);
 	return true;
 }
@@ -54,8 +57,6 @@ bool FCustomNavRuntimeTilePendingUnloadGenerationTest::RunTest(const FString& Pa
 	const FVector Center = FVector::ZeroVector;
 	const FCustomNavRegionKey Key(TEXT("TilePendingUnloadGeneration"));
 	const FCustomNavRegionKey BlockerKey(TEXT("TilePendingUnloadBlocker"));
-	const FCustomNavTileKey Tile = FCustomNavRuntimeTileScene::MakeKey(Key, FIntPoint(0, 0));
-	const FCustomNavTileKey BlockerTile = FCustomNavRuntimeTileScene::MakeKey(BlockerKey, FIntPoint(0, 0));
 	const FCustomNavRuntimeTileScene::FGeometry Geometry = FCustomNavRuntimeTestScene::MakeFloor(Center);
 	FCustomNavRuntimeTestEnv Env(*this);
 	if (!Env.Init() || !Env.SetUpStreaming(FCustomNavRuntimeTileScene::MakeStreamingRegion(Key, Center))
@@ -64,6 +65,10 @@ bool FCustomNavRuntimeTilePendingUnloadGenerationTest::RunTest(const FString& Pa
 		return false;
 	}
 	FCustomNavRuntime& Runtime = Env.GetRuntime();
+	const FCustomNavTileKey Tile = FCustomNavRuntimeTileScene::MakeKey(
+		Runtime, FCustomNavRuntimeTileScene::MakeStreamingRegion(Key, Center), FIntPoint(0, 0));
+	const FCustomNavTileKey BlockerTile = FCustomNavRuntimeTileScene::MakeKey(
+		Runtime, FCustomNavRuntimeTileScene::MakeStreamingRegion(BlockerKey, Center), FIntPoint(0, 0));
 	Env.GetGate().HoldBake(BlockerKey, BlockerTile.Coord);
 	const FCustomNavRequestHandle BlockerHandle = Env.TestAccepted(TEXT("Blocker"),
 		Runtime.SubmitTileLoad(

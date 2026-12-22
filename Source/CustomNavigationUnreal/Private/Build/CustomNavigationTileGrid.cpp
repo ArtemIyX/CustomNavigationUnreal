@@ -25,7 +25,7 @@ FCustomNavTileGrid FCustomNavTileGrid::Make(
 	Grid.CellSize = static_cast<double>(Settings.CellSize);
 	Grid.TileWorldSize = static_cast<double>(Settings.TileSizeCells) * Grid.CellSize;
 	Grid.RegionClipBounds = FCustomNavSnapshotClipper::ComputeClipBounds(InRegionBounds, Settings);
-	Grid.ClipMargin = Grid.RegionClipBounds.Max.X - InRegionBounds.Max.X;
+	Grid.ClipMargin = FCustomNavSnapshotClipper::GetHorizontalClipMargin(Settings);
 	// Same erosion radius in cells as the Recast builder.
 	Grid.BorderCells = FMath::CeilToInt(Settings.AgentRadius / Settings.CellSize) + BorderPaddingCells;
 
@@ -38,7 +38,8 @@ FCustomNavTileGrid FCustomNavTileGrid::Make(
 	}
 	Grid.TilesX = CountX;
 	Grid.TilesY = CountY;
-	if (!Grid.ValidateCapacity(Settings, Diagnostics))
+	if (!Grid.ValidateCapacity(Settings, Diagnostics) || !Grid.ValidateAxisPrecision(0, Diagnostics)
+		|| !Grid.ValidateAxisPrecision(1, Diagnostics))
 	{
 		return FCustomNavTileGrid();
 	}
@@ -158,12 +159,97 @@ FIntPoint FCustomNavTileGrid::GetTileCoord(const int32 Index) const
 	return FIntPoint(Index % TilesX, Index / TilesX);
 }
 
+FIntPoint FCustomNavTileGrid::FindTileAt(const FVector& Point) const
+{
+	if (!IsValid() || Point.ContainsNaN())
+	{
+		return FIntPoint(INDEX_NONE, INDEX_NONE);
+	}
+	// Same as mapping the point and the region minimum to Recast space first: both subtract the shared region centre,
+	// which cancels out.
+	return FIntPoint(FindAxisTile(Point.X, 0), FindAxisTile(Point.Y, 1));
+}
+
+double FCustomNavTileGrid::GetCoreEdge(const int32 Axis, const int32 Index) const
+{
+	const int32 Count = Axis == 0 ? TilesX : TilesY;
+	return Index == Count ? RegionBounds.Max[Axis] : RegionBounds.Min[Axis] + Index * TileWorldSize;
+}
+
+bool FCustomNavTileGrid::IsAlignedDistance(const double Distance, const double Expected) const
+{
+	// Keep the measured distance separate from subtracting the expected one under fast floating-point optimization.
+	const volatile double Measured = Distance;
+	const double Error = FMath::Abs(Measured - Expected);
+	return Error <= MaxWorldAlignmentError && Error / CellSize <= AlignmentToleranceCells;
+}
+
+bool FCustomNavTileGrid::ValidateAxisPrecision(const int32 Axis, FCustomNavDiagnostics& Diagnostics) const
+{
+	const int32 Count = Axis == 0 ? TilesX : TilesY;
+	const double Min = RegionBounds.Min[Axis];
+	const double Padding = BorderCells * CellSize;
+	// Recast strips a fixed number of cells from the padded raster. A representable edge alone is insufficient.
+	for (int32 Index = 0; Index <= Count; ++Index)
+	{
+		// Observe the rounded world-space values even when the compiler reassociates floating-point arithmetic.
+		const volatile double RoundedEdge = GetCoreEdge(Axis, Index);
+		const double Edge = RoundedEdge;
+		// CountTiles already checks the outer maximum, which has no neighbouring seam.
+		if (Index < Count && !IsAlignedDistance(Edge - Min, Index * TileWorldSize))
+		{
+			Diagnostics.Error(ECustomNavDiagnosticCode::InvalidTileGrid, StageName,
+				TEXT("Tile core edges cannot preserve cell alignment in world coordinates"));
+			return false;
+		}
+		const volatile double RasterMin = Edge - Padding;
+		const volatile double RasterMax = Edge + Padding;
+		if ((Index < Count && !IsAlignedDistance(Edge - RasterMin, Padding))
+			|| (Index > 0 && !IsAlignedDistance(RasterMax - Edge, Padding)))
+		{
+			Diagnostics.Error(ECustomNavDiagnosticCode::InvalidTileGrid, StageName,
+				TEXT("Tile raster padding cannot preserve cell alignment in world coordinates"));
+			return false;
+		}
+	}
+	if (!IsAlignedDistance(Min - RegionClipBounds.Min[Axis], ClipMargin)
+		|| !IsAlignedDistance(RegionClipBounds.Max[Axis] - RegionBounds.Max[Axis], ClipMargin))
+	{
+		Diagnostics.Error(ECustomNavDiagnosticCode::InvalidTileGrid, StageName,
+			TEXT("Region clip padding cannot preserve cell alignment in world coordinates"));
+		return false;
+	}
+	return true;
+}
+
+int32 FCustomNavTileGrid::FindAxisTile(const double Value, const int32 Axis) const
+{
+	if (Value < RegionBounds.Min[Axis] || Value >= RegionBounds.Max[Axis])
+	{
+		return INDEX_NONE;
+	}
+	int32 First = 0;
+	int32 Last = Axis == 0 ? TilesX : TilesY;
+	while (First + 1 < Last)
+	{
+		const int32 Middle = First + (Last - First) / 2;
+		if (Value < GetCoreEdge(Axis, Middle))
+		{
+			Last = Middle;
+		}
+		else
+		{
+			First = Middle;
+		}
+	}
+	return First;
+}
+
 FBox FCustomNavTileGrid::GetCoreBounds(const FIntPoint& Coord) const
 {
 	check(Contains(Coord));
-	const FVector Min(
-		RegionBounds.Min.X + Coord.X * TileWorldSize, RegionBounds.Min.Y + Coord.Y * TileWorldSize, RegionBounds.Min.Z);
-	const FVector Max(Min.X + TileWorldSize, Min.Y + TileWorldSize, RegionBounds.Max.Z);
+	const FVector Min(GetCoreEdge(0, Coord.X), GetCoreEdge(1, Coord.Y), RegionBounds.Min.Z);
+	const FVector Max(GetCoreEdge(0, Coord.X + 1), GetCoreEdge(1, Coord.Y + 1), RegionBounds.Max.Z);
 	return FBox(Min, Max);
 }
 

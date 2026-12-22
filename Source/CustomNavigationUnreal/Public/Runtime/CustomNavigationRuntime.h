@@ -22,6 +22,8 @@
 #include "Data/Struct/CustomNavigationTileResidencyRequest.h"
 #include "Data/Struct/CustomNavigationTileCompletion.h"
 #include "Data/Struct/CustomNavigationTileLoadRequest.h"
+#include "Data/Struct/CustomNavigationTileResolveRequest.h"
+#include "Data/Struct/CustomNavigationTileResolveResult.h"
 #include "Data/Struct/CustomNavigationTileUnloadRequest.h"
 #include "Data/Struct/CustomNavigationTileUpdateRequest.h"
 #include "HAL/CriticalSection.h"
@@ -98,8 +100,9 @@ public:
 	 * A duplicate (the tile is loaded with the same InputRevision) is accepted with the tile's generation and bakes
 	 * nothing: it completes at once while the region is published, otherwise with the next publication, which carries the
 	 * tile too, or with the failure of that build. After a failed build a duplicate starts the build again, which bakes the
-	 * failed tiles once more. A load of a loaded tile with another InputRevision is InvalidInput. A region that is unknown
-	 * in the key's frame is UnknownRegion; a region that is not streaming or a tile outside the grid is InvalidInput.
+	 * failed tiles once more. A load of a loaded tile with another InputRevision is InvalidInput. A missing region or a
+	 * key with another frame or grid revision is UnknownRegion. A non-streaming region or an out-of-grid coordinate is
+	 * InvalidInput.
 	 *
 	 * Tile requests share MaxBuildRequests and MaxGeometryBytes with region submissions. The retained mesh limit also
 	 * applies to loads and updates. A tile keeps its geometry for as long as it is loaded, and the caller may drop its
@@ -184,6 +187,16 @@ public:
 
 	/** The published mesh of a region, or nullptr while it has no current one. */
 	[[nodiscard]] FCustomNavRegionMeshPtr GetCurrentMesh(const FCustomNavRegionKey& Key) const;
+	/**
+	 * Finds the tile of a region that owns a point, loaded or not, in any region mode. Tiles own their minimum edges and
+	 * not their maximum ones, and a point outside the grid is refused rather than moved to the nearest tile.
+	 *
+	 * The key stays bound to the region's coordinate frame and grid identity, including across runtime instances. Every
+	 * accepted SubmitRegion invalidates the region's previous tile keys, even when the frame number is reused. An optional
+	 * ExpectedGridRevision restricts lookup to the known grid; a mismatch is UnknownRegion. Without it, lookup uses the
+	 * current grid in the requested frame.
+	 */
+	[[nodiscard]] FCustomNavTileResolveResult ResolveTile(const FCustomNavTileResolveRequest& Request) const;
 	[[nodiscard]] FCustomNavRuntimeStats GetStats() const;
 #if WITH_DEV_AUTOMATION_TESTS
 	[[nodiscard]] bool IsPathFinishedForTesting(const FCustomNavRequestHandle& Handle) const;

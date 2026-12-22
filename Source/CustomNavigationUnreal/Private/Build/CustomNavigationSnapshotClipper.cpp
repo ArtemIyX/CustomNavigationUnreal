@@ -46,8 +46,13 @@ FCustomNavSnapshotClipper::FCustomNavSnapshotClipper(const FBox& InClipBounds, c
 FBox FCustomNavSnapshotClipper::ComputeClipBounds(const FBox& RegionBounds, const FCustomNavBuildSettings& Settings)
 {
 	using namespace CustomNavigationClipperPrivate;
-	const double HorizontalMargin = ClipMarginCells * Settings.CellSize;
+	const double HorizontalMargin = GetHorizontalClipMargin(Settings);
 	return RegionBounds.ExpandBy(FVector(HorizontalMargin, HorizontalMargin, ClipMarginCells * Settings.CellHeight));
+}
+
+double FCustomNavSnapshotClipper::GetHorizontalClipMargin(const FCustomNavBuildSettings& Settings)
+{
+	return CustomNavigationClipperPrivate::ClipMarginCells * Settings.CellSize;
 }
 
 bool FCustomNavSnapshotClipper::ToSnapshotVolume(const FCustomNavSolidVolume& Volume, FCustomNavSnapshotVolume& Out,

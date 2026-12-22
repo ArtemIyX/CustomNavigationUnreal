@@ -24,6 +24,7 @@ public:
 
 	/** The region plus the slack the build keeps; geometry entirely outside it never reaches the navmesh. */
 	[[nodiscard]] static FBox ComputeClipBounds(const FBox& RegionBounds, const FCustomNavBuildSettings& Settings);
+	[[nodiscard]] static double GetHorizontalClipMargin(const FCustomNavBuildSettings& Settings);
 
 	/** Converts a solid to Recast space. Returns false if nothing is near the region or conversion was cancelled. */
 	[[nodiscard]] bool ToSnapshotVolume(const FCustomNavSolidVolume& Volume, FCustomNavSnapshotVolume& Out,

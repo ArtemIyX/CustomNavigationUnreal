@@ -57,6 +57,12 @@ public:
 	/** Row-major index (Y, then X): the stable order of tiles in builds, assembly and output. */
 	[[nodiscard]] int32 GetTileIndex(const FIntPoint& Coord) const;
 	[[nodiscard]] FIntPoint GetTileCoord(int32 Index) const;
+	/**
+	 * Tile whose core owns the point, from its X and Y alone. Cores are half-open: a seam belongs to the tile on its
+	 * positive side and the outer maximum edges to no tile. A component outside the grid is INDEX_NONE and never clamped,
+	 * so Contains tells whether a tile was found; both are INDEX_NONE for a point that is not finite.
+	 */
+	[[nodiscard]] FIntPoint FindTileAt(const FVector& Point) const;
 	[[nodiscard]] FBox GetCoreBounds(const FIntPoint& Coord) const;
 	[[nodiscard]] FBox GetInputBounds(const FIntPoint& Coord) const;
 	/**
@@ -90,6 +96,8 @@ private:
 	 * than 10 salt bits: tile and polygon index share the remaining 22.
 	 */
 	static constexpr int32 PolyRefIndexBits = 22;
+	/** World-space rounding budget [cm], leaving room for float conversion under Detour's 0.01 cm seam tolerance. */
+	static constexpr double MaxWorldAlignmentError = 0.001;
 
 	[[nodiscard]] static bool ValidateTileSize(
 		const FCustomNavBuildSettings& Settings, FCustomNavDiagnostics& Diagnostics);
@@ -97,6 +105,12 @@ private:
 	/** Whole tiles along one axis, or 0 (with an error) when the size is not a whole number of tiles. */
 	[[nodiscard]] int32 CountTiles(double Size, const TCHAR* AxisName, FCustomNavDiagnostics& Diagnostics) const;
 	[[nodiscard]] bool ValidateCapacity(const FCustomNavBuildSettings& Settings, FCustomNavDiagnostics& Diagnostics);
+	/** Shared edge of adjacent cores, including the region's outer maximum. */
+	[[nodiscard]] double GetCoreEdge(int32 Axis, int32 Index) const;
+	[[nodiscard]] bool ValidateAxisPrecision(int32 Axis, FCustomNavDiagnostics& Diagnostics) const;
+	[[nodiscard]] bool IsAlignedDistance(double Distance, double Expected) const;
+	/** Tile index of Value on that axis, or INDEX_NONE outside the grid. */
+	[[nodiscard]] int32 FindAxisTile(double Value, int32 Axis) const;
 	/** Finds the first tile whose clipped max reaches a lower bound, or whose clipped min exceeds an upper bound. */
 	[[nodiscard]] int32 FindClippedAxisLimit(double Bound, int32 Axis, bool bIsUpperBound) const;
 	[[nodiscard]] static FBox ExpandHorizontally(const FBox& Box, double Distance);

@@ -17,7 +17,7 @@ enum class ECustomNavSubmitStatus : uint8
 	QueueFull,
 	/** The request is malformed, or it alone exceeds a limit, so it would be refused even by an idle runtime. */
 	InvalidInput,
-	/** The update's captured region was replaced, or the key and frame of an update or tile request name no region. */
+	/** The region was replaced, or the request's region key, frame or tile grid revision is unknown. */
 	UnknownRegion,
 	/** The runtime is shut down. */
 	ShutDown,

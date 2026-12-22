@@ -20,16 +20,17 @@ bool FCustomNavRuntimeTileInvalidLifecycleTest::RunTest(const FString& Parameter
 	const FCustomNavRegionKey Key(TEXT("TileInvalidLifecycle"));
 	const FCustomNavRegionKey FullKey(TEXT("FullRegion"));
 	const FCustomNavRuntimeTileScene::FGeometry Floor = FCustomNavRuntimeTestScene::MakeFloor(Center);
-	const FCustomNavTileKey Loaded = FCustomNavRuntimeTileScene::MakeKey(Key, FIntPoint(0, 0));
-	const FCustomNavTileKey Unloaded = FCustomNavRuntimeTileScene::MakeKey(Key, FIntPoint(1, 1));
-	const FCustomNavTileLoadRequest Load =
-		FCustomNavRuntimeTileScene::MakeLoad(Loaded, FCustomNavRuntimeTileScene::FirstInput, Floor);
 	FCustomNavRuntimeTestEnv Env(*this);
 	if (!Env.Init() || !Env.SetUpStreaming(FCustomNavRuntimeTileScene::MakeStreamingRegion(Key, Center)))
 	{
 		return false;
 	}
 	FCustomNavRuntime& Runtime = Env.GetRuntime();
+	const FCustomNavRegionBuildRequest Streaming = FCustomNavRuntimeTileScene::MakeStreamingRegion(Key, Center);
+	const FCustomNavTileKey Loaded = FCustomNavRuntimeTileScene::MakeKey(Runtime, Streaming, FIntPoint(0, 0));
+	const FCustomNavTileKey Unloaded = FCustomNavRuntimeTileScene::MakeKey(Runtime, Streaming, FIntPoint(1, 1));
+	const FCustomNavTileLoadRequest Load =
+		FCustomNavRuntimeTileScene::MakeLoad(Loaded, FCustomNavRuntimeTileScene::FirstInput, Floor);
 	const uint64 Generation = Env.LoadTile(Load);
 	const FCustomNavRegionMeshPtr Mesh = Runtime.GetCurrentMesh(Key);
 	const FCustomNavRegionMeshPtr FullMesh =
@@ -90,7 +91,8 @@ bool FCustomNavRuntimeTileInvalidLifecycleTest::RunTest(const FString& Parameter
 		TEXT("Load with a null chunk"), Runtime.SubmitTileLoad(NullChunk), ECustomNavSubmitStatus::InvalidInput);
 
 	FCustomNavTileLoadRequest FullTile = Load;
-	FullTile.Key.Region = FullKey;
+	FullTile.Key = FCustomNavRuntimeTileScene::MakeKey(
+		Runtime, FCustomNavRuntimeTestScene::MakeFloorRegion(FullKey, FullCenter), Loaded.Coord);
 	const FCustomNavSubmitResult FullResult = Runtime.SubmitTileLoad(FullTile);
 	Env.TestRefused(TEXT("Tile load of a full region"), FullResult, ECustomNavSubmitStatus::InvalidInput);
 	TestTrue(TEXT("Tile load of a full region: says why"),
@@ -123,16 +125,21 @@ bool FCustomNavRuntimeTileWithdrawTest::RunTest(const FString& Parameters)
 	const FCustomNavRegionKey Key(TEXT("TileWithdraw"));
 	const FCustomNavRegionBuildRequest Streaming = FCustomNavRuntimeTileScene::MakeStreamingRegion(Key, Center);
 	const FCustomNavRuntimeTileScene::FGeometry Floor = FCustomNavRuntimeTestScene::MakeFloor(Center);
-	const FCustomNavTileLoadRequest First = FCustomNavRuntimeTileScene::MakeLoad(
-		FCustomNavRuntimeTileScene::MakeKey(Key, FIntPoint(0, 0)), FCustomNavRuntimeTileScene::FirstInput, Floor);
-	FCustomNavTileLoadRequest Second = First;
-	Second.Key.Coord = FIntPoint(1, 0);
 	FCustomNavRuntimeTestEnv Env(*this);
-	if (!Env.Init() || !Env.SetUpStreaming(Streaming) || Env.LoadTile(First) == 0)
+	if (!Env.Init() || !Env.SetUpStreaming(Streaming))
 	{
 		return false;
 	}
 	FCustomNavRuntime& Runtime = Env.GetRuntime();
+	const FCustomNavTileLoadRequest First =
+		FCustomNavRuntimeTileScene::MakeLoad(FCustomNavRuntimeTileScene::MakeKey(Runtime, Streaming, FIntPoint(0, 0)),
+			FCustomNavRuntimeTileScene::FirstInput, Floor);
+	FCustomNavTileLoadRequest Second = First;
+	Second.Key.Coord = FIntPoint(1, 0);
+	if (Env.LoadTile(First) == 0)
+	{
+		return false;
+	}
 
 	Env.GetGate().HoldBake(Key, Second.Key.Coord);
 	const FCustomNavRequestHandle Cancelled = Env.TestAccepted(TEXT("Cancelled load"), Runtime.SubmitTileLoad(Second));
@@ -171,6 +178,7 @@ bool FCustomNavRuntimeTileWithdrawTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("The region is replaced"), Env.SetUpStreaming(Streaming));
 	Env.TestTile(
 		TEXT("Replaced load"), Env.WaitForTile(TEXT("Replaced load"), Replaced), ECustomNavBuildStatus::Superseded);
+	Third.Key = FCustomNavRuntimeTileScene::MakeKey(Runtime, Streaming, Third.Key.Coord);
 	const FCustomNavRequestHandle Removed = Env.TestAccepted(TEXT("Removed load"), Runtime.SubmitTileLoad(Third));
 	TestTrue(TEXT("The removed load is held"), Env.GetGate().WaitForHeldBake());
 	TestTrue(TEXT("The region is removed"), Runtime.RemoveRegion(Key));

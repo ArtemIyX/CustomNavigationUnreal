@@ -22,6 +22,8 @@ struct FCustomNavSubmitResult
 	uint64 Revision = 0;
 	/** Generation of the tile an accepted tile request targets; update and unload requests name it. Zero otherwise. */
 	uint64 Generation = 0;
+	/** Grid identity of an accepted SubmitRegion, unique across runtimes in this process. Zero for other submissions. */
+	uint64 GridRevision = 0;
 
 	[[nodiscard]] bool IsAccepted() const { return Status == ECustomNavSubmitStatus::Accepted; }
 };

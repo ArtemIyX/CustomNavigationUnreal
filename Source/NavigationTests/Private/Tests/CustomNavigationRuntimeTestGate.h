@@ -26,6 +26,9 @@ public:
 	/** From now on the builder stops before it bakes this tile. Replaces the tile chosen before. */
 	void HoldBake(const FCustomNavRegionKey& Key, const FIntPoint& Coord);
 	void ReleaseBakes();
+	void HoldPublication();
+	void ReleasePublication();
+	[[nodiscard]] bool WaitForHeldPublication();
 	/** From now on the query worker stops before every query. */
 	void HoldQueries();
 	void ReleaseQueries();
@@ -62,6 +65,7 @@ public:
 	virtual void OnUpdateGridCaptured() override;
 	virtual void OnResidencyCaptured() override;
 	virtual void OnGeometryPrepared() override;
+	virtual void OnBuildReadyToPublish() override;
 	virtual void OnCollectionBlockFinished() override;
 
 private:
@@ -98,12 +102,15 @@ private:
 	FCustomNavRequestHandle HandleToCancelOnCollect;
 	uint8 bHasUsedGameThread : 1 = 0;
 	uint8 bIsHoldingQueries : 1 = 0;
+	uint8 bIsHoldingPublication : 1 = 0;
 
 	FEventRef BakeReleased{EEventMode::ManualReset};
 	FEventRef QueryReleased{EEventMode::ManualReset};
 	FEventRef BakeHeld{EEventMode::AutoReset};
 	FEventRef QueryHeld{EEventMode::AutoReset};
 	FEventRef QueryShutdownReturned{EEventMode::AutoReset};
+	FEventRef PublicationReleased{EEventMode::ManualReset};
+	FEventRef PublicationHeld{EEventMode::AutoReset};
 };
 
 #endif

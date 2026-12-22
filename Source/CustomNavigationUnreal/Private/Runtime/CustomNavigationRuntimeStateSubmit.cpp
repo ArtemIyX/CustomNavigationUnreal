@@ -68,7 +68,9 @@ FCustomNavSubmitResult FCustomNavRuntimeState::SubmitRegion(const FCustomNavRegi
 	Region.Pending.bIsReset = true;
 	Result.Handle.Id = Request.Mode == ECustomNavRegionMode::Streaming ? StartStreaming(Region, Released)
 																	   : StartBuild(Region, Geometry, Released);
-	Region.GridRevision = Region.Revision;
+	// Region submission handles are unique even across runtime instances.
+	Region.GridRevision = Result.Handle.Id;
+	Result.GridRevision = Region.GridRevision;
 	Result.Revision = Region.Revision;
 	return Result;
 }

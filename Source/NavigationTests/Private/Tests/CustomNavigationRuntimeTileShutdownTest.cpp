@@ -23,17 +23,18 @@ bool FCustomNavRuntimeTileStopRaceTest::RunTest(const FString& Parameters)
 	}
 	const FVector Center(0.0, 0.0, 0.0);
 	const FCustomNavRegionKey Key(TEXT("TileStopRace"));
-	const FCustomNavTileLoadRequest Load =
-		FCustomNavRuntimeTileScene::MakeLoad(FCustomNavRuntimeTileScene::MakeKey(Key, FIntPoint(0, 0)),
-			FCustomNavRuntimeTileScene::FirstInput, FCustomNavRuntimeTestScene::MakeFloor(Center));
-	FCustomNavTileLoadRequest Raced = Load;
-	Raced.Key.Coord = FIntPoint(1, 0);
 	FCustomNavRuntimeTestEnv Env(*this);
 	if (!Env.Init() || !Env.SetUpStreaming(FCustomNavRuntimeTileScene::MakeStreamingRegion(Key, Center)))
 	{
 		return FCustomNavRuntimeTestProcess::FinishChild(*this, false);
 	}
 	FCustomNavRuntime& Runtime = Env.GetRuntime();
+	const FCustomNavTileLoadRequest Load = FCustomNavRuntimeTileScene::MakeLoad(
+		FCustomNavRuntimeTileScene::MakeKey(
+			Runtime, FCustomNavRuntimeTileScene::MakeStreamingRegion(Key, Center), FIntPoint(0, 0)),
+		FCustomNavRuntimeTileScene::FirstInput, FCustomNavRuntimeTestScene::MakeFloor(Center));
+	FCustomNavTileLoadRequest Raced = Load;
+	Raced.Key.Coord = FIntPoint(1, 0);
 	Env.GetGate().HoldBake(Key, Load.Key.Coord);
 	const FCustomNavSubmitResult Accepted = Runtime.SubmitTileLoad(Load);
 	const FCustomNavRequestHandle Handle = Env.TestAccepted(TEXT("Accepted load"), Accepted);

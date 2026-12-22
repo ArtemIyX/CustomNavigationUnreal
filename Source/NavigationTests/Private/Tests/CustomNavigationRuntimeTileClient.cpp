@@ -36,7 +36,8 @@ void FCustomNavRuntimeTileClient::LoadAndUnload(const FCustomNavRuntimeTestEnv& 
 	TArray<FCustomNavRequestHandle> Loads;
 	for (const FIntPoint& Coord : FCustomNavRuntimeTileScene::GetCoords())
 	{
-		Loads.Add(SubmitLoad(Runtime, FCustomNavRuntimeTileScene::MakeKey(Key, Coord)));
+		Loads.Add(SubmitLoad(Runtime, FCustomNavRuntimeTileScene::MakeKey(Runtime,
+										  FCustomNavRuntimeTileScene::MakeStreamingRegion(Key, Center), Coord)));
 	}
 	Report.NumSubmitted = Loads.Num();
 	Report.Loads = Env.WaitForTiles(TEXT("Loads"), Loads);
