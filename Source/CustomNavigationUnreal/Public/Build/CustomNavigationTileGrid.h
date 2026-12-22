@@ -96,6 +96,8 @@ private:
 	 * than 10 salt bits: tile and polygon index share the remaining 22.
 	 */
 	static constexpr int32 PolyRefIndexBits = 22;
+	/** World-space rounding budget [cm], leaving room for float conversion under Detour's 0.01 cm seam tolerance. */
+	static constexpr double MaxWorldAlignmentError = 0.001;
 
 	[[nodiscard]] static bool ValidateTileSize(
 		const FCustomNavBuildSettings& Settings, FCustomNavDiagnostics& Diagnostics);
@@ -105,7 +107,8 @@ private:
 	[[nodiscard]] bool ValidateCapacity(const FCustomNavBuildSettings& Settings, FCustomNavDiagnostics& Diagnostics);
 	/** Shared edge of adjacent cores, including the region's outer maximum. */
 	[[nodiscard]] double GetCoreEdge(int32 Axis, int32 Index) const;
-	[[nodiscard]] bool HasDistinctCoreEdges(int32 Axis, FCustomNavDiagnostics& Diagnostics) const;
+	[[nodiscard]] bool ValidateAxisPrecision(int32 Axis, FCustomNavDiagnostics& Diagnostics) const;
+	[[nodiscard]] bool IsAlignedDistance(double Distance, double Expected) const;
 	/** Tile index of Value on that axis, or INDEX_NONE outside the grid. */
 	[[nodiscard]] int32 FindAxisTile(double Value, int32 Axis) const;
 	/** Finds the first tile whose clipped max reaches a lower bound, or whose clipped min exceeds an upper bound. */

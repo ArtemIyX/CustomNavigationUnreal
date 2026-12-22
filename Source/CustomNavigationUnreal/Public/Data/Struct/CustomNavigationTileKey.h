@@ -13,7 +13,7 @@ struct FCustomNavTileKey
 	uint64 CoordinateFrame = 0;
 	/** Tile coordinate in the region grid; (0, 0) is the tile at the region's minimum X and Y. */
 	FIntPoint Coord = FIntPoint::ZeroValue;
-	/** Grid identity within the runtime, from ResolveTile or the accepted region submission's Revision. */
+	/** Grid identity unique across runtimes in the process, from ResolveTile or the accepted SubmitRegion's GridRevision. */
 	uint64 GridRevision = 0;
 
 	bool operator==(const FCustomNavTileKey& Other) const

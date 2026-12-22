@@ -54,7 +54,8 @@ FCustomNavTileResolveResult FCustomNavRuntimeState::ResolveTile(const FCustomNav
 	}
 	const FScopeLock ScopeLock(&Lock);
 	const FCustomNavRuntimeRegion* const Region = Regions.Find(Request.Region);
-	if (Region == nullptr || Region->CoordinateFrame != Request.CoordinateFrame)
+	if (Region == nullptr || Region->CoordinateFrame != Request.CoordinateFrame
+		|| (Request.ExpectedGridRevision.IsSet() && Region->GridRevision != Request.ExpectedGridRevision.GetValue()))
 	{
 		Result.Status = ECustomNavTileResolveStatus::UnknownRegion;
 		return Result;

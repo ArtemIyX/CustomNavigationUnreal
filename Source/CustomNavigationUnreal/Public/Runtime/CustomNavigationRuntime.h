@@ -191,8 +191,10 @@ public:
 	 * Finds the tile of a region that owns a point, loaded or not, in any region mode. Tiles own their minimum edges and
 	 * not their maximum ones, and a point outside the grid is refused rather than moved to the nearest tile.
 	 *
-	 * The key stays bound to the region's coordinate frame and grid revision. Every accepted region submission invalidates
-	 * its previous tile keys, even when the frame number is reused. Resolve new keys for the replacement grid.
+	 * The key stays bound to the region's coordinate frame and grid identity, including across runtime instances. Every
+	 * accepted SubmitRegion invalidates the region's previous tile keys, even when the frame number is reused. An optional
+	 * ExpectedGridRevision restricts lookup to the known grid; a mismatch is UnknownRegion. Without it, lookup uses the
+	 * current grid in the requested frame.
 	 */
 	[[nodiscard]] FCustomNavTileResolveResult ResolveTile(const FCustomNavTileResolveRequest& Request) const;
 	[[nodiscard]] FCustomNavRuntimeStats GetStats() const;

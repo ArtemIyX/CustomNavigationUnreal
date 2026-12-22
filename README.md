@@ -347,10 +347,15 @@ FCustomNavRegionBuildRequest Streamed = Region;
 Streamed.Mode = ECustomNavRegionMode::Streaming;
 Streamed.Geometry.Reset();
 const FCustomNavSubmitResult Setup = Runtime->SubmitRegion(Streamed);
+if (!Setup.IsAccepted())
+{
+	return;
+}
 
 FCustomNavTileResolveRequest Where;
 Where.Region = Streamed.Region.Key;
 Where.CoordinateFrame = Streamed.CoordinateFrame;
+Where.ExpectedGridRevision = Setup.GridRevision; // input belongs to this accepted grid
 Where.Point = AgentLocation;
 const FCustomNavTileResolveResult Tile = Runtime->ResolveTile(Where);
 if (!Tile.IsResolved())
@@ -363,6 +368,10 @@ Load.Key = Tile.Key;
 Load.InputRevision = 1;                          // the caller's version of the tile's input
 Load.Geometry = {Floor};                         // everything the tile's padded input bounds reach
 const FCustomNavSubmitResult Loaded = Runtime->SubmitTileLoad(Load);
+if (!Loaded.IsAccepted())
+{
+	return;
+}
 // Loaded.Generation names this load of the tile; updates and unloads must repeat it.
 
 TArray<FCustomNavRequestHandle> PendingTiles = {Loaded.Handle};
@@ -385,16 +394,17 @@ const FCustomNavSubmitResult Unloaded = Runtime->SubmitTileUnload(Unload);
 
 #### Tile keys
 
-`FCustomNavTileKey` names a tile by region, `CoordinateFrame`, grid coordinate and `GridRevision`; all four are compared and hashed. The grid revision is the accepted region submission's `Revision`, distinct from the mesh publication revision and tile load generation. Callers constructing keys directly must supply the grid revision from that submission. `ResolveTile` finds the key of the tile that owns a world point, in any region mode and whether or not the tile is loaded. Nominal grid coordinates follow this calculation:
+`FCustomNavTileKey` names a tile by region, `CoordinateFrame`, grid coordinate and `GridRevision`; all four are compared and hashed. The grid identity is the accepted `SubmitRegion` result's `GridRevision`, unique across runtimes in the process. It is separate from the mesh publication `Revision` and tile load `Generation`. Callers constructing keys directly must supply that grid identity. `ResolveTile` finds the key of the tile that owns a world point, in any region mode and whether or not the tile is loaded. Nominal grid coordinates follow this calculation:
 
 ```
 Coord = floor((Point.XY - WorldBounds.Min.XY) / TileWidth)      // TileWidth = TileSizeCells * CellSize, double precision
 ```
 
-- **Half-open tiles.** Lookup compares shared double-precision core edges directly. A seam belongs to the tile on the positive side and the submitted region maximum is excluded, including grids within the permitted alignment tolerance. Grids whose core edges collapse at world-coordinate precision are refused.
-- **No clamping.** A point outside the grid is `OutsideGrid`, one that is not finite `InvalidPoint`, and a missing region or another frame `UnknownRegion`. The key of such a result is refused by the tile requests.
+- **Half-open tiles.** Lookup compares shared double-precision core edges directly. A seam belongs to the tile on the positive side and the submitted region maximum is excluded, including grids within the permitted alignment tolerance. Grids whose core edges or raster and clip padding cannot preserve cell alignment and the world-space seam precision budget at world-coordinate precision are refused.
+- **No clamping.** A point outside the grid is `OutsideGrid`, one that is not finite `InvalidPoint`, and a missing region, another frame or a mismatched `ExpectedGridRevision` is `UnknownRegion`. The key of such a result is refused by the tile requests.
+- **Grid-specific lookup.** Set `ExpectedGridRevision` when the point or geometry belongs to a known grid, such as a prior accepted region submission. Lookup checks that identity under the same lock as resolution. Leaving it unset resolves against the current grid in the requested frame.
 - **Storeys share a key.** The height of the point selects nothing. All walkable surfaces over a tile are baked into one Detour tile at layer 0, and are loaded and unloaded together. Tell them apart with a [projection](#spatial-queries). Polygon references belong to one published mesh, not to the key.
-- **Replaced grids.** Each accepted region submission establishes a new `GridRevision`, even when `CoordinateFrame` is reused. Old keys return `UnknownRegion` and accepted outstanding work ends as `Superseded`. Removing and recreating a region also invalidates its old keys. Keys remain usable across tile loads, updates and unloads within the same grid.
+- **Replaced grids.** Each accepted region submission establishes a new `GridRevision`, even when `CoordinateFrame` is reused. Old keys return `UnknownRegion` and accepted outstanding work ends as `Superseded`. Removing and recreating a region or restarting the runtime in the same process also invalidates its old keys. Keys remain usable across tile loads, updates and unloads within the same grid.
 
 ### Spatial queries
 
@@ -937,6 +947,9 @@ Close the editor, build the editor target, then run:
 | `CustomNavigation.Tiles.PointCorePartition` | Adjacent core edges agree exactly and the representable points below, on and above each seam resolve to the owning tile |
 | `CustomNavigation.Tiles.PointAlignedTolerance` | Both signs of accepted region-size misalignment use the submitted half-open outer maximum |
 | `CustomNavigation.Tiles.CollapsedCore` | A translated grid with indistinguishable adjacent double-precision edges is refused |
+| `CustomNavigation.Tiles.DistinctCorePrecision` | Both axes reject distinct but misaligned core, raster or clip padding at extreme translations; a representable translated grid still resolves seams |
+| `CustomNavigation.Runtime.TileRuntimeReplacement` | A shutdown and new runtime can repeat local revisions and generations; old load, update and unload keys cannot address the new runtime's grid |
+| `CustomNavigation.Runtime.TileExpectedGrid` | A delayed point lookup against a captured grid refuses a same-frame replacement; fresh and latest lookups remain usable through publication |
 | `CustomNavigation.Runtime.TileFailedBuild` | A load with a malformed chunk fails with `TileBuildFailed` and publishes nothing; a duplicate bakes the failed tile again and fails too; an update with good input publishes the tile |
 | `CustomNavigation.Runtime.TileLimits` | Tile loads and no-op unloads over `MaxBuildRequests` are `QueueFull` and hold no geometry, a load that can never fit is `InvalidInput` with `SubmissionTooLarge`, and the build and tile collectors drop each other's handles without taking their results |
 | `CustomNavigation.Runtime.Projection.StackedFloors` | A deck over the floor: a box around either one finds it, and a box tall enough for both finds the nearer one, always inside the box |

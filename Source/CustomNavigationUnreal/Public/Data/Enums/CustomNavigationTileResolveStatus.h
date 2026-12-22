@@ -15,7 +15,7 @@ enum class ECustomNavTileResolveStatus : uint8
 	Resolved,
 	/** The point has a component that is not finite. */
 	InvalidPoint,
-	/** The runtime has no such region, or has it in another coordinate frame. */
+	/** The region is missing, in another coordinate frame, or has a different expected grid identity. */
 	UnknownRegion,
 	/** The point is outside the region's grid. The outer maximum edges belong to no tile. */
 	OutsideGrid

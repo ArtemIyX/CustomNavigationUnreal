@@ -13,4 +13,6 @@ struct FCustomNavTileResolveRequest
 	uint64 CoordinateFrame = 0;
 	/** World location in that frame. Its height selects nothing: all storeys over one tile share its key. */
 	FVector Point = FVector::ZeroVector;
+	/** If set, resolve only against this grid identity from SubmitRegion or an earlier ResolveTile. */
+	TOptional<uint64> ExpectedGridRevision;
 };

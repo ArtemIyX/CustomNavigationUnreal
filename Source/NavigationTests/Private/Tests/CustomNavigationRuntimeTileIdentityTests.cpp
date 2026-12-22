@@ -43,7 +43,7 @@ bool FCustomNavRuntimeResolveTileTest::RunTest(const FString& Parameters)
 		Expected.Region = Key;
 		Expected.Coord = Coord;
 		Expected.CoordinateFrame = Frame;
-		Expected.GridRevision = Setup.Revision;
+		Expected.GridRevision = Setup.GridRevision;
 		const FCustomNavTileResolveResult Result = Runtime.ResolveTile(Request);
 		TestTrue(FString::Printf(TEXT("%s is resolved"), *Expected.ToString()), Result.IsResolved());
 		TestTrue(FString::Printf(TEXT("%s is the key"), *Expected.ToString()), Result.Key == Expected);
@@ -57,7 +57,7 @@ bool FCustomNavRuntimeResolveTileTest::RunTest(const FString& Parameters)
 		ManualKey, FCustomNavRuntimeTileScene::FirstInput, FCustomNavRuntimeTestScene::MakeFloor(Center));
 	Env.TestRefused(TEXT("A key with no grid identity cannot address the region"), Runtime.SubmitTileLoad(ManualLoad),
 		ECustomNavSubmitStatus::UnknownRegion);
-	ManualLoad.Key.GridRevision = Setup.Revision;
+	ManualLoad.Key.GridRevision = Setup.GridRevision;
 	TestTrue(TEXT("A key constructed from the accepted grid revision is usable"), Env.LoadTile(ManualLoad) != 0);
 
 	FCustomNavTileResolveRequest OtherFrame = Request;

@@ -25,7 +25,7 @@ FCustomNavTileGrid FCustomNavTileGrid::Make(
 	Grid.CellSize = static_cast<double>(Settings.CellSize);
 	Grid.TileWorldSize = static_cast<double>(Settings.TileSizeCells) * Grid.CellSize;
 	Grid.RegionClipBounds = FCustomNavSnapshotClipper::ComputeClipBounds(InRegionBounds, Settings);
-	Grid.ClipMargin = Grid.RegionClipBounds.Max.X - InRegionBounds.Max.X;
+	Grid.ClipMargin = FCustomNavSnapshotClipper::GetHorizontalClipMargin(Settings);
 	// Same erosion radius in cells as the Recast builder.
 	Grid.BorderCells = FMath::CeilToInt(Settings.AgentRadius / Settings.CellSize) + BorderPaddingCells;
 
@@ -38,8 +38,8 @@ FCustomNavTileGrid FCustomNavTileGrid::Make(
 	}
 	Grid.TilesX = CountX;
 	Grid.TilesY = CountY;
-	if (!Grid.ValidateCapacity(Settings, Diagnostics) || !Grid.HasDistinctCoreEdges(0, Diagnostics)
-		|| !Grid.HasDistinctCoreEdges(1, Diagnostics))
+	if (!Grid.ValidateCapacity(Settings, Diagnostics) || !Grid.ValidateAxisPrecision(0, Diagnostics)
+		|| !Grid.ValidateAxisPrecision(1, Diagnostics))
 	{
 		return FCustomNavTileGrid();
 	}
@@ -176,17 +176,48 @@ double FCustomNavTileGrid::GetCoreEdge(const int32 Axis, const int32 Index) cons
 	return Index == Count ? RegionBounds.Max[Axis] : RegionBounds.Min[Axis] + Index * TileWorldSize;
 }
 
-bool FCustomNavTileGrid::HasDistinctCoreEdges(const int32 Axis, FCustomNavDiagnostics& Diagnostics) const
+bool FCustomNavTileGrid::IsAlignedDistance(const double Distance, const double Expected) const
+{
+	// Keep the measured distance separate from subtracting the expected one under fast floating-point optimization.
+	const volatile double Measured = Distance;
+	const double Error = FMath::Abs(Measured - Expected);
+	return Error <= MaxWorldAlignmentError && Error / CellSize <= AlignmentToleranceCells;
+}
+
+bool FCustomNavTileGrid::ValidateAxisPrecision(const int32 Axis, FCustomNavDiagnostics& Diagnostics) const
 {
 	const int32 Count = Axis == 0 ? TilesX : TilesY;
-	for (int32 Index = 0; Index < Count; ++Index)
+	const double Min = RegionBounds.Min[Axis];
+	const double Padding = BorderCells * CellSize;
+	// Recast strips a fixed number of cells from the padded raster. A representable edge alone is insufficient.
+	for (int32 Index = 0; Index <= Count; ++Index)
 	{
-		if (GetCoreEdge(Axis, Index) >= GetCoreEdge(Axis, Index + 1))
+		// Observe the rounded world-space values even when the compiler reassociates floating-point arithmetic.
+		const volatile double RoundedEdge = GetCoreEdge(Axis, Index);
+		const double Edge = RoundedEdge;
+		// CountTiles already checks the outer maximum, which has no neighbouring seam.
+		if (Index < Count && !IsAlignedDistance(Edge - Min, Index * TileWorldSize))
 		{
 			Diagnostics.Error(ECustomNavDiagnosticCode::InvalidTileGrid, StageName,
-				TEXT("Tile core edges must be distinct in world coordinates"));
+				TEXT("Tile core edges cannot preserve cell alignment in world coordinates"));
 			return false;
 		}
+		const volatile double RasterMin = Edge - Padding;
+		const volatile double RasterMax = Edge + Padding;
+		if ((Index < Count && !IsAlignedDistance(Edge - RasterMin, Padding))
+			|| (Index > 0 && !IsAlignedDistance(RasterMax - Edge, Padding)))
+		{
+			Diagnostics.Error(ECustomNavDiagnosticCode::InvalidTileGrid, StageName,
+				TEXT("Tile raster padding cannot preserve cell alignment in world coordinates"));
+			return false;
+		}
+	}
+	if (!IsAlignedDistance(Min - RegionClipBounds.Min[Axis], ClipMargin)
+		|| !IsAlignedDistance(RegionClipBounds.Max[Axis] - RegionBounds.Max[Axis], ClipMargin))
+	{
+		Diagnostics.Error(ECustomNavDiagnosticCode::InvalidTileGrid, StageName,
+			TEXT("Region clip padding cannot preserve cell alignment in world coordinates"));
+		return false;
 	}
 	return true;
 }
