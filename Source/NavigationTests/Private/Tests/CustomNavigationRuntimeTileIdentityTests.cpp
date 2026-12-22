@@ -24,23 +24,41 @@ bool FCustomNavRuntimeResolveTileTest::RunTest(const FString& Parameters)
 	FCustomNavRegionBuildRequest Region = FCustomNavRuntimeTileScene::MakeStreamingRegion(Key, Center);
 	Region.CoordinateFrame = Frame;
 	FCustomNavRuntimeTestEnv Env(*this);
-	if (!Env.Init() || !Env.SetUpStreaming(Region))
+	if (!Env.Init())
 	{
 		return false;
 	}
 	FCustomNavRuntime& Runtime = Env.GetRuntime();
+	const FCustomNavSubmitResult Setup = Runtime.SubmitRegion(Region);
+	Env.TestBuild(TEXT("Streaming setup"),
+		Env.WaitForBuild(TEXT("Streaming setup"), Env.TestAccepted(TEXT("Streaming setup"), Setup)),
+		ECustomNavBuildStatus::NoGeometry, true);
 	FCustomNavTileResolveRequest Request;
 	Request.Region = Key;
 	Request.CoordinateFrame = Frame;
 	for (const FIntPoint& Coord : FCustomNavRuntimeTileScene::GetCoords())
 	{
 		Request.Point = FCustomNavTileTestEnv::GetTileCenter(Center, Coord);
-		FCustomNavTileKey Expected = FCustomNavRuntimeTileScene::MakeKey(Key, Coord);
+		FCustomNavTileKey Expected;
+		Expected.Region = Key;
+		Expected.Coord = Coord;
 		Expected.CoordinateFrame = Frame;
+		Expected.GridRevision = Setup.Revision;
 		const FCustomNavTileResolveResult Result = Runtime.ResolveTile(Request);
 		TestTrue(FString::Printf(TEXT("%s is resolved"), *Expected.ToString()), Result.IsResolved());
 		TestTrue(FString::Printf(TEXT("%s is the key"), *Expected.ToString()), Result.Key == Expected);
 	}
+
+	FCustomNavTileKey ManualKey;
+	ManualKey.Region = Key;
+	ManualKey.CoordinateFrame = Frame;
+	ManualKey.Coord = FIntPoint(0, 0);
+	FCustomNavTileLoadRequest ManualLoad = FCustomNavRuntimeTileScene::MakeLoad(
+		ManualKey, FCustomNavRuntimeTileScene::FirstInput, FCustomNavRuntimeTestScene::MakeFloor(Center));
+	Env.TestRefused(TEXT("A key with no grid identity cannot address the region"), Runtime.SubmitTileLoad(ManualLoad),
+		ECustomNavSubmitStatus::UnknownRegion);
+	ManualLoad.Key.GridRevision = Setup.Revision;
+	TestTrue(TEXT("A key constructed from the accepted grid revision is usable"), Env.LoadTile(ManualLoad) != 0);
 
 	FCustomNavTileResolveRequest OtherFrame = Request;
 	++OtherFrame.CoordinateFrame;

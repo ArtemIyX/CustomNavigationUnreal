@@ -38,7 +38,8 @@ FCustomNavTileGrid FCustomNavTileGrid::Make(
 	}
 	Grid.TilesX = CountX;
 	Grid.TilesY = CountY;
-	if (!Grid.ValidateCapacity(Settings, Diagnostics))
+	if (!Grid.ValidateCapacity(Settings, Diagnostics) || !Grid.HasDistinctCoreEdges(0, Diagnostics)
+		|| !Grid.HasDistinctCoreEdges(1, Diagnostics))
 	{
 		return FCustomNavTileGrid();
 	}
@@ -166,43 +167,58 @@ FIntPoint FCustomNavTileGrid::FindTileAt(const FVector& Point) const
 	}
 	// Same as mapping the point and the region minimum to Recast space first: both subtract the shared region centre,
 	// which cancels out.
-	return FIntPoint(
-		FindAxisTile(Point.X, RegionBounds.Min.X, TilesX), FindAxisTile(Point.Y, RegionBounds.Min.Y, TilesY));
+	return FIntPoint(FindAxisTile(Point.X, 0), FindAxisTile(Point.Y, 1));
 }
 
-double FCustomNavTileGrid::GetCoreEdge(const double RegionMin, const int32 Index) const
+double FCustomNavTileGrid::GetCoreEdge(const int32 Axis, const int32 Index) const
 {
-	return RegionMin + Index * TileWorldSize;
+	const int32 Count = Axis == 0 ? TilesX : TilesY;
+	return Index == Count ? RegionBounds.Max[Axis] : RegionBounds.Min[Axis] + Index * TileWorldSize;
 }
 
-int32 FCustomNavTileGrid::FindAxisTile(const double Value, const double RegionMin, const int32 NumAxisTiles) const
+bool FCustomNavTileGrid::HasDistinctCoreEdges(const int32 Axis, FCustomNavDiagnostics& Diagnostics) const
 {
-	const double Estimate = FMath::FloorToDouble((Value - RegionMin) / TileWorldSize);
-	// Checked before the cast, which a far point would overflow. One tile of slack leaves the edges to the correction.
-	const bool bIsNearGrid = Estimate >= -1.0 && Estimate <= static_cast<double>(NumAxisTiles);
-	if (!bIsNearGrid)
+	const int32 Count = Axis == 0 ? TilesX : TilesY;
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		if (GetCoreEdge(Axis, Index) >= GetCoreEdge(Axis, Index + 1))
+		{
+			Diagnostics.Error(ECustomNavDiagnosticCode::InvalidTileGrid, StageName,
+				TEXT("Tile core edges must be distinct in world coordinates"));
+			return false;
+		}
+	}
+	return true;
+}
+
+int32 FCustomNavTileGrid::FindAxisTile(const double Value, const int32 Axis) const
+{
+	if (Value < RegionBounds.Min[Axis] || Value >= RegionBounds.Max[Axis])
 	{
 		return INDEX_NONE;
 	}
-	int32 Index = static_cast<int32>(Estimate);
-	// The division can round across a seam. The edges of GetCoreBounds decide, so a point is in the core it is given.
-	if (Value < GetCoreEdge(RegionMin, Index))
+	int32 First = 0;
+	int32 Last = Axis == 0 ? TilesX : TilesY;
+	while (First + 1 < Last)
 	{
-		--Index;
+		const int32 Middle = First + (Last - First) / 2;
+		if (Value < GetCoreEdge(Axis, Middle))
+		{
+			Last = Middle;
+		}
+		else
+		{
+			First = Middle;
+		}
 	}
-	else if (Value >= GetCoreEdge(RegionMin, Index + 1))
-	{
-		++Index;
-	}
-	return Index >= 0 && Index < NumAxisTiles ? Index : INDEX_NONE;
+	return First;
 }
 
 FBox FCustomNavTileGrid::GetCoreBounds(const FIntPoint& Coord) const
 {
 	check(Contains(Coord));
-	const FVector Min(
-		GetCoreEdge(RegionBounds.Min.X, Coord.X), GetCoreEdge(RegionBounds.Min.Y, Coord.Y), RegionBounds.Min.Z);
-	const FVector Max(Min.X + TileWorldSize, Min.Y + TileWorldSize, RegionBounds.Max.Z);
+	const FVector Min(GetCoreEdge(0, Coord.X), GetCoreEdge(1, Coord.Y), RegionBounds.Min.Z);
+	const FVector Max(GetCoreEdge(0, Coord.X + 1), GetCoreEdge(1, Coord.Y + 1), RegionBounds.Max.Z);
 	return FBox(Min, Max);
 }
 

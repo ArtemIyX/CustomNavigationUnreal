@@ -127,4 +127,96 @@ bool FCustomNavTilePointRoundedEdgesTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavTilePointCorePartitionTest, "CustomNavigation.Tiles.PointCorePartition", FCustomNavTileTestEnv::Flags)
+
+bool FCustomNavTilePointCorePartitionTest::RunTest(const FString& Parameters)
+{
+	constexpr int32 LongAxisTiles = 32;
+	constexpr float CellSize = 33.3f;
+	constexpr double Lowest = std::numeric_limits<double>::lowest();
+	constexpr double Highest = std::numeric_limits<double>::max();
+	const FVector Min(1234.567, 1234.567, -100.0);
+	FCustomNavBuildSettings Settings = FCustomNavTileTestEnv::MakeSettings(true);
+	Settings.CellSize = CellSize;
+	const double Width = static_cast<double>(CellSize) * Settings.TileSizeCells;
+	for (int32 Axis = 0; Axis < 2; ++Axis)
+	{
+		FVector Size(Width, Width, 700.0);
+		Size[Axis] = LongAxisTiles * Width;
+		const FBox Region(Min, Min + Size);
+		FCustomNavDiagnostics Diagnostics;
+		const FCustomNavTileGrid Grid = FCustomNavTileGrid::Make(Region, Settings, Diagnostics);
+		if (!TestTrue(TEXT("Translated grid is valid"), Grid.IsValid()))
+		{
+			return false;
+		}
+		for (int32 Index = 1; Index < LongAxisTiles; ++Index)
+		{
+			const FIntPoint Before = Axis == 0 ? FIntPoint(Index - 1, 0) : FIntPoint(0, Index - 1);
+			const FIntPoint After = Axis == 0 ? FIntPoint(Index, 0) : FIntPoint(0, Index);
+			const double Edge = Grid.GetCoreBounds(After).Min[Axis];
+			TestTrue(TEXT("Adjacent core edges agree exactly"), Grid.GetCoreBounds(Before).Max[Axis] == Edge);
+			FVector Point = Min;
+			Point[Axis] = std::nextafter(Edge, Lowest);
+			TestEqual(TEXT("Immediately below seam"), Grid.FindTileAt(Point), Before);
+			Point[Axis] = Edge;
+			TestEqual(TEXT("At seam"), Grid.FindTileAt(Point), After);
+			Point[Axis] = std::nextafter(Edge, Highest);
+			TestEqual(TEXT("Immediately above seam"), Grid.FindTileAt(Point), After);
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCustomNavTilePointAlignedToleranceTest,
+	"CustomNavigation.Tiles.PointAlignedTolerance", FCustomNavTileTestEnv::Flags)
+
+bool FCustomNavTilePointAlignedToleranceTest::RunTest(const FString& Parameters)
+{
+	constexpr double ToleranceOffset = 0.01;
+	constexpr double Lowest = std::numeric_limits<double>::lowest();
+	constexpr double Highest = std::numeric_limits<double>::max();
+	const FCustomNavBuildSettings Settings = FCustomNavTileTestEnv::MakeSettings(true);
+	for (const double Offset : {-ToleranceOffset, ToleranceOffset})
+	{
+		FBox Region = FCustomNavTileTestEnv::MakeRegionBounds(FVector::ZeroVector);
+		Region.Max.X += Offset;
+		Region.Max.Y -= Offset;
+		FCustomNavDiagnostics Diagnostics;
+		const FCustomNavTileGrid Grid = FCustomNavTileGrid::Make(Region, Settings, Diagnostics);
+		if (!TestTrue(TEXT("Grid within alignment tolerance"), Grid.IsValid()))
+		{
+			return false;
+		}
+		const FVector Inner(std::nextafter(Region.Max.X, Lowest), std::nextafter(Region.Max.Y, Lowest), 0.0);
+		const FVector Outer(std::nextafter(Region.Max.X, Highest), std::nextafter(Region.Max.Y, Highest), 0.0);
+		TestEqual(TEXT("Last core matches the region maximum"), Grid.GetCoreBounds(FIntPoint(1, 1)).Max, Region.Max);
+		TestEqual(TEXT("Just inside the outer maximum"), Grid.FindTileAt(Inner), FIntPoint(1, 1));
+		TestEqual(TEXT("On the outer maximum"), Grid.FindTileAt(Region.Max), FIntPoint(INDEX_NONE, INDEX_NONE));
+		TestEqual(TEXT("Beyond the outer maximum"), Grid.FindTileAt(Outer), FIntPoint(INDEX_NONE, INDEX_NONE));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavTileCollapsedCoreTest, "CustomNavigation.Tiles.CollapsedCore", FCustomNavTileTestEnv::Flags)
+
+bool FCustomNavTileCollapsedCoreTest::RunTest(const FString& Parameters)
+{
+	constexpr double LargeTranslation = 9007199254740992.0;
+	constexpr float TinyCellSize = 0.0078125f;
+	FCustomNavBuildSettings Settings = FCustomNavTileTestEnv::MakeSettings(true);
+	Settings.TileSizeCells = FCustomNavTileGrid::MinTileSizeCells;
+	Settings.CellSize = TinyCellSize;
+	Settings.AgentRadius = 0.0f;
+	const FVector Min(LargeTranslation, 0.0, -100.0);
+	const FBox Region(Min, Min + FVector(2.0, 2.0, 700.0));
+	FCustomNavDiagnostics Diagnostics;
+	const FCustomNavTileGrid Grid = FCustomNavTileGrid::Make(Region, Settings, Diagnostics);
+	TestFalse(TEXT("Grid with collapsed world-space cores is refused"), Grid.IsValid());
+	TestTrue(TEXT("Invalid grid diagnostic"), Diagnostics.Contains(ECustomNavDiagnosticCode::InvalidTileGrid));
+	return true;
+}
+
 #endif

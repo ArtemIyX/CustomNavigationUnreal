@@ -2,6 +2,7 @@
 
 #include "Tests/CustomNavigationRuntimeTileScene.h"
 #include "Tests/CustomNavigationTileTestEnv.h"
+#include "Runtime/CustomNavigationRuntime.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -13,12 +14,15 @@ FCustomNavRegionBuildRequest FCustomNavRuntimeTileScene::MakeStreamingRegion(
 	return Request;
 }
 
-FCustomNavTileKey FCustomNavRuntimeTileScene::MakeKey(const FCustomNavRegionKey& Region, const FIntPoint& Coord)
+FCustomNavTileKey FCustomNavRuntimeTileScene::MakeKey(
+	const FCustomNavRuntime& Runtime, const FCustomNavRegionBuildRequest& Region, const FIntPoint& Coord)
 {
-	FCustomNavTileKey Key;
-	Key.Region = Region;
-	Key.Coord = Coord;
-	return Key;
+	const double Width = static_cast<double>(Region.Region.Settings.CellSize) * Region.Region.Settings.TileSizeCells;
+	FCustomNavTileResolveRequest Request;
+	Request.Region = Region.Region.Key;
+	Request.CoordinateFrame = Region.CoordinateFrame;
+	Request.Point = Region.Region.WorldBounds.Min + FVector((Coord.X + 0.5) * Width, (Coord.Y + 0.5) * Width, 0.0);
+	return Runtime.ResolveTile(Request).Key;
 }
 
 TArray<FIntPoint> FCustomNavRuntimeTileScene::GetCoords()

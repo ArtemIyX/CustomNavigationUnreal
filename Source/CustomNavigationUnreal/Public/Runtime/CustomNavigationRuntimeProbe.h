@@ -35,6 +35,8 @@ public:
 	virtual void OnResidencyCaptured() {}
 	/** Runs after the chunk array is copied and its budget is held, before final admission. */
 	virtual void OnGeometryPrepared() {}
+	/** Runs on the builder after a mesh was assembled, before publication takes the lock. */
+	virtual void OnBuildReadyToPublish() {}
 	/** Runs after a collection block releases the lock. */
 	virtual void OnCollectionBlockFinished() {}
 #endif

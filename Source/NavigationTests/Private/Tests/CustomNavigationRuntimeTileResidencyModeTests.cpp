@@ -53,8 +53,8 @@ bool FCustomNavRuntimeTileResidencyModeTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Caller-driven residency released"), Runtime.GetStats().NumResidentTiles, 0);
 	TestEqual(TEXT("Native snapshot remains accounted"), Runtime.GetStats().RetainedMeshBytes, NativeBytes);
 	const FCustomNavTileLoadRequest Load =
-		FCustomNavRuntimeTileScene::MakeLoad(FCustomNavRuntimeTileScene::MakeKey(Key, West), StreamingInputRevision,
-			FCustomNavResidencyTestScene::MakeFloor(Origin, West).Geometry);
+		FCustomNavRuntimeTileScene::MakeLoad(FCustomNavRuntimeTileScene::MakeKey(Runtime, Streaming, West),
+			StreamingInputRevision, FCustomNavResidencyTestScene::MakeFloor(Origin, West).Geometry);
 	Env.TestRefused(TEXT("Streaming load under retained pressure"), Runtime.SubmitTileLoad(Load),
 		ECustomNavSubmitStatus::QueueFull);
 	Env.TestRefused(TEXT("Caller-driven API on streaming region"),
@@ -72,7 +72,9 @@ bool FCustomNavRuntimeTileResidencyModeTest::RunTest(const FString& Parameters)
 
 	static_cast<void>(Env.BuildRegion(CallerDriven));
 	TestTrue(TEXT("Streaming geometry released on switch"), Env.WaitForGeometryRelease(TEXT("Switch back")));
-	Env.TestRefused(TEXT("Streaming API on caller-driven region"), Runtime.SubmitTileLoad(Load),
+	FCustomNavTileLoadRequest CallerDrivenLoad = Load;
+	CallerDrivenLoad.Key = FCustomNavRuntimeTileScene::MakeKey(Runtime, CallerDriven, West);
+	Env.TestRefused(TEXT("Streaming API on caller-driven region"), Runtime.SubmitTileLoad(CallerDrivenLoad),
 		ECustomNavSubmitStatus::InvalidInput);
 	FCustomNavResidencyTestScene::Apply(Env, TEXT("Caller-driven loads after switch"),
 		FCustomNavResidencyTestScene::MakeLoad(Key, Origin, {West, Middle, East}, {Middle}),

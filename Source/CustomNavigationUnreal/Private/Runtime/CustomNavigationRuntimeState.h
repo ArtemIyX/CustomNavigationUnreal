@@ -256,7 +256,7 @@ private:
 	// Streaming regions; the lock must be held here too.
 	/** Sets up a streaming region with every tile unloaded. The builder learns of it with the first tile change. */
 	FRequestId StartStreaming(FCustomNavRuntimeRegion& Region, FCustomNavReleasedData& Released);
-	/** The region of the key in the key's frame, of any mode, or nullptr. */
+	/** The region matching the key's frame and grid revision, of any mode, or nullptr. */
 	[[nodiscard]] FCustomNavRuntimeRegion* FindTileRegion(const FCustomNavTileKey& Key);
 	[[nodiscard]] ECustomNavSubmitStatus DecideTile(const FCustomNavTileAdmission& Request,
 		FCustomNavTileDecision& OutDecision, FCustomNavDiagnostics& Diagnostics);

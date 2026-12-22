@@ -33,7 +33,8 @@ bool FCustomNavRuntimeTileNeighborOrderTest::RunTest(const FString& Parameters)
 	Generations.Reserve(Coords.Num());
 	for (const FIntPoint& Coord : Coords)
 	{
-		const FCustomNavTileKey Tile = FCustomNavRuntimeTileScene::MakeKey(Key, Coord);
+		const FCustomNavTileKey Tile = FCustomNavRuntimeTileScene::MakeKey(
+			Env.GetRuntime(), FCustomNavRuntimeTileScene::MakeStreamingRegion(Key, Center), Coord);
 		Generations.Add(Env.LoadTile(
 			FCustomNavRuntimeTileScene::MakeLoad(Tile, FCustomNavRuntimeTileScene::FirstInput, Full.Geometry)));
 	}
@@ -43,7 +44,8 @@ bool FCustomNavRuntimeTileNeighborOrderTest::RunTest(const FString& Parameters)
 
 	for (int32 Index = 0; Index < Coords.Num(); ++Index)
 	{
-		const FCustomNavTileKey Tile = FCustomNavRuntimeTileScene::MakeKey(Key, Coords[Index]);
+		const FCustomNavTileKey Tile = FCustomNavRuntimeTileScene::MakeKey(
+			Env.GetRuntime(), FCustomNavRuntimeTileScene::MakeStreamingRegion(Key, Center), Coords[Index]);
 		const FCustomNavTileCompletion Unload =
 			Env.UnloadTile(FCustomNavRuntimeTileScene::MakeUnload(Tile, Generations[Index]));
 		const bool bIsLast = Index == Coords.Num() - 1;
@@ -57,7 +59,8 @@ bool FCustomNavRuntimeTileNeighborOrderTest::RunTest(const FString& Parameters)
 	Algo::Reverse(Coords);
 	for (const FIntPoint& Coord : Coords)
 	{
-		const FCustomNavTileKey Tile = FCustomNavRuntimeTileScene::MakeKey(Key, Coord);
+		const FCustomNavTileKey Tile = FCustomNavRuntimeTileScene::MakeKey(
+			Env.GetRuntime(), FCustomNavRuntimeTileScene::MakeStreamingRegion(Key, Center), Coord);
 		const uint64 Generation = Env.LoadTile(
 			FCustomNavRuntimeTileScene::MakeLoad(Tile, FCustomNavRuntimeTileScene::FirstInput, Full.Geometry));
 		TestFalse(TEXT("A reload gets a new generation"), Generations.Contains(Generation));
@@ -79,15 +82,16 @@ bool FCustomNavRuntimeTileDuplicateTest::RunTest(const FString& Parameters)
 {
 	const FVector Center(0.0, 0.0, 0.0);
 	const FCustomNavRegionKey Key(TEXT("TileDuplicate"));
-	const FCustomNavTileKey Tile = FCustomNavRuntimeTileScene::MakeKey(Key, FIntPoint(0, 0));
-	const FCustomNavTileLoadRequest Load = FCustomNavRuntimeTileScene::MakeLoad(
-		Tile, FCustomNavRuntimeTileScene::FirstInput, FCustomNavRuntimeTestScene::MakeFloor(Center));
 	FCustomNavRuntimeTestEnv Env(*this);
 	if (!Env.Init() || !Env.SetUpStreaming(FCustomNavRuntimeTileScene::MakeStreamingRegion(Key, Center)))
 	{
 		return false;
 	}
 	FCustomNavRuntime& Runtime = Env.GetRuntime();
+	const FCustomNavTileKey Tile = FCustomNavRuntimeTileScene::MakeKey(
+		Runtime, FCustomNavRuntimeTileScene::MakeStreamingRegion(Key, Center), FIntPoint(0, 0));
+	const FCustomNavTileLoadRequest Load = FCustomNavRuntimeTileScene::MakeLoad(
+		Tile, FCustomNavRuntimeTileScene::FirstInput, FCustomNavRuntimeTestScene::MakeFloor(Center));
 	Env.GetGate().HoldBake(Key, Tile.Coord);
 	const FCustomNavSubmitResult First = Runtime.SubmitTileLoad(Load);
 	const FCustomNavRequestHandle FirstHandle = Env.TestAccepted(TEXT("First load"), First);

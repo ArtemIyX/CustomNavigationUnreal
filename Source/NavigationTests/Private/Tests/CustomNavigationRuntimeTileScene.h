@@ -12,6 +12,8 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+class FCustomNavRuntime;
+
 /** Tile requests for streaming regions on the 2 x 2 grid of FCustomNavRuntimeTestScene. */
 class FCustomNavRuntimeTileScene
 {
@@ -24,7 +26,8 @@ public:
 	/** The grid of FCustomNavRuntimeTestScene::MakeFloorRegion with every tile unloaded. */
 	[[nodiscard]] static FCustomNavRegionBuildRequest MakeStreamingRegion(
 		const FCustomNavRegionKey& Key, const FVector& Center);
-	[[nodiscard]] static FCustomNavTileKey MakeKey(const FCustomNavRegionKey& Region, const FIntPoint& Coord);
+	[[nodiscard]] static FCustomNavTileKey MakeKey(
+		const FCustomNavRuntime& Runtime, const FCustomNavRegionBuildRequest& Region, const FIntPoint& Coord);
 	/** Coordinates of the grid in grid order. */
 	[[nodiscard]] static TArray<FIntPoint> GetCoords();
 	[[nodiscard]] static FCustomNavTileLoadRequest MakeLoad(

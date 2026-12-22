@@ -13,19 +13,23 @@ struct FCustomNavTileKey
 	uint64 CoordinateFrame = 0;
 	/** Tile coordinate in the region grid; (0, 0) is the tile at the region's minimum X and Y. */
 	FIntPoint Coord = FIntPoint::ZeroValue;
+	/** Grid identity within the runtime, from ResolveTile or the accepted region submission's Revision. */
+	uint64 GridRevision = 0;
 
 	bool operator==(const FCustomNavTileKey& Other) const
 	{
-		return Region == Other.Region && CoordinateFrame == Other.CoordinateFrame && Coord == Other.Coord;
+		return Region == Other.Region && CoordinateFrame == Other.CoordinateFrame && Coord == Other.Coord
+			&& GridRevision == Other.GridRevision;
 	}
 	bool operator!=(const FCustomNavTileKey& Other) const { return !(*this == Other); }
 	friend uint32 GetTypeHash(const FCustomNavTileKey& Key)
 	{
-		return HashCombine(
-			HashCombine(GetTypeHash(Key.Region), GetTypeHash(Key.CoordinateFrame)), GetTypeHash(Key.Coord));
+		return HashCombine(HashCombine(GetTypeHash(Key.Region), GetTypeHash(Key.CoordinateFrame)),
+			HashCombine(GetTypeHash(Key.Coord), GetTypeHash(Key.GridRevision)));
 	}
 	FString ToString() const
 	{
-		return FString::Printf(TEXT("%s@%llu(%d, %d)"), *Region.ToString(), CoordinateFrame, Coord.X, Coord.Y);
+		return FString::Printf(
+			TEXT("%s@%llu/%llu(%d, %d)"), *Region.ToString(), CoordinateFrame, GridRevision, Coord.X, Coord.Y);
 	}
 };

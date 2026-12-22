@@ -60,6 +60,7 @@ FCustomNavTileResolveResult FCustomNavRuntimeState::ResolveTile(const FCustomNav
 		return Result;
 	}
 	Result.Key.Coord = Region->Grid.FindTileAt(Request.Point);
+	Result.Key.GridRevision = Region->GridRevision;
 	Result.Status = Region->Grid.Contains(Result.Key.Coord) ? ECustomNavTileResolveStatus::Resolved
 															: ECustomNavTileResolveStatus::OutsideGrid;
 	return Result;
@@ -128,7 +129,10 @@ bool FCustomNavRuntimeState::PrepareTileGeometry(const FCustomNavTileAdmission& 
 FCustomNavRuntimeRegion* FCustomNavRuntimeState::FindTileRegion(const FCustomNavTileKey& Key)
 {
 	FCustomNavRuntimeRegion* const Region = Regions.Find(Key.Region);
-	return Region != nullptr && Region->CoordinateFrame == Key.CoordinateFrame ? Region : nullptr;
+	return Region != nullptr && Region->CoordinateFrame == Key.CoordinateFrame
+				&& Region->GridRevision == Key.GridRevision
+			 ? Region
+			 : nullptr;
 }
 
 ECustomNavSubmitStatus FCustomNavRuntimeState::DecideTile(

@@ -28,6 +28,39 @@ void FCustomNavRuntimeTestGate::ReleaseBakes()
 	BakeReleased->Trigger();
 }
 
+void FCustomNavRuntimeTestGate::HoldPublication()
+{
+	const FScopeLock ScopeLock(&Lock);
+	PublicationReleased->Reset();
+	PublicationHeld->Reset();
+	bIsHoldingPublication = true;
+}
+
+void FCustomNavRuntimeTestGate::ReleasePublication()
+{
+	const FScopeLock ScopeLock(&Lock);
+	bIsHoldingPublication = false;
+	PublicationReleased->Trigger();
+}
+
+bool FCustomNavRuntimeTestGate::WaitForHeldPublication()
+{
+	return PublicationHeld->Wait(TimeoutMs);
+}
+
+void FCustomNavRuntimeTestGate::OnBuildReadyToPublish()
+{
+	{
+		const FScopeLock ScopeLock(&Lock);
+		if (!bIsHoldingPublication)
+		{
+			return;
+		}
+		PublicationHeld->Trigger();
+	}
+	PublicationReleased->Wait();
+}
+
 void FCustomNavRuntimeTestGate::HoldQueries()
 {
 	const FScopeLock ScopeLock(&Lock);
@@ -47,6 +80,7 @@ void FCustomNavRuntimeTestGate::ReleaseAll()
 {
 	ReleaseBakes();
 	ReleaseQueries();
+	ReleasePublication();
 }
 
 void FCustomNavRuntimeTestGate::StopRuntimeOnNextQuery(FCustomNavRuntime& Runtime)

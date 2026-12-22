@@ -103,10 +103,11 @@ private:
 	/** Whole tiles along one axis, or 0 (with an error) when the size is not a whole number of tiles. */
 	[[nodiscard]] int32 CountTiles(double Size, const TCHAR* AxisName, FCustomNavDiagnostics& Diagnostics) const;
 	[[nodiscard]] bool ValidateCapacity(const FCustomNavBuildSettings& Settings, FCustomNavDiagnostics& Diagnostics);
-	/** Minimum edge of a tile column or row on the axis where the region starts at RegionMin. */
-	[[nodiscard]] double GetCoreEdge(double RegionMin, int32 Index) const;
-	/** Tile index of Value on that axis, or INDEX_NONE outside its NumAxisTiles tiles. */
-	[[nodiscard]] int32 FindAxisTile(double Value, double RegionMin, int32 NumAxisTiles) const;
+	/** Shared edge of adjacent cores, including the region's outer maximum. */
+	[[nodiscard]] double GetCoreEdge(int32 Axis, int32 Index) const;
+	[[nodiscard]] bool HasDistinctCoreEdges(int32 Axis, FCustomNavDiagnostics& Diagnostics) const;
+	/** Tile index of Value on that axis, or INDEX_NONE outside the grid. */
+	[[nodiscard]] int32 FindAxisTile(double Value, int32 Axis) const;
 	/** Finds the first tile whose clipped max reaches a lower bound, or whose clipped min exceeds an upper bound. */
 	[[nodiscard]] int32 FindClippedAxisLimit(double Bound, int32 Axis, bool bIsUpperBound) const;
 	[[nodiscard]] static FBox ExpandHorizontally(const FBox& Box, double Distance);
