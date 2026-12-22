@@ -332,7 +332,7 @@ Rules:
 - **Replaced builds.** A newer submission of a region ends its unfinished build as `Superseded`. Its dirty tiles are carried over, and tiles that were already baked and not touched again are kept. A region is published in one step when every dirty tile has a result, so a mesh never mixes revisions.
 - **Failed builds.** A tile that fails ends the build with its status and a `TileBuildFailed` error. Geometry is checked when a tile it reaches is baked, so a malformed chunk outside the region or in a tile that an update does not touch is not reported. The region has no mesh, and the next update bakes the failed build's tiles again together with its own. The same holds for a build ended by `Cancel`.
 - **Updates** pass all geometry of the region, not only what changed, and the bounds of everything that changed since the last accepted submission. Share the unchanged chunks and pass a new chunk for what changed: the runtime remembers the bounds of a chunk it has seen. Use the last accepted build submission's `Revision` as `ExpectedRevision` when preparing an update across calls or threads. The runtime checks that revision at entry and rejects another update that wins admission during preparation. A dirty box with `Min > Max` is `InvalidInput`. An update refused with `QueueFull` changed nothing, so its bounds belong in the next one. An update that touches no tile of a finished region completes at once and the mesh stays current.
-- **Coordinate frame.** `CoordinateFrame` is a number the caller changes when its world origin moves. Updates and queries must name the frame of the region. Submitting a region in another frame replaces it and ends its outstanding work, like removing it first.
+- **Coordinate frame.** `CoordinateFrame` is a number the caller changes when its world origin moves. Updates and queries must name the frame of the region. Submitting a region in another frame replaces it and ends its outstanding work, like removing it first. Also change it when you submit a region with other bounds or another tile size while tile keys of the old grid may still be in use; see [tile keys](#tile-keys).
 - **Cancellation.** `Cancel(Handle)` ends a queued or running request at once as `Cancelled`. The result still has to be collected. A cancelled build stops at its next cancellation check. Cancellation skips a query that has yet to start; a search already running finishes and its result is dropped.
 - **Shutdown.** `Shutdown` ends every unfinished request as `Cancelled`, removes all regions and tells all workers to stop. Calls from any navigation worker request the stop and return. A call to `Shutdown` or destruction from outside the navigation workers also joins all workers. Finished results can still be collected and previously found routes come back as `MeshUnavailable` because their region is gone.
 - **Order.** Queries take work from the queue in submission order. With multiple query workers, later requests can finish sooner. Match results by handle. Regions are built one at a time; one that is submitted again goes behind the others that wait, so constant changes to one region do not hold up the rest. There is no debounce and no stale publication: a region that changes faster than it builds has no mesh until the changes pause.
@@ -348,10 +348,18 @@ Streamed.Mode = ECustomNavRegionMode::Streaming;
 Streamed.Geometry.Reset();
 const FCustomNavSubmitResult Setup = Runtime->SubmitRegion(Streamed);
 
+FCustomNavTileResolveRequest Where;
+Where.Region = Streamed.Region.Key;
+Where.CoordinateFrame = Streamed.CoordinateFrame;
+Where.Point = AgentLocation;
+const FCustomNavTileResolveResult Tile = Runtime->ResolveTile(Where);
+if (!Tile.IsResolved())
+{
+	return;                                      // Tile.Status says why, e.g. OutsideGrid
+}
+
 FCustomNavTileLoadRequest Load;
-Load.Key.Region = Streamed.Region.Key;
-Load.Key.CoordinateFrame = Streamed.CoordinateFrame;
-Load.Key.Coord = FIntPoint(0, 0);
+Load.Key = Tile.Key;
 Load.InputRevision = 1;                          // the caller's version of the tile's input
 Load.Geometry = {Floor};                         // everything the tile's padded input bounds reach
 const FCustomNavSubmitResult Loaded = Runtime->SubmitTileLoad(Load);
@@ -374,6 +382,19 @@ const FCustomNavSubmitResult Unloaded = Runtime->SubmitTileUnload(Unload);
 - **Lifecycle answers.** An unload of a tile that is not loaded is accepted and completes at once as `Success` without touching the mesh, with the current revision, or 0 while the region builds; an unfinished unload of the same generation makes it wait and join that one; a different generation returns `StaleRevision`. An update of such a tile is `UnknownTile`. A tile outside the grid, a tile request for a region that is not streaming and `SubmitUpdate` for a streaming region are `InvalidInput` with an `InvalidTileRequest` error.
 - **Replaced and cancelled requests.** A later change of the same tile ends the unfinished one as `Superseded`. `Cancel` ends a tile request as `Cancelled`; when no duplicate still waits for it, the change is withdrawn: the tile returns to what the last finished build was for, and the region is built again. Submitting or removing the region ends all its tile requests as `Superseded` or `Cancelled` and drops its loaded tiles with their geometry; `Shutdown` cancels them too.
 - **Not yet.** Geometry is not shared between neighbouring tiles, and there is no residency budget that unloads tiles by itself.
+
+#### Tile keys
+
+`FCustomNavTileKey` names a tile by region, `CoordinateFrame` and grid coordinate; all three are compared and hashed. `ResolveTile` finds the key of the tile that owns a world point, in any region mode and whether or not the tile is loaded:
+
+```
+Coord = floor((Point.XY - WorldBounds.Min.XY) / TileWidth)      // TileWidth = TileSizeCells * CellSize, double precision
+```
+
+- **Half-open tiles.** A tile owns its minimum edges and not its maximum ones, so a point on a seam belongs to the tile on the positive side. The outer maximum edges of the grid belong to no tile.
+- **No clamping.** A point outside the grid is `OutsideGrid`, one that is not finite `InvalidPoint`, and a missing region or another frame `UnknownRegion`. The key of such a result is refused by the tile requests.
+- **Storeys share a key.** The height of the point selects nothing. All walkable surfaces over a tile are baked into one Detour tile at layer 0, and are loaded and unloaded together. Tell them apart with a [projection](#spatial-queries). Polygon references belong to one published mesh, not to the key.
+- **Replaced grids.** Submit a changed grid under a new `CoordinateFrame`. Requests with old keys are then `UnknownRegion`, and accepted ones end as `Superseded`. If the number is reused, work accepted or being prepared for the old grid is still rejected, but an old key submitted afterwards names a tile of the new grid.
 
 ### Spatial queries
 
@@ -848,6 +869,9 @@ Close the editor, build the editor target, then run:
 | `CustomNavigation.Path.Publication` | A pending replacement, a running build and a discarded obsolete result are `MeshUnavailable`; the replacement is searched once published and avoids the new wall; after a world origin shift (also one during a build) nothing is searchable until the region is rebuilt in the new frame |
 | `CustomNavigation.Path.DebugPreview` | Debug actor preview with the default endpoints: `MeshUnavailable` before the first build with only the endpoints drawn, a complete route around the block once published, `GoalOffMesh` for a lifted goal, refreshed with the new revision after a rebuild, nothing drawn after `ClearPathPreview` even across rebuilds |
 | `CustomNavigation.Tiles.Grid` | Core and input bounds, grid order, snapshot frames and clip bounds of the four tiles of a 2 × 2 region; which tiles an interior, border, seam, corner and outside edit marks; misaligned, empty, flat and non-finite bounds, tile sizes out of range, bad cell sizes, a padded tile over `MaxGridCells`, too many tiles and a region too wide are refused with `InvalidTileGrid`; a misaligned request fails without a Recast job |
+| `CustomNavigation.Tiles.PointToTile` | Points just below, on and just above every tile edge of a 2 × 2 grid, on each axis, at the origin and translated: the exact index, and no tile below the minimum or on the outer maximum |
+| `CustomNavigation.Tiles.PointRefused` | Points that are not finite on any axis, or too far for an integer coordinate, have no tile |
+| `CustomNavigation.Tiles.PointRoundedEdges` | A translated 16 × 16 grid with an inexact tile width: each core's minimum corner belongs to that core and the next smaller value to the one before, also where a plain floor picks the neighbour |
 | `CustomNavigation.Tiles.SeamCrossing` | A floor over a 2 × 2 region at the origin and translated: four tiles with polygons inside their cores, one revision, complete routes in both directions across the X seam, the Y seam and the corner |
 | `CustomNavigation.Tiles.SeamClimb` | A step along the X or Y seam, up or down: 70 cm (above `AgentMaxClimb`, below twice as much) gives a `Partial` route and 30 cm a complete one, in the tiled build as in the single-region build |
 | `CustomNavigation.Tiles.SeamRamp` | A ramp that rises along the seam is entered from the floor beside it only where the step is climbable, as in the single-region build |
@@ -905,6 +929,10 @@ Close the editor, build the editor target, then run:
 | `CustomNavigation.Runtime.TileResidencyModeSwitch` | Switches between caller-driven residency and streaming, rejects incompatible mode selections, and checks retained native mesh accounting and tile metadata across the switch |
 | `CustomNavigation.Runtime.TileReplaceDuringAdmission` | Replaces the grid while a tile load prepares geometry; the old request returns `UnknownRegion` without a handle and valid input for the replacement still loads |
 | `CustomNavigation.Runtime.TilePendingUnloadGeneration` | Rejects a stale generation joining a pending unload, preserves duplicate requests for the matching generation, and restores a reloaded tile when its only valid unload is cancelled |
+| `CustomNavigation.Runtime.ResolveTile` | Tile centres resolve to their full key; another frame, an unknown region and a runtime that is shut down are `UnknownRegion`, a point that is not finite is `InvalidPoint` and the outer maximum `OutsideGrid`; a load with an unresolved key is refused |
+| `CustomNavigation.Runtime.TileStackedFloors` | A floor and a deck over one streaming tile resolve to one key; projections find each at its height after the load and again after an unload and reload, and neither in between |
+| `CustomNavigation.Runtime.TileFrameReplacement` | A load held while the region moves to another frame and grid ends as `Superseded`; load, update, unload and lookup with the old frame are `UnknownRegion`, and the new grid publishes only its own tile |
+| `CustomNavigation.Runtime.TileFrameReuse` | The same replacement under the same frame number: the held load still ends as `Superseded` and leaves nothing in the new grid |
 | `CustomNavigation.Runtime.TileFailedBuild` | A load with a malformed chunk fails with `TileBuildFailed` and publishes nothing; a duplicate bakes the failed tile again and fails too; an update with good input publishes the tile |
 | `CustomNavigation.Runtime.TileLimits` | Tile loads and no-op unloads over `MaxBuildRequests` are `QueueFull` and hold no geometry, a load that can never fit is `InvalidInput` with `SubmissionTooLarge`, and the build and tile collectors drop each other's handles without taking their results |
 | `CustomNavigation.Runtime.Projection.StackedFloors` | A deck over the floor: a box around either one finds it, and a box tall enough for both finds the nearer one, always inside the box |

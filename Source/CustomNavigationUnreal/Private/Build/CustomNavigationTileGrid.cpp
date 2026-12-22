@@ -158,11 +158,50 @@ FIntPoint FCustomNavTileGrid::GetTileCoord(const int32 Index) const
 	return FIntPoint(Index % TilesX, Index / TilesX);
 }
 
+FIntPoint FCustomNavTileGrid::FindTileAt(const FVector& Point) const
+{
+	if (!IsValid() || Point.ContainsNaN())
+	{
+		return FIntPoint(INDEX_NONE, INDEX_NONE);
+	}
+	// Same as mapping the point and the region minimum to Recast space first: both subtract the shared region centre,
+	// which cancels out.
+	return FIntPoint(
+		FindAxisTile(Point.X, RegionBounds.Min.X, TilesX), FindAxisTile(Point.Y, RegionBounds.Min.Y, TilesY));
+}
+
+double FCustomNavTileGrid::GetCoreEdge(const double RegionMin, const int32 Index) const
+{
+	return RegionMin + Index * TileWorldSize;
+}
+
+int32 FCustomNavTileGrid::FindAxisTile(const double Value, const double RegionMin, const int32 NumAxisTiles) const
+{
+	const double Estimate = FMath::FloorToDouble((Value - RegionMin) / TileWorldSize);
+	// Checked before the cast, which a far point would overflow. One tile of slack leaves the edges to the correction.
+	const bool bIsNearGrid = Estimate >= -1.0 && Estimate <= static_cast<double>(NumAxisTiles);
+	if (!bIsNearGrid)
+	{
+		return INDEX_NONE;
+	}
+	int32 Index = static_cast<int32>(Estimate);
+	// The division can round across a seam. The edges of GetCoreBounds decide, so a point is in the core it is given.
+	if (Value < GetCoreEdge(RegionMin, Index))
+	{
+		--Index;
+	}
+	else if (Value >= GetCoreEdge(RegionMin, Index + 1))
+	{
+		++Index;
+	}
+	return Index >= 0 && Index < NumAxisTiles ? Index : INDEX_NONE;
+}
+
 FBox FCustomNavTileGrid::GetCoreBounds(const FIntPoint& Coord) const
 {
 	check(Contains(Coord));
 	const FVector Min(
-		RegionBounds.Min.X + Coord.X * TileWorldSize, RegionBounds.Min.Y + Coord.Y * TileWorldSize, RegionBounds.Min.Z);
+		GetCoreEdge(RegionBounds.Min.X, Coord.X), GetCoreEdge(RegionBounds.Min.Y, Coord.Y), RegionBounds.Min.Z);
 	const FVector Max(Min.X + TileWorldSize, Min.Y + TileWorldSize, RegionBounds.Max.Z);
 	return FBox(Min, Max);
 }

@@ -3,6 +3,8 @@
 #include "Data/Struct/CustomNavigationTileAdmission.h"
 #include "Data/Struct/CustomNavigationTileDecision.h"
 #include "Data/Struct/CustomNavigationTileLoadRequest.h"
+#include "Data/Struct/CustomNavigationTileResolveRequest.h"
+#include "Data/Struct/CustomNavigationTileResolveResult.h"
 #include "Data/Struct/CustomNavigationTileUnloadRequest.h"
 #include "Data/Struct/CustomNavigationTileUpdateRequest.h"
 #include "Runtime/CustomNavigationBuildRequestValidator.h"
@@ -38,6 +40,29 @@ FCustomNavSubmitResult FCustomNavRuntimeState::SubmitTileUnload(const FCustomNav
 	Admission.Key = Request.Key;
 	Admission.ExpectedGeneration = Request.ExpectedGeneration;
 	return SubmitTile(Admission);
+}
+
+FCustomNavTileResolveResult FCustomNavRuntimeState::ResolveTile(const FCustomNavTileResolveRequest& Request) const
+{
+	FCustomNavTileResolveResult Result;
+	Result.Key.Region = Request.Region;
+	Result.Key.CoordinateFrame = Request.CoordinateFrame;
+	if (Request.Point.ContainsNaN())
+	{
+		Result.Status = ECustomNavTileResolveStatus::InvalidPoint;
+		return Result;
+	}
+	const FScopeLock ScopeLock(&Lock);
+	const FCustomNavRuntimeRegion* const Region = Regions.Find(Request.Region);
+	if (Region == nullptr || Region->CoordinateFrame != Request.CoordinateFrame)
+	{
+		Result.Status = ECustomNavTileResolveStatus::UnknownRegion;
+		return Result;
+	}
+	Result.Key.Coord = Region->Grid.FindTileAt(Request.Point);
+	Result.Status = Region->Grid.Contains(Result.Key.Coord) ? ECustomNavTileResolveStatus::Resolved
+															: ECustomNavTileResolveStatus::OutsideGrid;
+	return Result;
 }
 
 FCustomNavSubmitResult FCustomNavRuntimeState::SubmitTile(const FCustomNavTileAdmission& Request)

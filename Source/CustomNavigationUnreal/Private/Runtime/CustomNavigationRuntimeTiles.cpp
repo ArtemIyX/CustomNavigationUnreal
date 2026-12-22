@@ -25,6 +25,11 @@ FCustomNavSubmitResult FCustomNavRuntime::SubmitTileUnload(const FCustomNavTileU
 	return Result;
 }
 
+FCustomNavTileResolveResult FCustomNavRuntime::ResolveTile(const FCustomNavTileResolveRequest& Request) const
+{
+	return State->ResolveTile(Request);
+}
+
 void FCustomNavRuntime::CollectTiles(
 	TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavTileCompletion>& OutCompletions)
 {

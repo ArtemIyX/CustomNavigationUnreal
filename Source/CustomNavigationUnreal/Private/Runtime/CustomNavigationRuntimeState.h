@@ -40,6 +40,8 @@ struct FCustomNavTileCompletion;
 struct FCustomNavTileDecision;
 struct FCustomNavTileKey;
 struct FCustomNavTileLoadRequest;
+struct FCustomNavTileResolveRequest;
+struct FCustomNavTileResolveResult;
 struct FCustomNavTileUnloadRequest;
 struct FCustomNavTileUpdateRequest;
 
@@ -100,6 +102,7 @@ public:
 	void CollectReachability(
 		TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavReachabilityCompletion>& OutCompletions);
 	[[nodiscard]] FCustomNavRegionMeshPtr GetCurrentMesh(const FCustomNavRegionKey& Key) const;
+	[[nodiscard]] FCustomNavTileResolveResult ResolveTile(const FCustomNavTileResolveRequest& Request) const;
 	[[nodiscard]] FCustomNavRuntimeStats GetStats() const;
 #if WITH_DEV_AUTOMATION_TESTS
 	[[nodiscard]] bool IsPathFinishedForTesting(const FCustomNavRequestHandle& Handle) const;

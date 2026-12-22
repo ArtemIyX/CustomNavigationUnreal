@@ -57,6 +57,12 @@ public:
 	/** Row-major index (Y, then X): the stable order of tiles in builds, assembly and output. */
 	[[nodiscard]] int32 GetTileIndex(const FIntPoint& Coord) const;
 	[[nodiscard]] FIntPoint GetTileCoord(int32 Index) const;
+	/**
+	 * Tile whose core owns the point, from its X and Y alone. Cores are half-open: a seam belongs to the tile on its
+	 * positive side and the outer maximum edges to no tile. A component outside the grid is INDEX_NONE and never clamped,
+	 * so Contains tells whether a tile was found; both are INDEX_NONE for a point that is not finite.
+	 */
+	[[nodiscard]] FIntPoint FindTileAt(const FVector& Point) const;
 	[[nodiscard]] FBox GetCoreBounds(const FIntPoint& Coord) const;
 	[[nodiscard]] FBox GetInputBounds(const FIntPoint& Coord) const;
 	/**
@@ -97,6 +103,10 @@ private:
 	/** Whole tiles along one axis, or 0 (with an error) when the size is not a whole number of tiles. */
 	[[nodiscard]] int32 CountTiles(double Size, const TCHAR* AxisName, FCustomNavDiagnostics& Diagnostics) const;
 	[[nodiscard]] bool ValidateCapacity(const FCustomNavBuildSettings& Settings, FCustomNavDiagnostics& Diagnostics);
+	/** Minimum edge of a tile column or row on the axis where the region starts at RegionMin. */
+	[[nodiscard]] double GetCoreEdge(double RegionMin, int32 Index) const;
+	/** Tile index of Value on that axis, or INDEX_NONE outside its NumAxisTiles tiles. */
+	[[nodiscard]] int32 FindAxisTile(double Value, double RegionMin, int32 NumAxisTiles) const;
 	/** Finds the first tile whose clipped max reaches a lower bound, or whose clipped min exceeds an upper bound. */
 	[[nodiscard]] int32 FindClippedAxisLimit(double Bound, int32 Axis, bool bIsUpperBound) const;
 	[[nodiscard]] static FBox ExpandHorizontally(const FBox& Box, double Distance);

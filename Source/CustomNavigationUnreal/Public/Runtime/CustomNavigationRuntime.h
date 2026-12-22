@@ -22,6 +22,8 @@
 #include "Data/Struct/CustomNavigationTileResidencyRequest.h"
 #include "Data/Struct/CustomNavigationTileCompletion.h"
 #include "Data/Struct/CustomNavigationTileLoadRequest.h"
+#include "Data/Struct/CustomNavigationTileResolveRequest.h"
+#include "Data/Struct/CustomNavigationTileResolveResult.h"
 #include "Data/Struct/CustomNavigationTileUnloadRequest.h"
 #include "Data/Struct/CustomNavigationTileUpdateRequest.h"
 #include "HAL/CriticalSection.h"
@@ -184,6 +186,15 @@ public:
 
 	/** The published mesh of a region, or nullptr while it has no current one. */
 	[[nodiscard]] FCustomNavRegionMeshPtr GetCurrentMesh(const FCustomNavRegionKey& Key) const;
+	/**
+	 * Finds the tile of a region that owns a point, loaded or not, in any region mode. Tiles own their minimum edges and
+	 * not their maximum ones, and a point outside the grid is refused rather than moved to the nearest tile.
+	 *
+	 * The key stays bound to the region's coordinate frame. Submit a region under a new CoordinateFrame whenever its
+	 * bounds or tile size change: every key resolved before is then UnknownRegion. If the frame number is reused, only
+	 * requests submitted before the replacement are rejected; an old key would name a tile of the new grid.
+	 */
+	[[nodiscard]] FCustomNavTileResolveResult ResolveTile(const FCustomNavTileResolveRequest& Request) const;
 	[[nodiscard]] FCustomNavRuntimeStats GetStats() const;
 #if WITH_DEV_AUTOMATION_TESTS
 	[[nodiscard]] bool IsPathFinishedForTesting(const FCustomNavRequestHandle& Handle) const;
