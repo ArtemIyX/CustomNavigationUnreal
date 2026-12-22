@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Data/Enums/CustomNavigationTileInputSource.h"
 #include "Runtime/CustomNavigationGeometryLease.h"
 
 /** What one tile of a streaming region is: unloaded, or loaded with a generation and its input. */
@@ -14,13 +15,17 @@ struct FCustomNavTileTarget
 	static constexpr FGeneration UnloadedGeneration = 0;
 
 	FGeneration Generation = UnloadedGeneration;
+	/** The caller's version of Geometry, or the latest registry change that concerns a tile that reads the registry. */
 	uint64 InputRevision = 0;
-	/** Input of a loaded tile, shared with the builder. */
+	ECustomNavTileInputSource Source = ECustomNavTileInputSource::Request;
+	/** Own input of a loaded tile, shared with the builder; null for a tile that reads the registry. */
 	FCustomNavGeometryLeasePtr Geometry;
 
 	[[nodiscard]] bool IsLoaded() const { return Generation != UnloadedGeneration; }
+	[[nodiscard]] bool IsReadingRegistry() const { return IsLoaded() && Source == ECustomNavTileInputSource::Registry; }
+	/** Asked for the same by the caller. Registry changes in between do not count: they are not the tile's own. */
 	[[nodiscard]] bool IsSameAs(const FCustomNavTileTarget& Other) const
 	{
-		return Generation == Other.Generation && Geometry == Other.Geometry;
+		return Generation == Other.Generation && Source == Other.Source && Geometry == Other.Geometry;
 	}
 };

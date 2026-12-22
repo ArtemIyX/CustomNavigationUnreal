@@ -9,6 +9,7 @@ struct FCustomNavDiagnostics;
 struct FCustomNavRuntimeRegion;
 struct FCustomNavTileAdmission;
 struct FCustomNavTileDecision;
+struct FCustomNavTileKey;
 struct FCustomNavTileSlot;
 struct FCustomNavTileTarget;
 
@@ -28,13 +29,16 @@ public:
 	/** The request brings input that the tile is going to use, so it has to be reserved first. */
 	[[nodiscard]] static bool NeedsGeometry(
 		const FCustomNavTileAdmission& Request, const FCustomNavTileDecision& Decision);
+	/** The region is streaming and the tile is on its grid. */
+	[[nodiscard]] static bool IsAddressable(
+		const FCustomNavTileKey& Key, const FCustomNavRuntimeRegion& Region, FCustomNavDiagnostics& Diagnostics);
 
 private:
 	/** A tile that is not in the slots of its region: unloaded, nothing waiting. */
 	static const FCustomNavTileSlot UnloadedSlot;
 
-	[[nodiscard]] static bool IsAddressable(const FCustomNavTileAdmission& Request,
-		const FCustomNavRuntimeRegion& Region, FCustomNavDiagnostics& Diagnostics);
+	/** The request asks for the input the tile has already. */
+	[[nodiscard]] static bool IsSameInput(const FCustomNavTileAdmission& Request, const FCustomNavTileTarget& Target);
 	[[nodiscard]] static ECustomNavSubmitStatus DecideKind(const FCustomNavTileAdmission& Request,
 		const FCustomNavTileSlot& Slot, FCustomNavTileDecision& OutDecision, FCustomNavDiagnostics& Diagnostics);
 	[[nodiscard]] static ECustomNavSubmitStatus DecideLoad(const FCustomNavTileAdmission& Request,

@@ -26,4 +26,9 @@ enum class ECustomNavBuildStatus : uint8
 	Cancelled,
 	/** FCustomNavRuntime only: a later submission of the same region replaced this one before it finished. */
 	Superseded,
+	/**
+	 * FCustomNavRuntime only: the loaded tile reads coordinates whose geometry is not declared. The tile stays loaded and
+	 * is baked as soon as they are.
+	 */
+	MissingInput,
 };

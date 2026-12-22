@@ -12,10 +12,14 @@ struct FCustomNavRegionUpdateRequest;
 struct FCustomNavTileGeometry;
 struct FCustomNavTileResidencyRequest;
 struct FCustomNavTileAdmission;
+struct FCustomNavTileContribution;
+struct FCustomNavTileGeometryRequest;
+struct FCustomNavTileKey;
 
 /**
  * Checks of a region submission that need no runtime state, so they run on the caller's thread without the lock. The
- * content of the geometry is checked later by the builder: reading every vertex is too slow for a submission.
+ * content of the geometry is checked later by the builder: reading every vertex is too slow for a submission. Declared
+ * tile geometry is the exception: its extent decides which tiles the submission concerns.
  */
 class FCustomNavBuildRequestValidator
 {
@@ -37,7 +41,15 @@ public:
 	/** The tile itself is checked against the region grid under the lock. */
 	[[nodiscard]] static bool ValidateTile(const FCustomNavTileAdmission& Request, FCustomNavDiagnostics& Diagnostics);
 
+	// Declared tile geometry, CustomNavigationBuildRequestValidatorGeometry.cpp
+	[[nodiscard]] static bool ValidateGeometryRequest(
+		const FCustomNavTileGeometryRequest& Request, FCustomNavDiagnostics& Diagnostics);
+	/** Reads every vertex and fills the bounds of the contribution. Fails when the geometry has no finite extent. */
+	[[nodiscard]] static bool MeasureGeometry(const TArray<FCustomNavGeometryChunkPtr>& Geometry,
+		FCustomNavTileContribution& OutContribution, FCustomNavDiagnostics& Diagnostics);
+
 private:
+	[[nodiscard]] static bool ValidateTileKey(const FCustomNavTileKey& Key, FCustomNavDiagnostics& Diagnostics);
 	// Tile residency, CustomNavigationBuildRequestValidatorResidency.cpp
 	/** Null chunks and coordinates set twice. @param OutCoords The coordinates that are set. */
 	[[nodiscard]] static bool ValidateTileGeometry(const TArray<FCustomNavTileGeometry>& SetGeometry,

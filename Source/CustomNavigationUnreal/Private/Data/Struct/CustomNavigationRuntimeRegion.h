@@ -12,6 +12,7 @@
 #include "Data/Struct/CustomNavigationTileResidencyState.h"
 #include "Data/Struct/CustomNavigationTileSlot.h"
 #include "Runtime/CustomNavigationGeometryLease.h"
+#include "Runtime/CustomNavigationGeometryRegistry.h"
 #include "Runtime/CustomNavigationRegionBuild.h"
 
 /** A region of FCustomNavRuntime as every thread sees it; guarded by the lock of FCustomNavRuntimeState. */
@@ -37,6 +38,10 @@ struct FCustomNavRuntimeRegion
 	FCustomNavPendingInput Pending;
 	/** Streaming regions only: tiles that are loaded, were loaded by the last build, or have requests waiting. */
 	TMap<FIntPoint, FCustomNavTileSlot> TileSlots;
+	/** Streaming regions only: geometry declared per tile coordinate. Independent of what is loaded. */
+	FCustomNavGeometryRegistry GeometryRegistry;
+	/** Streaming regions only: the unfinished geometry request of a coordinate, which waits for the region's build. */
+	TMap<FIntPoint, FCustomNavRequestHandle::FId> GeometryRequests;
 	/** Geometry of the latest submission; released as soon as no tile needs it any more. */
 	FCustomNavGeometryLeasePtr Geometry;
 	/** Shared with the builder thread, which alone looks inside. */

@@ -12,8 +12,9 @@ enum class ECustomNavRegionMode : uint8
 	/** Every tile of the grid is built from the geometry of the region submission and its updates. */
 	Full,
 	/**
-	 * The grid starts with every tile unloaded. The caller loads, updates and unloads single tiles with their own geometry
-	 * through FCustomNavRuntime::SubmitTileLoad, SubmitTileUpdate and SubmitTileUnload.
+	 * The grid starts with every tile unloaded. The caller loads, updates and unloads single tiles through
+	 * FCustomNavRuntime::SubmitTileLoad, SubmitTileUpdate and SubmitTileUnload. They are baked from their own geometry or
+	 * from the geometry declared per tile coordinate with FCustomNavRuntime::SubmitTileGeometry.
 	 */
 	Streaming
 };

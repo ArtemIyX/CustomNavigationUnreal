@@ -17,6 +17,7 @@ FCustomNavSubmitResult FCustomNavRuntimeState::SubmitTileLoad(const FCustomNavTi
 	FCustomNavTileAdmission Admission;
 	Admission.Kind = ECustomNavTileRequestKind::Load;
 	Admission.Key = Request.Key;
+	Admission.Source = Request.Source;
 	Admission.InputRevision = Request.InputRevision;
 	Admission.Geometry = &Request.Geometry;
 	return SubmitTile(Admission);
@@ -28,6 +29,7 @@ FCustomNavSubmitResult FCustomNavRuntimeState::SubmitTileUpdate(const FCustomNav
 	Admission.Kind = ECustomNavTileRequestKind::Update;
 	Admission.Key = Request.Key;
 	Admission.ExpectedGeneration = Request.ExpectedGeneration;
+	Admission.Source = Request.Source;
 	Admission.InputRevision = Request.InputRevision;
 	Admission.Geometry = &Request.Geometry;
 	return SubmitTile(Admission);
@@ -172,7 +174,7 @@ void FCustomNavRuntimeState::AcceptTile(const FCustomNavTileAdmission& Request, 
 		OutResult.Handle.Id = AddTileRecord(*Region, Request, InOutDecision);
 		// A no-op unload during a build is carried by no publication yet.
 		const FRevision Published = Region->IsSettled() ? Region->Revision : UnpublishedRevision;
-		Builds.Finish(OutResult.Handle.Id, InOutDecision.CompleteStatus, FCustomNavDiagnostics(), Published);
+		FinishTile(*Region, OutResult.Handle.Id, InOutDecision.CompleteStatus, FCustomNavDiagnostics(), Published);
 	}
 	else
 	{
@@ -182,7 +184,7 @@ void FCustomNavRuntimeState::AcceptTile(const FCustomNavTileAdmission& Request, 
 		}
 		else if (InOutDecision.Transition == ECustomNavTileTransition::Retry)
 		{
-			RestartTileBuild(*Region, Coord, Released);
+			RestartTileBuild(*Region, Released);
 		}
 		OutResult.Handle.Id = AddTileRecord(*Region, Request, InOutDecision);
 		Region->TileSlots.FindChecked(Coord).Waiting.Add(OutResult.Handle.Id);

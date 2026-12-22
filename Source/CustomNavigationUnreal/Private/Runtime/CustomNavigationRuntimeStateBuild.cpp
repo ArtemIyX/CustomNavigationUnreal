@@ -34,6 +34,7 @@ bool FCustomNavRuntimeState::BeginBuildTurn(FCustomNavBuildTurn& OutTurn)
 	OutTurn.Build = Region.Build;
 	OutTurn.Residency = Region.Residency.Mode;
 	OutTurn.Inputs = Region.Residency.Inputs;
+	OutTurn.GeometryRegistry = Region.GeometryRegistry;
 	return true;
 }
 
@@ -58,6 +59,7 @@ void FCustomNavRuntimeState::ReleaseGeometry(FCustomNavBuildTurn& Turn)
 	// The references are dropped when the function returns, after the lock.
 	const FCustomNavGeometryLeasePtr TurnGeometry = MoveTemp(Turn.Geometry);
 	const FCustomNavCoordinateInputMapPtr TurnInputs = MoveTemp(Turn.Inputs);
+	const FCustomNavTileContributionMapPtr TurnContributions = Turn.GeometryRegistry.Reset();
 	FCustomNavGeometryLeasePtr RegionGeometry;
 	const FScopeLock ScopeLock(&Lock);
 	FCustomNavRuntimeRegion* const Region = FindTurnRegion(Turn);
@@ -230,6 +232,7 @@ void FCustomNavRuntimeState::TakeRecord(
 	Completion.Handle = Handle;
 	Completion.Key = Record.Tile;
 	Completion.Generation = Record.Generation;
+	Completion.InputRevision = Record.InputRevision;
 	Completion.Revision = Record.Revision;
 	Completion.Status = Record.Status;
 	Completion.Diagnostics = MoveTemp(Record.Diagnostics);

@@ -18,8 +18,10 @@
 #include <atomic>
 
 class ICustomNavRuntimeProbe;
+enum class ECustomNavTileGeometryOperation : uint8;
 struct FCustomNavBuildCompletion;
 struct FCustomNavBuildTurn;
+struct FCustomNavGeometryDecision;
 struct FCustomNavPathCompletion;
 struct FCustomNavPathSubmission;
 struct FCustomNavProjectionCompletion;
@@ -38,10 +40,12 @@ struct FCustomNavTileResidencyRequest;
 struct FCustomNavTileAdmission;
 struct FCustomNavTileCompletion;
 struct FCustomNavTileDecision;
+struct FCustomNavTileGeometryRequest;
 struct FCustomNavTileKey;
 struct FCustomNavTileLoadRequest;
 struct FCustomNavTileResolveRequest;
 struct FCustomNavTileResolveResult;
+struct FCustomNavTileState;
 struct FCustomNavTileUnloadRequest;
 struct FCustomNavTileUpdateRequest;
 
@@ -57,6 +61,10 @@ struct FCustomNavTileUpdateRequest;
  * A tile request of a streaming region changes what its tile is asked to be and replaces the region's unfinished build
  * by one for the new revision, without ending the other requests of the region: they all wait for the build that
  * publishes them, which ends each of them once.
+ *
+ * The declared geometry of a streaming region is separate from its tiles: a geometry request changes the registry of the
+ * region and hands every loaded tile that reads the change to the builder. A tile whose input is incomplete stays loaded
+ * here but is unloaded for the builder until the input arrives.
  */
 class FCustomNavRuntimeState
 {
@@ -82,6 +90,7 @@ public:
 	[[nodiscard]] FCustomNavSubmitResult SubmitTileLoad(const FCustomNavTileLoadRequest& Request);
 	[[nodiscard]] FCustomNavSubmitResult SubmitTileUpdate(const FCustomNavTileUpdateRequest& Request);
 	[[nodiscard]] FCustomNavSubmitResult SubmitTileUnload(const FCustomNavTileUnloadRequest& Request);
+	[[nodiscard]] FCustomNavSubmitResult SubmitTileGeometry(const FCustomNavTileGeometryRequest& Request);
 	[[nodiscard]] FCustomNavSubmitResult SubmitPath(const FCustomNavPathSubmission& Submission, bool& bOutNeedsWake);
 	[[nodiscard]] FCustomNavSubmitResult SubmitProjection(
 		const FCustomNavProjectionSubmission& Submission, bool& bOutNeedsWake);
@@ -103,6 +112,7 @@ public:
 		TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavReachabilityCompletion>& OutCompletions);
 	[[nodiscard]] FCustomNavRegionMeshPtr GetCurrentMesh(const FCustomNavRegionKey& Key) const;
 	[[nodiscard]] FCustomNavTileResolveResult ResolveTile(const FCustomNavTileResolveRequest& Request) const;
+	[[nodiscard]] bool GetTileState(const FCustomNavTileKey& Key, FCustomNavTileState& OutState) const;
 	[[nodiscard]] FCustomNavRuntimeStats GetStats() const;
 #if WITH_DEV_AUTOMATION_TESTS
 	[[nodiscard]] bool IsPathFinishedForTesting(const FCustomNavRequestHandle& Handle) const;
@@ -153,6 +163,18 @@ private:
 	/** Returns false when the input would not fit even into an empty budget; a null lease means the budget is full now. */
 	[[nodiscard]] bool PrepareTileGeometry(const FCustomNavTileAdmission& Request, FCustomNavTileDecision& OutDecision,
 		FCustomNavDiagnostics& Diagnostics) const;
+
+	// Declared tile geometry, CustomNavigationRuntimeStateGeometry.cpp
+	/**
+	 * Decides under the lock and applies what is accepted. Returns false when the request is acceptable but its geometry
+	 * has to be reserved first.
+	 */
+	[[nodiscard]] bool TryAcceptGeometry(const FCustomNavTileGeometryRequest& Request, bool bIsPrepared,
+		FCustomNavGeometryDecision& InOutDecision, FCustomNavSubmitResult& OutResult);
+	/** Measures and reserves the geometry; a null lease means the budget is full now. Returns false for invalid input. */
+	[[nodiscard]] bool PrepareContribution(const FCustomNavTileGeometryRequest& Request,
+		FCustomNavTileContribution& OutContribution, FCustomNavDiagnostics& Diagnostics) const;
+	[[nodiscard]] static ECustomNavTileGeometryState GetDeclaredState(ECustomNavTileGeometryOperation Operation);
 
 	// Tile residency, CustomNavigationRuntimeStateResidency.cpp
 	/**
@@ -268,16 +290,42 @@ private:
 	/** Gives the tile its new target, supersedes what waited for the old one and starts a build for it. */
 	void ChangeTile(FCustomNavRuntimeRegion& Region, const FCustomNavTileAdmission& Request,
 		FCustomNavTileDecision& InOutDecision, FCustomNavReleasedData& Released);
+	/** Hands the tile's target to the builder and cuts a running bake of the tile short. Restart the build afterwards. */
+	void StageTile(FCustomNavRuntimeRegion& Region, const FIntPoint& Coord, FCustomNavReleasedData& Released);
 	/** Hands the tile's target to the builder and starts a build of the region for the new revision. */
 	void QueueTile(FCustomNavRuntimeRegion& Region, const FIntPoint& Coord, FCustomNavReleasedData& Released);
-	/** Replaces the region's unfinished build without ending its requests. A bake of Coord is cut short. */
-	void RestartTileBuild(FCustomNavRuntimeRegion& Region, const FIntPoint& Coord, FCustomNavReleasedData& Released);
-	/** Ends every waiting tile request; on publication they carry the region revision. */
+	/** Replaces the region's unfinished build without ending its requests. */
+	void RestartTileBuild(FCustomNavRuntimeRegion& Region, FCustomNavReleasedData& Released);
+	/** Undeclared coordinates the loaded tile needs; none for a tile that does not read the registry. */
+	[[nodiscard]] static TArray<FIntPoint> FindMissingInput(
+		const FCustomNavRuntimeRegion& Region, const FIntPoint& Coord);
+	/** Ends a tile request, as MissingInput when its tile was left out of the publication for that. */
+	void FinishTile(const FCustomNavRuntimeRegion& Region, FRequestId Id, ECustomNavBuildStatus Status,
+		const FCustomNavDiagnostics& Diagnostics, FRevision Revision);
+	/** Ends every waiting tile and geometry request; on publication they carry the region revision. */
 	void ResolveTileWaiters(FCustomNavRuntimeRegion& Region, ECustomNavBuildStatus Status,
 		const FCustomNavDiagnostics& Diagnostics, FCustomNavReleasedData& Released);
 	/** Ends an unfinished tile request; once nothing waits for its tile, the tile returns to its settled state. */
 	void CancelTile(const FCustomNavBuildRecord& Record, FRequestId Id, FCustomNavReleasedData& Released);
-	/** Drops every tile of a region whose tile requests were all resolved. */
+	[[nodiscard]] ECustomNavSubmitStatus DecideGeometry(const FCustomNavTileGeometryRequest& Request,
+		FCustomNavGeometryDecision& OutDecision, FCustomNavDiagnostics& Diagnostics);
+	/** Applies a decision of DecideGeometry and fills the result of the accepted request. */
+	void AcceptGeometry(const FCustomNavTileGeometryRequest& Request, FCustomNavGeometryDecision& InOutDecision,
+		FCustomNavSubmitResult& OutResult, FCustomNavReleasedData& Released);
+	/**
+	 * Replaces what the coordinate contributes and starts a build when a loaded tile reads the old or the new geometry.
+	 * Returns false when none does. Tiles that wait for other input too stay out of the navmesh, so they start no build.
+	 */
+	[[nodiscard]] bool ChangeGeometry(FCustomNavRuntimeRegion& Region, const FIntPoint& Coord,
+		const FCustomNavTileContribution& Contribution, FCustomNavReleasedData& Released);
+	/** The loaded tile lacks input of a coordinate other than Coord, so no change of Coord can make it bakeable. */
+	[[nodiscard]] static bool IsMissingOtherInput(
+		const FCustomNavRuntimeRegion& Region, const FIntPoint& TileCoord, const FIntPoint& Coord);
+	[[nodiscard]] FRequestId AddGeometryRecord(
+		const FCustomNavRuntimeRegion& Region, const FCustomNavTileKey& Key, FRevision InputRevision);
+	/** Ends an unfinished geometry request. What it declared stays: other tiles may be built from it already. */
+	void CancelGeometry(const FCustomNavBuildRecord& Record, FRequestId Id);
+	/** Drops every tile and all declared geometry of a region whose tile requests were all resolved. */
 	static void ReleaseTiles(FCustomNavRuntimeRegion& Region, FCustomNavReleasedData& Released);
 	/**
 	 * Gives the region a builder state of its own. A streaming region's builder holds the input of its loaded tiles, and
@@ -309,6 +357,8 @@ private:
 	FRevision LastRevision = 0;
 	/** One counter for all tiles, so a tile that is unloaded and loaded again, anywhere, never repeats a generation. */
 	FGeneration LastTileGeneration = 0;
+	/** One counter for all declared geometry, so a region submitted again never repeats an input revision. */
+	FRevision LastInputRevision = 0;
 	/** Lets callers refuse submissions before validating input or acquiring the runtime lock. */
 	std::atomic<bool> bIsClosed{false};
 };

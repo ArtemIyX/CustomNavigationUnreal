@@ -42,7 +42,9 @@ void FCustomNavRuntimeState::ChangeTile(FCustomNavRuntimeRegion& Region, const F
 	if (Request.Kind != ECustomNavTileRequestKind::Unload)
 	{
 		Slot.Target.Generation = InOutDecision.Generation;
-		Slot.Target.InputRevision = Request.InputRevision;
+		Slot.Target.Source = Request.Source;
+		Slot.Target.InputRevision =
+			Slot.Target.IsReadingRegistry() ? Region.GeometryRegistry.GetLatestRevision() : Request.InputRevision;
 		Slot.Target.Geometry = InOutDecision.Geometry;
 	}
 	QueueTile(Region, Coord, Released);
@@ -51,21 +53,28 @@ void FCustomNavRuntimeState::ChangeTile(FCustomNavRuntimeRegion& Region, const F
 void FCustomNavRuntimeState::QueueTile(
 	FCustomNavRuntimeRegion& Region, const FIntPoint& Coord, FCustomNavReleasedData& Released)
 {
-	FCustomNavTileTarget& Pending = Region.Pending.Tiles.FindOrAdd(Coord);
-	Released.Geometry.Add(MoveTemp(Pending.Geometry));
-	Pending = Region.TileSlots.FindChecked(Coord).Target;
-	RestartTileBuild(Region, Coord, Released);
+	StageTile(Region, Coord, Released);
+	RestartTileBuild(Region, Released);
 }
 
-void FCustomNavRuntimeState::RestartTileBuild(
+void FCustomNavRuntimeState::StageTile(
 	FCustomNavRuntimeRegion& Region, const FIntPoint& Coord, FCustomNavReleasedData& Released)
 {
-	CancelPreparation(Region);
+	FCustomNavTileTarget& Pending = Region.Pending.Tiles.FindOrAdd(Coord);
+	Released.Geometry.Add(MoveTemp(Pending.Geometry));
+	// A tile with incomplete input is unloaded for the builder, so the other tiles are published without it.
+	const bool bIsBakeable = FindMissingInput(Region, Coord).IsEmpty();
+	Pending = bIsBakeable ? Region.TileSlots.FindChecked(Coord).Target : FCustomNavTileTarget();
 	// A running bake of another tile stays useful for the new build.
 	if (Region.RunningBake.Coord == Coord)
 	{
 		CancelBake(Region);
 	}
+}
+
+void FCustomNavRuntimeState::RestartTileBuild(FCustomNavRuntimeRegion& Region, FCustomNavReleasedData& Released)
+{
+	CancelPreparation(Region);
 	RetireMesh(Region, Released);
 	Region.Outcome = FCustomNavBuildOutcome();
 	Region.Revision = ++LastRevision;
@@ -79,12 +88,17 @@ void FCustomNavRuntimeState::ResolveTileWaiters(FCustomNavRuntimeRegion& Region,
 {
 	const bool bIsPublished = Status == ECustomNavBuildStatus::Success || FCustomNavTiledRegion::IsEmptyStatus(Status);
 	const FRevision Revision = bIsPublished ? Region.Revision : UnpublishedRevision;
+	for (const TPair<FIntPoint, FRequestId>& Pair : Region.GeometryRequests)
+	{
+		Builds.Finish(Pair.Value, Status, Diagnostics, Revision);
+	}
+	Region.GeometryRequests.Reset();
 	for (TMap<FIntPoint, FCustomNavTileSlot>::TIterator It(Region.TileSlots); It; ++It)
 	{
 		FCustomNavTileSlot& Slot = It.Value();
 		for (const FRequestId Id : Slot.Waiting)
 		{
-			Builds.Finish(Id, Status, Diagnostics, Revision);
+			FinishTile(Region, Id, Status, Diagnostics, Revision);
 		}
 		Slot.Waiting.Reset();
 		Slot.PendingUnloadGeneration = FCustomNavTileTarget::UnloadedGeneration;
@@ -118,6 +132,11 @@ void FCustomNavRuntimeState::CancelTile(
 	}
 	Released.Geometry.Add(MoveTemp(Slot.Target.Geometry));
 	Slot.Target = Slot.Settled;
+	if (Slot.Target.IsReadingRegistry())
+	{
+		// The declared geometry may have changed since the tile was settled.
+		Slot.Target.InputRevision = Region->GeometryRegistry.GetLatestRevision();
+	}
 	// A request waits only for an unfinished build, so the builder is awake and takes the withdrawal without a wake-up.
 	QueueTile(*Region, Coord, Released);
 }
@@ -148,4 +167,6 @@ void FCustomNavRuntimeState::ReleaseTiles(FCustomNavRuntimeRegion& Region, FCust
 		Released.Geometry.Add(MoveTemp(Pair.Value.Geometry));
 	}
 	Region.Pending.Tiles.Empty();
+	check(Region.GeometryRequests.IsEmpty());
+	Released.Contributions.Add(Region.GeometryRegistry.Reset());
 }

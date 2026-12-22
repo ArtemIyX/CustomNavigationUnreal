@@ -24,6 +24,8 @@ struct FCustomNavSubmitResult
 	uint64 Generation = 0;
 	/** Grid identity of an accepted SubmitRegion, unique across runtimes in this process. Zero for other submissions. */
 	uint64 GridRevision = 0;
+	/** Input revision of the coordinate after an accepted geometry request; the next one names it. Zero otherwise. */
+	uint64 InputRevision = 0;
 
 	[[nodiscard]] bool IsAccepted() const { return Status == ECustomNavSubmitStatus::Accepted; }
 };

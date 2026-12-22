@@ -10,6 +10,7 @@
 #include "Data/Struct/CustomNavigationPendingInput.h"
 #include "Data/Struct/CustomNavigationRegionRequest.h"
 #include "Runtime/CustomNavigationGeometryLease.h"
+#include "Runtime/CustomNavigationGeometryRegistry.h"
 #include "Runtime/CustomNavigationRegionBuild.h"
 
 /**
@@ -34,4 +35,6 @@ struct FCustomNavBuildTurn
 	ECustomNavTileResidency Residency = ECustomNavTileResidency::AllTiles;
 	/** Caller-driven regions: input of every coordinate as of the turn; null while none has. */
 	FCustomNavCoordinateInputMapPtr Inputs;
+	/** Streaming regions: geometry declared per tile coordinate, as of the turn. */
+	FCustomNavGeometryRegistry GeometryRegistry;
 };

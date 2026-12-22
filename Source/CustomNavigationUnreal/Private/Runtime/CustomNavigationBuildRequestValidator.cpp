@@ -52,13 +52,32 @@ bool FCustomNavBuildRequestValidator::ValidateUpdate(
 bool FCustomNavBuildRequestValidator::ValidateTile(
 	const FCustomNavTileAdmission& Request, FCustomNavDiagnostics& Diagnostics)
 {
-	if (Request.Key.Region.RegionId.IsNone())
+	if (!ValidateTileKey(Request.Key, Diagnostics))
+	{
+		return false;
+	}
+	if (Request.Geometry == nullptr)
+	{
+		return true;
+	}
+	if (Request.Source == ECustomNavTileInputSource::Registry && !Request.Geometry->IsEmpty())
+	{
+		Diagnostics.Error(ECustomNavDiagnosticCode::InvalidSubmission, StageName,
+			TEXT("A tile that reads declared geometry brings none of its own"));
+		return false;
+	}
+	return ValidateGeometry(*Request.Geometry, Diagnostics);
+}
+
+bool FCustomNavBuildRequestValidator::ValidateTileKey(const FCustomNavTileKey& Key, FCustomNavDiagnostics& Diagnostics)
+{
+	if (Key.Region.RegionId.IsNone())
 	{
 		Diagnostics.Error(
 			ECustomNavDiagnosticCode::InvalidSubmission, StageName, TEXT("The tile key has no region id"));
 		return false;
 	}
-	return Request.Geometry == nullptr || ValidateGeometry(*Request.Geometry, Diagnostics);
+	return true;
 }
 
 bool FCustomNavBuildRequestValidator::ValidateGeometry(

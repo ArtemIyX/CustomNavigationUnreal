@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Data/Struct/CustomNavigationTileContributor.h"
 
 /** One tile of a tiled region mesh (FCustomNavRegionMesh::Tiles). Plain data. */
 struct CUSTOMNAVIGATIONUNREAL_API FCustomNavTileInfo
@@ -23,6 +24,11 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavTileInfo
 	 * regions.
 	 */
 	uint64 InputRevision = 0;
+	/**
+	 * Streaming regions, tiles baked from declared geometry: every coordinate the bake depended on, in grid order, with
+	 * the revision it was baked from. Empty for other tiles.
+	 */
+	TArray<FCustomNavTileContributor> InputContributors;
 	/** Input collection and snapshot time of the tile when it was baked [ms]. */
 	double CollectMs = 0.0;
 	/** Worker build time of the tile when it was baked [ms]; 0 when collection found no geometry. */

@@ -297,6 +297,7 @@ void FCustomNavTileAssembler::AppendTileInfo(
 	Info.SourceRevision = Output.SourceRevision;
 	Info.Generation = Output.Generation;
 	Info.InputRevision = Output.InputRevision;
+	Info.InputContributors = Output.InputContributors;
 	Info.CollectMs = Output.CollectMs;
 	Info.BakeMs = Output.BakeMs;
 	Info.NumInputTriangles = Output.NumInputTriangles;

@@ -13,7 +13,7 @@ const FCustomNavTileSlot FCustomNavTileLifecycle::UnloadedSlot;
 ECustomNavSubmitStatus FCustomNavTileLifecycle::Decide(const FCustomNavTileAdmission& Request,
 	const FCustomNavRuntimeRegion& Region, FCustomNavTileDecision& OutDecision, FCustomNavDiagnostics& Diagnostics)
 {
-	if (!IsAddressable(Request, Region, Diagnostics))
+	if (!IsAddressable(Request.Key, Region, Diagnostics))
 	{
 		return ECustomNavSubmitStatus::InvalidInput;
 	}
@@ -31,11 +31,21 @@ ECustomNavSubmitStatus FCustomNavTileLifecycle::Decide(const FCustomNavTileAdmis
 bool FCustomNavTileLifecycle::NeedsGeometry(
 	const FCustomNavTileAdmission& Request, const FCustomNavTileDecision& Decision)
 {
-	return Decision.Transition == ECustomNavTileTransition::Change && Request.Kind != ECustomNavTileRequestKind::Unload;
+	return Decision.Transition == ECustomNavTileTransition::Change && Request.Kind != ECustomNavTileRequestKind::Unload
+		&& Request.Source == ECustomNavTileInputSource::Request;
+}
+
+bool FCustomNavTileLifecycle::IsSameInput(const FCustomNavTileAdmission& Request, const FCustomNavTileTarget& Target)
+{
+	if (Request.Source != Target.Source)
+	{
+		return false;
+	}
+	return Request.Source == ECustomNavTileInputSource::Registry || Request.InputRevision == Target.InputRevision;
 }
 
 bool FCustomNavTileLifecycle::IsAddressable(
-	const FCustomNavTileAdmission& Request, const FCustomNavRuntimeRegion& Region, FCustomNavDiagnostics& Diagnostics)
+	const FCustomNavTileKey& Key, const FCustomNavRuntimeRegion& Region, FCustomNavDiagnostics& Diagnostics)
 {
 	if (Region.Mode != ECustomNavRegionMode::Streaming)
 	{
@@ -43,7 +53,7 @@ bool FCustomNavTileLifecycle::IsAddressable(
 			FString::Printf(TEXT("Region %s is not streaming"), *Region.Request.Key.ToString()));
 		return false;
 	}
-	const FIntPoint& Coord = Request.Key.Coord;
+	const FIntPoint& Coord = Key.Coord;
 	if (!Region.Grid.Contains(Coord))
 	{
 		Diagnostics.Error(ECustomNavDiagnosticCode::InvalidTileRequest, FCustomNavBuildRequestValidator::StageName,
@@ -80,12 +90,14 @@ ECustomNavSubmitStatus FCustomNavTileLifecycle::DecideLoad(const FCustomNavTileA
 		OutDecision.Generation = FCustomNavTileTarget::UnloadedGeneration;
 		return ECustomNavSubmitStatus::Accepted;
 	}
-	if (Target.InputRevision != Request.InputRevision)
+	if (!IsSameInput(Request, Target))
 	{
 		const FIntPoint& Coord = Request.Key.Coord;
 		Diagnostics.Error(ECustomNavDiagnosticCode::InvalidTileRequest, FCustomNavBuildRequestValidator::StageName,
-			FString::Printf(TEXT("Tile (%d, %d) is loaded with input revision %llu; update it to change its input"),
-				Coord.X, Coord.Y, Target.InputRevision));
+			FString::Printf(
+				TEXT("Tile (%d, %d) is loaded with input revision %llu of %s; update it to change its input"), Coord.X,
+				Coord.Y, Target.InputRevision,
+				Target.IsReadingRegistry() ? TEXT("declared geometry") : TEXT("its own geometry")));
 		return ECustomNavSubmitStatus::InvalidInput;
 	}
 	OutDecision.Transition = ECustomNavTileTransition::Join;
@@ -104,8 +116,8 @@ ECustomNavSubmitStatus FCustomNavTileLifecycle::DecideUpdate(
 	{
 		return ECustomNavSubmitStatus::StaleRevision;
 	}
-	const bool bIsDuplicate = Target.InputRevision == Request.InputRevision;
-	OutDecision.Transition = bIsDuplicate ? ECustomNavTileTransition::Join : ECustomNavTileTransition::Change;
+	OutDecision.Transition =
+		IsSameInput(Request, Target) ? ECustomNavTileTransition::Join : ECustomNavTileTransition::Change;
 	OutDecision.Generation = Target.Generation;
 	return ECustomNavSubmitStatus::Accepted;
 }
