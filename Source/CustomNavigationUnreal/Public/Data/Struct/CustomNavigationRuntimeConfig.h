@@ -42,7 +42,8 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavRuntimeConfig
 	 * with another one. An update needs room next to the geometry of the build it replaces. A build that was cancelled or
 	 * replaced while the builder worked on it counts until the builder stops reading its geometry, which can be after its
 	 * result was collected. The input of a caller-driven coordinate counts for as long as it has input, because rebaking
-	 * a neighbour reads it again. The input of a loaded streaming tile counts for as long as the tile is loaded.
+	 * a neighbour reads it again. Own input of a loaded streaming tile counts while loaded. Declared geometry and its
+	 * measured chunk bounds count from preparation until the declaration is withdrawn or replaced and all readers drain.
 	 */
 	FByteCount MaxGeometryBytes = DefaultMaxGeometryBytes;
 	/** Regions that exist at the same time. Each keeps its published mesh and the tile data needed to rebuild a part. */

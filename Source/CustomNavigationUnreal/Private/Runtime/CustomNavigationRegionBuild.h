@@ -12,15 +12,17 @@
 struct FCustomNavBuildOutcome;
 struct FCustomNavBuildTurn;
 struct FCustomNavCancellation;
+struct FCustomNavDiagnostics;
 struct FCustomNavGeometryChunk;
+struct FCustomNavTileContribution;
 struct FCustomNavTileTarget;
 
 /**
  * Tiles of one runtime region: what is dirty, baked and published. Used by the builder thread only, so baking and
  * assembling need no lock. It survives from build to build, which lets an update rebake only the tiles it touches.
  *
- * A streaming region keeps the loaded tiles with their own geometry. A tile change makes the tile dirty, an unload
- * drops it, and every publication holds exactly the loaded tiles.
+ * A streaming region keeps the loaded tiles, with their own geometry unless they read the declared geometry of the turn.
+ * A tile change makes the tile dirty, an unload drops it, and every publication holds exactly the loaded tiles.
  */
 class FCustomNavRegionBuild
 {
@@ -50,6 +52,9 @@ public:
 	void Discard();
 	/** Bytes of the baked tile data kept for later publications. */
 	[[nodiscard]] int64 GetCacheBytes() const;
+	/** Reports that the tile reads a coordinate whose geometry nobody declared. */
+	static void AddMissingInput(
+		const FIntPoint& Coord, const FIntPoint& MissingCoord, FCustomNavDiagnostics& Diagnostics);
 
 private:
 	using FTileSources = TArray<const FCustomNavGeometryChunk*>;
@@ -69,6 +74,17 @@ private:
 	[[nodiscard]] bool IsOutputCurrent(const FCustomNavBuildTurn& Turn, const FCustomNavTileOutput& Output) const;
 	[[nodiscard]] FCustomNavBuildOutcome AssembleResident(const FCustomNavBuildTurn& Turn) const;
 
+	// Declared geometry of streaming regions, CustomNavigationRegionBuildRegistry.cpp
+	/**
+	 * Declared geometry that reaches the tile of Output, in grid order. Records what it came from in Output. Returns
+	 * false, with a failed Output, when an input is missing.
+	 */
+	[[nodiscard]] bool FindRegistrySources(
+		const FCustomNavBuildTurn& Turn, FTileSources& OutSources, FCustomNavTileOutput& Output) const;
+	/** Adds the chunks of the contribution that reach the tile of Coord and are not known yet. */
+	void AppendSources(const FCustomNavTileContribution& Contribution, const FIntPoint& Coord,
+		TSet<const FCustomNavGeometryChunk*>& InOutKnownChunks, FTileSources& InOutSources) const;
+
 	/** Geometry the tile of Output reads. Returns false, with a failed Output, when it cannot be found. */
 	[[nodiscard]] bool FindSources(const FCustomNavBuildTurn& Turn, const FCustomNavCancellation& Cancellation,
 		FTileSources& OutSources, FCustomNavTileOutput& Output) const;
@@ -79,9 +95,9 @@ private:
 	[[nodiscard]] bool AbsorbTiles(const FCustomNavBuildTurn& Turn);
 	void ApplyTile(const FIntPoint& Coord, const FCustomNavTileTarget& Target, FRevision Revision);
 	[[nodiscard]] bool IndexTiles(const FCustomNavCancellation& Cancellation);
-	/** What a bake of the tile reads: the region's geometry, or the tile's own in a streaming region. */
-	[[nodiscard]] const FCustomNavGeometryLease& GetBakeGeometry(
-		const FCustomNavBuildTurn& Turn, const FIntPoint& Coord) const;
+	/** Streaming regions: fills in the tile of Output and finds its own or the declared geometry. */
+	[[nodiscard]] bool FindStreamingSources(const FCustomNavBuildTurn& Turn, const FCustomNavCancellation& Cancellation,
+		FTileSources& OutSources, FCustomNavTileOutput& Output) const;
 
 	FCustomNavTiledRegion Tiles;
 	FCustomNavChunkBoundsCache ChunkBounds;

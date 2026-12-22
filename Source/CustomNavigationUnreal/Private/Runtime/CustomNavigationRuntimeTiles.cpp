@@ -30,6 +30,18 @@ FCustomNavTileResolveResult FCustomNavRuntime::ResolveTile(const FCustomNavTileR
 	return State->ResolveTile(Request);
 }
 
+FCustomNavSubmitResult FCustomNavRuntime::SubmitTileGeometry(const FCustomNavTileGeometryRequest& Request)
+{
+	const FCustomNavSubmitResult Result = State->SubmitTileGeometry(Request);
+	WakeIfAccepted(Result, *BuildThread);
+	return Result;
+}
+
+bool FCustomNavRuntime::GetTileState(const FCustomNavTileKey& Key, FCustomNavTileState& OutState) const
+{
+	return State->GetTileState(Key, OutState);
+}
+
 void FCustomNavRuntime::CollectTiles(
 	TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavTileCompletion>& OutCompletions)
 {

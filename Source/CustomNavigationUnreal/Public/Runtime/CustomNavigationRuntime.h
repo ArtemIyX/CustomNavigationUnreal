@@ -21,9 +21,11 @@
 #include "Data/Struct/CustomNavigationSubmitResult.h"
 #include "Data/Struct/CustomNavigationTileResidencyRequest.h"
 #include "Data/Struct/CustomNavigationTileCompletion.h"
+#include "Data/Struct/CustomNavigationTileGeometryRequest.h"
 #include "Data/Struct/CustomNavigationTileLoadRequest.h"
 #include "Data/Struct/CustomNavigationTileResolveRequest.h"
 #include "Data/Struct/CustomNavigationTileResolveResult.h"
+#include "Data/Struct/CustomNavigationTileState.h"
 #include "Data/Struct/CustomNavigationTileUnloadRequest.h"
 #include "Data/Struct/CustomNavigationTileUpdateRequest.h"
 #include "HAL/CriticalSection.h"
@@ -69,7 +71,7 @@ public:
 	 * reported by the completion, and one that reaches no baked tile is not reported at all.
 	 *
 	 * A Streaming region starts with every tile unloaded and completes at once as NoGeometry. Replacing a region ends its
-	 * unfinished tile requests as Superseded and drops its loaded tiles.
+	 * unfinished tile requests as Superseded and drops its loaded tiles and declared geometry.
 	 */
 	[[nodiscard]] FCustomNavSubmitResult SubmitRegion(const FCustomNavRegionBuildRequest& Request);
 	/**
@@ -94,8 +96,13 @@ public:
 	[[nodiscard]] FCustomNavSubmitResult SubmitTileResidency(const FCustomNavTileResidencyRequest& Request);
 
 	/**
-	 * Loads one tile of a Streaming region and gives it a new generation. The builder bakes it from Request.Geometry alone
-	 * and publishes the region with every other loaded tile; tile changes that arrive before the publication join it.
+	 * Loads one tile of a Streaming region and gives it a new generation. The builder bakes it from Request.Geometry alone,
+	 * or from the geometry declared with SubmitTileGeometry when Request.Source says so, and publishes the region with
+	 * every other loaded tile; tile changes that arrive before the publication join it.
+	 *
+	 * A tile that reads declared geometry needs a declaration, which may be an empty one, for every coordinate its input
+	 * bounds reach: itself and the neighbours its border extends into. While one is missing the tile is loaded but not part
+	 * of the navmesh, and its requests end as MissingInput. It is baked without another request once the last one arrives.
 	 *
 	 * A duplicate (the tile is loaded with the same InputRevision) is accepted with the tile's generation and bakes
 	 * nothing: it completes at once while the region is published, otherwise with the next publication, which carries the
@@ -121,6 +128,25 @@ public:
 	 * loaded tile is StaleRevision.
 	 */
 	[[nodiscard]] FCustomNavSubmitResult SubmitTileUnload(const FCustomNavTileUnloadRequest& Request);
+	/**
+	 * Declares, replaces or withdraws the geometry of one tile coordinate of a Streaming region. That neither loads the
+	 * tile nor unloads it: a neighbour is baked with the geometry of a tile that no query can see, and unloading a tile
+	 * keeps its geometry. The runtime holds it, against MaxGeometryBytes, until it is replaced or withdrawn, the region is
+	 * submitted again or removed, or the runtime shuts down. A withdrawn chunk is freed once no running bake reads it.
+	 *
+	 * Every loaded tile with ECustomNavTileInputSource::Registry that needs the coordinate, or that its old or new geometry
+	 * reaches, is baked again, and the request ends like a tile request with the publication that carries them. After a
+	 * withdrawal those that need the coordinate leave the navmesh. When no loaded tile is concerned, every such tile
+	 * waits for other input too, or the coordinate is in the requested state already, the request completes at once as
+	 * Success, with the current revision or zero while the region has none. That does not retry a failed build of the
+	 * region; a tile load, a tile update or a real change does. A later change of the same coordinate ends an unfinished one as Superseded. Cancel only ends the
+	 * request; the declaration stays.
+	 *
+	 * An ExpectedInputRevision that is not the coordinate's current one is StaleRevision. Unlike other submissions this one
+	 * reads every vertex, to find the tiles the geometry reaches, on the calling thread but outside the lock; geometry that
+	 * is not finite, or holds nothing at all, is InvalidInput. Collect the result with CollectTiles.
+	 */
+	[[nodiscard]] FCustomNavSubmitResult SubmitTileGeometry(const FCustomNavTileGeometryRequest& Request);
 	/**
 	 * Removes a region. Its unfinished build ends as Cancelled, and queries submitted for it yield MeshUnavailable.
 	 * Returns false if there is no such region.
@@ -185,6 +211,11 @@ public:
 	void CollectReachability(
 		TArray<FCustomNavRequestHandle>& InOutHandles, TArray<FCustomNavReachabilityCompletion>& OutCompletions);
 
+	/**
+	 * What queries see of a tile of a Streaming region and what is known about its geometry. Returns false, with a default
+	 * state, when the key's region, frame or grid identity is unknown, the region is not streaming, or the tile is outside its grid.
+	 */
+	[[nodiscard]] bool GetTileState(const FCustomNavTileKey& Key, FCustomNavTileState& OutState) const;
 	/** The published mesh of a region, or nullptr while it has no current one. */
 	[[nodiscard]] FCustomNavRegionMeshPtr GetCurrentMesh(const FCustomNavRegionKey& Key) const;
 	/**

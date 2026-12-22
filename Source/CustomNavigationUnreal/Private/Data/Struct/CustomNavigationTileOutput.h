@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Data/CustomNavigationTypes.h"
+#include "Data/Struct/CustomNavigationTileContributor.h"
 
 /**
  * Result of one tile of a tiled region for one batch, kept by the region's owner: staged until its batch publishes, then
@@ -16,10 +17,12 @@ struct FCustomNavTileOutput
 	ECustomNavBuildStatus Status = ECustomNavBuildStatus::None;
 	/** Desired revision of the region when the tile's geometry was collected. */
 	uint64 SourceRevision = 0;
-	/** Caller-driven regions: generation of the resident tile the result was baked for; 0 otherwise. */
+	/** Caller-driven and streaming regions: generation of the tile the result was baked for; 0 otherwise. */
 	uint64 Generation = 0;
-	/** Caller-driven regions: latest revision among the inputs the tile read; 0 otherwise. */
+	/** Caller-driven and streaming regions: latest revision among the inputs the tile read; 0 otherwise. */
 	uint64 InputRevision = 0;
+	/** Tiles baked from declared geometry: the coordinates the bake depended on and their revisions; empty otherwise. */
+	TArray<FCustomNavTileContributor> InputContributors;
 	/** Serialized Detour tile; empty when the tile has no walkable polygons. Copied again for every candidate navmesh. */
 	TArray<uint8> DetourData;
 	/** Polygons and detail triangles of the tile in world space, for debug drawing. Null for an empty tile. */

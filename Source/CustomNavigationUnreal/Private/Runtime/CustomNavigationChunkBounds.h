@@ -18,6 +18,8 @@ public:
 	 */
 	[[nodiscard]] static bool Compute(
 		const FCustomNavGeometryChunk& Chunk, const FCustomNavCancellation& Cancellation, FBox& OutBounds);
+	/** The bounds are those of a broken chunk whose extent cannot be told. */
+	[[nodiscard]] static bool IsUnbounded(const FBox& Bounds);
 
 private:
 	[[nodiscard]] static FBox MakeUnbounded();

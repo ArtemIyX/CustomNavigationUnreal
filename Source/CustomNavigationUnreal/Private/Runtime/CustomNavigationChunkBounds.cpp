@@ -37,6 +37,11 @@ bool FCustomNavChunkBounds::Compute(
 	return !Cancellation.IsCancelled();
 }
 
+bool FCustomNavChunkBounds::IsUnbounded(const FBox& Bounds)
+{
+	return Bounds.IsValid != 0 && Bounds.Equals(MakeUnbounded());
+}
+
 FBox FCustomNavChunkBounds::MakeUnbounded()
 {
 	return FBox(FVector(-UE_DOUBLE_BIG_NUMBER), FVector(UE_DOUBLE_BIG_NUMBER));

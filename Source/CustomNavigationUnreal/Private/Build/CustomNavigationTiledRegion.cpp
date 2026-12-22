@@ -339,7 +339,7 @@ int64 FCustomNavTiledRegion::GetOutputBytes(const FCustomNavTileOutputPtr& Outpu
 	const int64 DataBytes = static_cast<int64>(Output->DetourData.GetAllocatedSize());
 	const int64 DebugBytes =
 		Output->DebugMesh.IsValid() ? static_cast<int64>(Output->DebugMesh->GetAllocatedSize()) : 0;
-	return DataBytes + DebugBytes;
+	return DataBytes + DebugBytes + static_cast<int64>(Output->InputContributors.GetAllocatedSize());
 }
 
 bool FCustomNavTiledRegion::IsEmptyStatus(const ECustomNavBuildStatus Status)

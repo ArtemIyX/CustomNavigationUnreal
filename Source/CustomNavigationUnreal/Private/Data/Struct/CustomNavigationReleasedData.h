@@ -17,4 +17,5 @@ struct FCustomNavReleasedData
 	TArray<FCustomNavGeometryLeasePtr> Geometry;
 	TArray<FCustomNavCoordinateInputMapPtr> Inputs;
 	TArray<FCustomNavResidentTileMapPtr> ResidentTiles;
+	TArray<FCustomNavTileContributionMapPtr> Contributions;
 };

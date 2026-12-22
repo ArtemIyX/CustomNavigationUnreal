@@ -45,6 +45,11 @@ bool FCustomNavRuntimeState::Cancel(const FCustomNavRequestHandle& Handle)
 	{
 		return false;
 	}
+	if (Record->bIsGeometry)
+	{
+		CancelGeometry(*Record, Handle.Id);
+		return true;
+	}
 	if (Record->bIsTile)
 	{
 		CancelTile(*Record, Handle.Id, Released);
