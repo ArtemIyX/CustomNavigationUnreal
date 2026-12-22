@@ -34,6 +34,7 @@ bool FCustomNavTileGeometrySeamlessPlaneTest::RunTest(const FString& Parameters)
 	const FCustomNavTileKey Middle =
 		FCustomNavTileGeometryTestScene::MakeKey(Runtime, Padded, FCustomNavResidencyTestScene::Middle);
 	const double SeamX = FCustomNavResidencyTestScene::GetSeamX(Origin, West.Coord);
+	const int64 PaddedCacheBytes = Runtime.GetStats().TileCacheBytes;
 	// The reference tile brings the whole plane as its own input.
 	FCustomNavRuntimeTileScene::FGeometry FullInput =
 		FCustomNavResidencyTestScene::MakeFloor(Origin, West.Coord).Geometry;
@@ -42,6 +43,8 @@ bool FCustomNavTileGeometrySeamlessPlaneTest::RunTest(const FString& Parameters)
 		FCustomNavRuntimeTileScene::MakeLoad(FCustomNavTileGeometryTestScene::MakeKey(Runtime, Reference, West.Coord),
 			FCustomNavRuntimeTileScene::FirstInput, FullInput);
 	TestTrue(TEXT("The reference tile is loaded"), Env.LoadTile(FullLoad) != 0);
+	const int64 ReferenceCacheBytes = Runtime.GetStats().TileCacheBytes - PaddedCacheBytes;
+	TestTrue(TEXT("The registry tile cache charges its contributor metadata"), PaddedCacheBytes > ReferenceCacheBytes);
 
 	const FCustomNavRegionMeshPtr Mesh = Runtime.GetCurrentMesh(Padded);
 	FCustomNavResidencyTestScene::TestTiles(*this, TEXT("Padded"), Mesh, {West.Coord});

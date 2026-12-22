@@ -1,6 +1,7 @@
 // Created by Stalker7274
 
 #include "Data/Struct/CustomNavigationGeometryDecision.h"
+#include "Data/Struct/CustomNavigationRuntimeConfig.h"
 #include "Data/Struct/CustomNavigationTileGeometryRequest.h"
 #include "Runtime/CustomNavigationBuildRequestValidator.h"
 #include "Runtime/CustomNavigationRuntimeState.h"
@@ -64,14 +65,25 @@ bool FCustomNavRuntimeState::TryAcceptGeometry(const FCustomNavTileGeometryReque
 bool FCustomNavRuntimeState::PrepareContribution(const FCustomNavTileGeometryRequest& Request,
 	FCustomNavTileContribution& OutContribution, FCustomNavDiagnostics& Diagnostics) const
 {
-	const FByteCount GeometryBytes = FCustomNavGeometryLease::ComputeBytes(Request.Geometry);
-	if (!CanEverHold(GeometryBytes, Diagnostics)
-		|| !FCustomNavBuildRequestValidator::MeasureGeometry(Request.Geometry, OutContribution, Diagnostics))
+	const FByteCount ChunkBytes = FCustomNavGeometryLease::ComputeBytes(Request.Geometry);
+	const FByteCount BoundsBytes = FCustomNavRuntimeConfig::EstimateAllocationBytes(
+									   static_cast<SIZE_T>(Request.Geometry.Num()) * sizeof(FBox), alignof(FBox))
+								 + sizeof(TArray<FBox>);
+	if (ChunkBytes < 0 || ChunkBytes > MAX_int64 - BoundsBytes)
+	{
+		Diagnostics.Error(ECustomNavDiagnosticCode::SubmissionTooLarge, FCustomNavBuildRequestValidator::StageName,
+			TEXT("The geometry and its bounds exceed the submission size limit"));
+		return false;
+	}
+	const FByteCount GeometryBytes = ChunkBytes + BoundsBytes;
+	if (!CanEverHold(GeometryBytes, Diagnostics))
 	{
 		return false;
 	}
+	// The bounds share the contribution's lease, including while its immutable map is held by a bake.
 	OutContribution.Geometry = PrepareGeometry(Request.Geometry, GeometryBytes);
-	return true;
+	return !OutContribution.Geometry.IsValid()
+		|| FCustomNavBuildRequestValidator::MeasureGeometry(Request.Geometry, OutContribution, Diagnostics);
 }
 
 ECustomNavTileGeometryState FCustomNavRuntimeState::GetDeclaredState(const ECustomNavTileGeometryOperation Operation)

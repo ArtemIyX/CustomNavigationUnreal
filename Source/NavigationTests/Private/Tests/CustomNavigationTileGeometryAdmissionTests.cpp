@@ -94,6 +94,43 @@ bool FCustomNavTileGeometryRefusalTest::RunTest(const FString& Parameters)
 		FCustomNavTileGeometryTestScene::MakeKey(Runtime, Key, FCustomNavResidencyTestScene::West);
 	const FCustomNavRegionMeshPtr Mesh = Runtime.GetCurrentMesh(Key);
 	const uint64 Current = FCustomNavTileGeometryTestScene::GetInputRevision(Runtime, West);
+	const FCustomNavTileKey Middle =
+		FCustomNavTileGeometryTestScene::MakeKey(Runtime, Key, FCustomNavResidencyTestScene::Middle);
+	const FCustomNavTileKey East =
+		FCustomNavTileGeometryTestScene::MakeKey(Runtime, Key, FCustomNavResidencyTestScene::East);
+	const uint64 BuildRequestsBefore = Runtime.GetStats().NumBuildRequests;
+
+	FCustomNavTileGeometryRequest InvalidOperation = FCustomNavTileGeometryTestScene::MakeWithdrawal(West, Current);
+	InvalidOperation.Operation = static_cast<ECustomNavTileGeometryOperation>(MAX_uint8);
+	Env.TestRefused(
+		TEXT("Unknown operation"), Runtime.SubmitTileGeometry(InvalidOperation), ECustomNavSubmitStatus::InvalidInput);
+	FCustomNavTileLoadRequest InvalidLoad = FCustomNavTileGeometryTestScene::MakeLoad(Middle);
+	InvalidLoad.Source = static_cast<ECustomNavTileInputSource>(MAX_uint8);
+	Env.TestRefused(
+		TEXT("Unknown load source"), Runtime.SubmitTileLoad(InvalidLoad), ECustomNavSubmitStatus::InvalidInput);
+	FCustomNavTileState LoadedState;
+	TestTrue(TEXT("West has a loaded state"), Runtime.GetTileState(West, LoadedState));
+	FCustomNavTileUpdateRequest InvalidUpdate;
+	InvalidUpdate.Key = West;
+	InvalidUpdate.ExpectedGeneration = LoadedState.Generation;
+	InvalidUpdate.Source = static_cast<ECustomNavTileInputSource>(MAX_uint8);
+	Env.TestRefused(
+		TEXT("Unknown update source"), Runtime.SubmitTileUpdate(InvalidUpdate), ECustomNavSubmitStatus::InvalidInput);
+
+	FCustomNavTileGeometryRequest Orphan = FCustomNavTileGeometryTestScene::MakeFloor(East, Undeclared);
+	const TSharedRef<FCustomNavGeometryChunk, ESPMode::ThreadSafe> VertexOnly =
+		MakeShared<FCustomNavGeometryChunk, ESPMode::ThreadSafe>();
+	VertexOnly->Vertices.Add(
+		FCustomNavResidencyTestScene::GetTileCenter(FCustomNavTileGeometryTestScene::GetOrigin(), East.Coord));
+	Orphan.Geometry = {VertexOnly};
+	Env.TestRefused(
+		TEXT("Vertex-only declaration"), Runtime.SubmitTileGeometry(Orphan), ECustomNavSubmitStatus::InvalidInput);
+	FCustomNavTileGeometryTestScene::TestState(
+		*this, Runtime, East, ECustomNavTileQueryState::Unloaded, ECustomNavTileGeometryState::Missing);
+	FCustomNavTileGeometryTestScene::TestState(
+		*this, Runtime, Middle, ECustomNavTileQueryState::Unloaded, ECustomNavTileGeometryState::Available);
+	TestEqual(TEXT("Vertex-only input does not establish a revision"),
+		FCustomNavTileGeometryTestScene::GetInputRevision(Runtime, East), Undeclared);
 
 	Env.TestRefused(TEXT("Old revision"),
 		Runtime.SubmitTileGeometry(FCustomNavTileGeometryTestScene::MakeFloor(West, Undeclared)),
@@ -145,6 +182,8 @@ bool FCustomNavTileGeometryRefusalTest::RunTest(const FString& Parameters)
 		TEXT("Registry load with its own chunks"), Runtime.SubmitTileLoad(Mixed), ECustomNavSubmitStatus::InvalidInput);
 
 	TestTrue(TEXT("Refusals keep the published mesh"), Runtime.GetCurrentMesh(Key) == Mesh);
+	TestEqual(TEXT("Refusals leave no outstanding requests"), static_cast<uint64>(Runtime.GetStats().NumBuildRequests),
+		BuildRequestsBefore);
 	TestEqual(TEXT("Refusals keep the input revision"),
 		FCustomNavTileGeometryTestScene::GetInputRevision(Runtime, West), Current);
 	return true;

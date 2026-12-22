@@ -56,6 +56,11 @@ bool FCustomNavBuildRequestValidator::ValidateTile(
 	{
 		return false;
 	}
+	if (Request.Source != ECustomNavTileInputSource::Request && Request.Source != ECustomNavTileInputSource::Registry)
+	{
+		Diagnostics.Error(ECustomNavDiagnosticCode::InvalidSubmission, StageName, TEXT("Unknown tile input source"));
+		return false;
+	}
 	if (Request.Geometry == nullptr)
 	{
 		return true;

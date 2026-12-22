@@ -125,9 +125,14 @@ int32 FCustomNavRegionMesh::NumRebuiltTiles() const
 
 SIZE_T FCustomNavRegionMesh::GetAllocatedSize() const
 {
-	return PolyVertices.GetAllocatedSize() + PolyIndices.GetAllocatedSize() + PolyOffsets.GetAllocatedSize()
-		 + PolyAreas.GetAllocatedSize() + PolyRegions.GetAllocatedSize() + DetailVertices.GetAllocatedSize()
-		 + DetailTriangles.GetAllocatedSize() + DetailTrianglePolys.GetAllocatedSize()
-		 + StageTimingsMs.GetAllocatedSize() + Tiles.GetAllocatedSize()
-		 + (DetourMesh.IsValid() ? DetourMesh->GetAllocatedSize() : 0);
+	SIZE_T Size = PolyVertices.GetAllocatedSize() + PolyIndices.GetAllocatedSize() + PolyOffsets.GetAllocatedSize()
+				+ PolyAreas.GetAllocatedSize() + PolyRegions.GetAllocatedSize() + DetailVertices.GetAllocatedSize()
+				+ DetailTriangles.GetAllocatedSize() + DetailTrianglePolys.GetAllocatedSize()
+				+ StageTimingsMs.GetAllocatedSize() + Tiles.GetAllocatedSize()
+				+ (DetourMesh.IsValid() ? DetourMesh->GetAllocatedSize() : 0);
+	for (const FCustomNavTileInfo& Tile : Tiles)
+	{
+		Size += Tile.InputContributors.GetAllocatedSize();
+	}
+	return Size;
 }

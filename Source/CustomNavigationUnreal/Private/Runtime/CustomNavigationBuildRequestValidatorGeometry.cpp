@@ -15,6 +15,13 @@ bool FCustomNavBuildRequestValidator::ValidateGeometryRequest(
 		return false;
 	}
 	const bool bIsSet = Request.Operation == ECustomNavTileGeometryOperation::SetGeometry;
+	if (!bIsSet && Request.Operation != ECustomNavTileGeometryOperation::DeclareEmpty
+		&& Request.Operation != ECustomNavTileGeometryOperation::Withdraw)
+	{
+		Diagnostics.Error(
+			ECustomNavDiagnosticCode::InvalidSubmission, StageName, TEXT("Unknown tile geometry operation"));
+		return false;
+	}
 	if (bIsSet && Request.Geometry.IsEmpty())
 	{
 		Diagnostics.Error(ECustomNavDiagnosticCode::InvalidSubmission, StageName,
@@ -27,7 +34,24 @@ bool FCustomNavBuildRequestValidator::ValidateGeometryRequest(
 			TEXT("Only a request that sets geometry may carry any"));
 		return false;
 	}
-	return ValidateGeometry(Request.Geometry, Diagnostics);
+	if (!ValidateGeometry(Request.Geometry, Diagnostics))
+	{
+		return false;
+	}
+	if (!bIsSet)
+	{
+		return true;
+	}
+	for (const FCustomNavGeometryChunkPtr& Chunk : Request.Geometry)
+	{
+		if (!Chunk->Indices.IsEmpty() || !Chunk->SolidVolumes.IsEmpty())
+		{
+			return true;
+		}
+	}
+	Diagnostics.Error(ECustomNavDiagnosticCode::InvalidSubmission, StageName,
+		TEXT("No chunk of the request holds any geometry; declare the tile empty if it has none"));
+	return false;
 }
 
 bool FCustomNavBuildRequestValidator::MeasureGeometry(const TArray<FCustomNavGeometryChunkPtr>& Geometry,

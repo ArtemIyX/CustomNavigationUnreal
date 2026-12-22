@@ -18,7 +18,7 @@ struct FCustomNavTileGeometryRequest
 	 */
 	uint64 ExpectedInputRevision = 0;
 	/**
-	 * SetGeometry only, and not empty there: the complete contribution of the coordinate. Geometry may reach beyond the
+	 * SetGeometry only: the complete contribution of the coordinate, with indexed geometry or solid volumes. It may reach beyond the
 	 * tile; every tile it reaches reads it. The runtime shares the chunks, so they must never change after the
 	 * submission. The caller may drop its references as soon as the submission returns.
 	 */
