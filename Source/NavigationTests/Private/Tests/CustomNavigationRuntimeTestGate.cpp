@@ -28,6 +28,39 @@ void FCustomNavRuntimeTestGate::ReleaseBakes()
 	BakeReleased->Trigger();
 }
 
+void FCustomNavRuntimeTestGate::HoldBakeResults()
+{
+	const FScopeLock ScopeLock(&Lock);
+	BakeResultReleased->Reset();
+	BakeResultHeld->Reset();
+	bIsHoldingBakeResults = true;
+}
+
+void FCustomNavRuntimeTestGate::ReleaseBakeResults()
+{
+	const FScopeLock ScopeLock(&Lock);
+	bIsHoldingBakeResults = false;
+	BakeResultReleased->Trigger();
+}
+
+bool FCustomNavRuntimeTestGate::WaitForHeldBakeResult()
+{
+	return BakeResultHeld->Wait(TimeoutMs);
+}
+
+void FCustomNavRuntimeTestGate::OnTileBaked()
+{
+	{
+		const FScopeLock ScopeLock(&Lock);
+		if (!bIsHoldingBakeResults)
+		{
+			return;
+		}
+		BakeResultHeld->Trigger();
+	}
+	BakeResultReleased->Wait();
+}
+
 void FCustomNavRuntimeTestGate::HoldPublication()
 {
 	const FScopeLock ScopeLock(&Lock);
@@ -43,12 +76,18 @@ void FCustomNavRuntimeTestGate::ReleasePublication()
 	PublicationReleased->Trigger();
 }
 
+ICustomNavRuntimeProbe::FCandidatePtr FCustomNavRuntimeTestGate::TakeHeldCandidate()
+{
+	const FScopeLock ScopeLock(&Lock);
+	return MoveTemp(HeldCandidate);
+}
+
 bool FCustomNavRuntimeTestGate::WaitForHeldPublication()
 {
 	return PublicationHeld->Wait(TimeoutMs);
 }
 
-void FCustomNavRuntimeTestGate::OnBuildReadyToPublish()
+void FCustomNavRuntimeTestGate::OnBuildReadyToPublish(const FCandidatePtr& Candidate)
 {
 	{
 		const FScopeLock ScopeLock(&Lock);
@@ -56,6 +95,7 @@ void FCustomNavRuntimeTestGate::OnBuildReadyToPublish()
 		{
 			return;
 		}
+		HeldCandidate = Candidate;
 		PublicationHeld->Trigger();
 	}
 	PublicationReleased->Wait();
@@ -79,6 +119,7 @@ void FCustomNavRuntimeTestGate::ReleaseQueries()
 void FCustomNavRuntimeTestGate::ReleaseAll()
 {
 	ReleaseBakes();
+	ReleaseBakeResults();
 	ReleaseQueries();
 	ReleasePublication();
 }

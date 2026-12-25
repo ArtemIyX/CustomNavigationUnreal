@@ -25,8 +25,8 @@ struct CUSTOMNAVIGATIONUNREAL_API FCustomNavTileInfo
 	 */
 	uint64 InputRevision = 0;
 	/**
-	 * Streaming regions, tiles baked from declared geometry: every coordinate the bake depended on, in grid order, with
-	 * the revision it was baked from. Empty for other tiles.
+	 * Caller-driven regions, and tiles of streaming regions baked from declared geometry: every coordinate the bake
+	 * depended on, in grid order, with the revision it was baked from. Empty for other tiles.
 	 */
 	TArray<FCustomNavTileContributor> InputContributors;
 	/** Input collection and snapshot time of the tile when it was baked [ms]. */

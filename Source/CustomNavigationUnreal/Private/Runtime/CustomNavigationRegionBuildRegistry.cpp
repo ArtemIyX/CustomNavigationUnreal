@@ -3,11 +3,17 @@
 #include "Runtime/CustomNavigationRegionBuild.h"
 #include "Data/Struct/CustomNavigationBuildTurn.h"
 
+void FCustomNavRegionBuild::FreezeRegistryTile(const FCustomNavBuildTurn& Turn, FCustomNavTileOutput& Output) const
+{
+	Output.InputContributors = Turn.GeometryRegistry.FindContributors(Tiles.GetGrid(), Output.Coord);
+	Output.InputRevision = GetLatestInput(Output.InputContributors);
+	Output.CoverageRevision = Turn.GeometryRegistry.GetLatestRevision();
+}
+
 bool FCustomNavRegionBuild::FindRegistrySources(
 	const FCustomNavBuildTurn& Turn, FTileSources& OutSources, FCustomNavTileOutput& Output) const
 {
 	const FCustomNavTileGrid& Grid = Tiles.GetGrid();
-	Output.InputContributors = Turn.GeometryRegistry.FindContributors(Grid, Output.Coord);
 	// Geometry that spans several coordinates may be declared for each of them; one copy is enough.
 	TSet<const FCustomNavGeometryChunk*> KnownChunks;
 	for (const FCustomNavTileContributor& Contributor : Output.InputContributors)
@@ -19,7 +25,6 @@ bool FCustomNavRegionBuild::FindRegistrySources(
 			AddMissingInput(Output.Coord, Contributor.Coord, Output.Diagnostics);
 			return false;
 		}
-		Output.InputRevision = FMath::Max(Output.InputRevision, Contributor.InputRevision);
 		const FCustomNavTileContribution& Contribution = Turn.GeometryRegistry.Get(Contributor.Coord);
 		if (FCustomNavGeometryRegistry::IsReaching(Grid, Output.Coord, Contribution.Bounds))
 		{

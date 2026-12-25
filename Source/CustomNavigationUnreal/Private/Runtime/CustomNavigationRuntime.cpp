@@ -106,6 +106,13 @@ bool FCustomNavRuntime::IsPathFinishedForTesting(const FCustomNavRequestHandle& 
 {
 	return State->IsPathFinishedForTesting(Handle);
 }
+
+ECustomNavPublicationVerdict FCustomNavRuntime::ReplayCandidateForTesting(
+	const ICustomNavRuntimeProbe::FCandidatePtr& Candidate)
+{
+	check(Candidate.IsValid());
+	return State->ReplayCandidateForTesting(*Candidate);
+}
 #endif
 
 void FCustomNavRuntime::Shutdown()

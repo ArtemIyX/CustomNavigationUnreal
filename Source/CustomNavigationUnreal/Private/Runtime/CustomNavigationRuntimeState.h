@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Data/Enums/CustomNavigationPublicationVerdict.h"
 #include "Data/Struct/CustomNavigationCancellation.h"
 #include "Data/Struct/CustomNavigationQueryRecord.h"
 #include "Data/Struct/CustomNavigationReleasedData.h"
@@ -26,6 +27,7 @@ struct FCustomNavPathCompletion;
 struct FCustomNavPathSubmission;
 struct FCustomNavProjectionCompletion;
 struct FCustomNavProjectionSubmission;
+struct FCustomNavPublicationCandidate;
 struct FCustomNavQueryJob;
 struct FCustomNavRaycastCompletion;
 struct FCustomNavRaycastSubmission;
@@ -43,6 +45,7 @@ struct FCustomNavTileDecision;
 struct FCustomNavTileGeometryRequest;
 struct FCustomNavTileKey;
 struct FCustomNavTileLoadRequest;
+struct FCustomNavTileOutput;
 struct FCustomNavTileResolveRequest;
 struct FCustomNavTileResolveResult;
 struct FCustomNavTileState;
@@ -52,7 +55,8 @@ struct FCustomNavTileUpdateRequest;
 /**
  * Everything the callers of FCustomNavRuntime and its workers share, behind one lock. The lock is only held to move
  * requests, results and pointers. Validation, dirty tile lookup, baking, assembly, searches and freeing large data
- * happen outside it.
+ * happen outside it. Only the last check of a finished build is made under it, so no change can come between the check
+ * and the publication.
  *
  * A region that waits for the builder is in BuildOrder. The builder takes it out for one turn and puts it back while its
  * build is unfinished. Submissions go to the back and the region being built to the front, so a region that is submitted
@@ -116,6 +120,8 @@ public:
 	[[nodiscard]] FCustomNavRuntimeStats GetStats() const;
 #if WITH_DEV_AUTOMATION_TESTS
 	[[nodiscard]] bool IsPathFinishedForTesting(const FCustomNavRequestHandle& Handle) const;
+	[[nodiscard]] ECustomNavPublicationVerdict ReplayCandidateForTesting(
+		const FCustomNavPublicationCandidate& Candidate);
 #endif
 	/** Ends every unfinished request as Cancelled, removes the regions and refuses later submissions. */
 	void Close();
@@ -124,18 +130,24 @@ public:
 	/** Takes the next region that waits for the builder. Returns false when there is none. */
 	[[nodiscard]] bool BeginBuildTurn(FCustomNavBuildTurn& OutTurn);
 	/**
-	 * Announces the bake of a tile, so a change of the tile can cancel it. Returns nullptr when the turn's build was
-	 * replaced, cancelled or removed meanwhile.
+	 * Announces the bake of a frozen tile, so a change of the tile can cancel it. Returns nullptr when the turn's build was
+	 * replaced, cancelled or removed meanwhile, or the tile is not what the region wants.
 	 */
 	[[nodiscard]] TSharedPtr<FCustomNavCancellation, ESPMode::ThreadSafe> BeginBake(
-		const FCustomNavBuildTurn& Turn, const FIntPoint& Coord);
+		const FCustomNavBuildTurn& Turn, const FCustomNavTileOutput& Tile);
+	/**
+	 * The baked tile still is what the region wants. A build that replaced the turn's one reuses it then, unless the grid
+	 * was replaced too.
+	 */
+	[[nodiscard]] bool CanStage(const FCustomNavBuildTurn& Turn, const FCustomNavTileOutput& Tile);
 	/** Gives up the geometry of a turn whose build is about to finish, so its memory is free when the caller hears of it. */
 	void ReleaseGeometry(FCustomNavBuildTurn& Turn);
 	/**
-	 * Publishes the outcome of the turn's build and ends its request. Returns false, changing nothing, when the build was
-	 * replaced, cancelled or removed meanwhile.
+	 * Publishes the outcome of the turn's build and ends its requests, in one step with the check that everything it was
+	 * made from is current. Returns false, publishing nothing and ending no request, when the build was replaced, cancelled
+	 * or removed meanwhile, or the candidate is stale.
 	 */
-	[[nodiscard]] bool FinishBuild(const FCustomNavBuildTurn& Turn, const FCustomNavBuildOutcome& Outcome);
+	[[nodiscard]] bool FinishBuild(const FCustomNavBuildTurn& Turn, const FCustomNavPublicationCandidate& Candidate);
 	/** @param TileCacheBytes Tile data the region's builder keeps after the turn. */
 	void EndBuildTurn(const FCustomNavBuildTurn& Turn, int64 TileCacheBytes);
 
@@ -150,6 +162,8 @@ private:
 	static constexpr int32 CollectBlockSize = 256;
 
 	[[nodiscard]] static FRequestId MakeRequestId();
+	/** Reports the bug behind a RestartBuilder. Not under the lock, because collecting a call stack is slow. */
+	static void ReportStaleResult(const FCustomNavBuildTurn& Turn, ECustomNavPublicationVerdict Verdict);
 	[[nodiscard]] bool IsClosed() const;
 	[[nodiscard]] ECustomNavSubmitStatus CaptureUpdateGrid(const FCustomNavRegionUpdateRequest& Request,
 		FCustomNavTileGrid& OutGrid, FRevision& OutGridRevision, FRevision& OutRevision,
@@ -233,6 +247,14 @@ private:
 	[[nodiscard]] FCustomNavRuntimeRegion* FindInstance(const FCustomNavRegionKey& Key, FInstanceId InstanceId);
 	/** The region of the turn, or nullptr when it does not work on the turn's build any more. */
 	[[nodiscard]] FCustomNavRuntimeRegion* FindTurnRegion(const FCustomNavBuildTurn& Turn);
+	/** Checks the candidate against the region and, when it is current, makes its outcome the region's. */
+	[[nodiscard]] ECustomNavPublicationVerdict TryPublish(FCustomNavRuntimeRegion& Region,
+		const FCustomNavPublicationCandidate& Candidate, FCustomNavReleasedData& Released);
+	/**
+	 * The builder made something for the region's current build that the region does not want, which is a runtime bug. Its
+	 * tiles start over from what the region wants, and the build and its requests go on.
+	 */
+	void RestartBuilder(FCustomNavRuntimeRegion& Region, FCustomNavReleasedData& Released);
 	[[nodiscard]] bool IsCurrent(const FCustomNavRegionKey& Key, FInstanceId InstanceId, FRevision Revision) const;
 	[[nodiscard]] ECustomNavSubmitStatus CheckBuildAdmission(const FCustomNavRegionKey& Key);
 	[[nodiscard]] FCustomNavRuntimeRegion* FindResidencyRegion(const FCustomNavTileResidencyRequest& Request);
@@ -357,6 +379,8 @@ private:
 	FRevision LastRevision = 0;
 	/** One counter for all tiles, so a tile that is unloaded and loaded again, anywhere, never repeats a generation. */
 	FGeneration LastTileGeneration = 0;
+	/** One counter for all accepted tile changes, see FCustomNavTileTarget::DesiredRevision. */
+	FRevision LastTileRevision = 0;
 	/** One counter for all declared geometry, so a region submitted again never repeats an input revision. */
 	FRevision LastInputRevision = 0;
 	/** Lets callers refuse submissions before validating input or acquiring the runtime lock. */

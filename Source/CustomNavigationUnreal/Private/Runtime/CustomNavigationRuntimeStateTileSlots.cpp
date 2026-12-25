@@ -42,6 +42,7 @@ void FCustomNavRuntimeState::ChangeTile(FCustomNavRuntimeRegion& Region, const F
 	if (Request.Kind != ECustomNavTileRequestKind::Unload)
 	{
 		Slot.Target.Generation = InOutDecision.Generation;
+		Slot.Target.DesiredRevision = ++LastTileRevision;
 		Slot.Target.Source = Request.Source;
 		Slot.Target.InputRevision =
 			Slot.Target.IsReadingRegistry() ? Region.GeometryRegistry.GetLatestRevision() : Request.InputRevision;

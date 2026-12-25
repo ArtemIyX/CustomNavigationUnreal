@@ -2,7 +2,6 @@
 
 #include "Data/Struct/CustomNavigationBuildCompletion.h"
 #include "Data/Struct/CustomNavigationBuildTurn.h"
-#include "Query/CustomNavigationDetourMesh.h"
 #include "Data/Struct/CustomNavigationTileCompletion.h"
 #include "Runtime/CustomNavigationRuntimeProbe.h"
 #include "Runtime/CustomNavigationRuntimeState.h"
@@ -24,6 +23,7 @@ bool FCustomNavRuntimeState::BeginBuildTurn(FCustomNavBuildTurn& OutTurn)
 	OutTurn.RegionInstanceId = Region.InstanceId;
 	OutTurn.CoordinateFrame = Region.CoordinateFrame;
 	OutTurn.Mode = Region.Mode;
+	OutTurn.GridRevision = Region.GridRevision;
 	OutTurn.Revision = Region.Revision;
 	OutTurn.BuildId = Region.BuildId;
 	OutTurn.Pending = MoveTemp(Region.Pending);
@@ -36,22 +36,6 @@ bool FCustomNavRuntimeState::BeginBuildTurn(FCustomNavBuildTurn& OutTurn)
 	OutTurn.Inputs = Region.Residency.Inputs;
 	OutTurn.GeometryRegistry = Region.GeometryRegistry;
 	return true;
-}
-
-TSharedPtr<FCustomNavCancellation, ESPMode::ThreadSafe> FCustomNavRuntimeState::BeginBake(
-	const FCustomNavBuildTurn& Turn, const FIntPoint& Coord)
-{
-	const TSharedRef<FCustomNavCancellation, ESPMode::ThreadSafe> Cancellation =
-		MakeShared<FCustomNavCancellation, ESPMode::ThreadSafe>();
-	const FScopeLock ScopeLock(&Lock);
-	FCustomNavRuntimeRegion* const Region = FindTurnRegion(Turn);
-	if (Region == nullptr)
-	{
-		return nullptr;
-	}
-	Region->RunningBake.Coord = Coord;
-	Region->RunningBake.Cancellation = Cancellation;
-	return Cancellation;
 }
 
 void FCustomNavRuntimeState::ReleaseGeometry(FCustomNavBuildTurn& Turn)
@@ -67,37 +51,6 @@ void FCustomNavRuntimeState::ReleaseGeometry(FCustomNavBuildTurn& Turn)
 	{
 		RegionGeometry = MoveTemp(Region->Geometry);
 	}
-}
-
-bool FCustomNavRuntimeState::FinishBuild(const FCustomNavBuildTurn& Turn, const FCustomNavBuildOutcome& Outcome)
-{
-	// Measured before the lock: the retained limit needs the size of the mesh once readers are the only holders.
-	FCustomNavMeshAllocationSizes MeshBytes;
-	if (Outcome.Mesh.IsValid())
-	{
-		MeshBytes.NativeBytes =
-			Outcome.Mesh->DetourMesh.IsValid() ? static_cast<int64>(Outcome.Mesh->DetourMesh->GetAllocatedSize()) : 0;
-		MeshBytes.RegionBytes =
-			static_cast<int64>(sizeof(FCustomNavRegionMesh) + Outcome.Mesh->GetAllocatedSize()) - MeshBytes.NativeBytes;
-	}
-#if WITH_DEV_AUTOMATION_TESTS
-	if (Outcome.Mesh.IsValid() && ProbeForTesting.IsValid())
-	{
-		ProbeForTesting->OnBuildReadyToPublish();
-	}
-#endif
-	FCustomNavReleasedData Released;
-	const FScopeLock ScopeLock(&Lock);
-	FCustomNavRuntimeRegion* const Region = FindTurnRegion(Turn);
-	if (Region == nullptr)
-	{
-		return false;
-	}
-	ResolveBuild(*Region, Outcome.Status, Outcome.Diagnostics, Released);
-	RetireMesh(*Region, Released);
-	Region->Outcome = Outcome;
-	Region->MeshBytes = MeshBytes;
-	return true;
 }
 
 void FCustomNavRuntimeState::EndBuildTurn(const FCustomNavBuildTurn& Turn, const int64 TileCacheBytes)

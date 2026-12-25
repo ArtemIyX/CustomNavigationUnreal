@@ -21,8 +21,15 @@ struct FCustomNavTileOutput
 	uint64 Generation = 0;
 	/** Caller-driven and streaming regions: latest revision among the inputs the tile read; 0 otherwise. */
 	uint64 InputRevision = 0;
-	/** Tiles baked from declared geometry: the coordinates the bake depended on and their revisions; empty otherwise. */
+	/** Streaming regions: the change that gave the tile its input, see FCustomNavTileTarget; 0 otherwise. */
+	uint64 DesiredRevision = 0;
+	/**
+	 * Caller-driven regions and tiles baked from declared geometry: the coordinates the bake depended on, in grid order,
+	 * and their revisions, missing ones included; empty otherwise.
+	 */
 	TArray<FCustomNavTileContributor> InputContributors;
+	/** Tiles baked from declared geometry: latest revision of any declaration when InputContributors was collected. */
+	uint64 CoverageRevision = 0;
 	/** Serialized Detour tile; empty when the tile has no walkable polygons. Copied again for every candidate navmesh. */
 	TArray<uint8> DetourData;
 	/** Polygons and detail triangles of the tile in world space, for debug drawing. Null for an empty tile. */

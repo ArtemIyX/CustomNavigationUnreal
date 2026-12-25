@@ -33,19 +33,28 @@ public:
 	[[nodiscard]] bool Absorb(const FCustomNavBuildTurn& Turn);
 	/** The tile to bake next; false when every dirty tile has a result and the region can be published. */
 	[[nodiscard]] bool FindNextTile(FIntPoint& OutCoord) const;
-	[[nodiscard]] static FCustomNavBuildToken MakeToken(const FCustomNavBuildTurn& Turn, const FIntPoint& Coord);
-	/** Bakes one tile from the geometry of the turn. The result carries the status; it is not staged yet. */
-	[[nodiscard]] FCustomNavTileOutputPtr BakeTile(
-		const FCustomNavBuildTurn& Turn, const FIntPoint& Coord, const FCustomNavCancellation& Cancellation) const;
+	/**
+	 * Starts the result of a tile with everything the bake is for: the tile's load and revision, and every coordinate it
+	 * reads with its revision, all as of the turn.
+	 */
+	[[nodiscard]] TSharedRef<FCustomNavTileOutput, ESPMode::ThreadSafe> FreezeTile(
+		const FCustomNavBuildTurn& Turn, const FIntPoint& Coord) const;
+	[[nodiscard]] static FCustomNavBuildToken MakeToken(
+		const FCustomNavBuildTurn& Turn, const FCustomNavTileOutput& Output);
+	/** Bakes a frozen tile from the geometry of the turn. The result carries the status; it is not staged yet. */
+	void BakeTile(const FCustomNavBuildTurn& Turn, const FCustomNavCancellation& Cancellation,
+		FCustomNavTileOutput& Output) const;
 	/** Keeps the result of a finished tile for the next publication. */
 	[[nodiscard]] bool TryStage(const FCustomNavTileOutputPtr& Output);
 	/**
-	 * Caller-driven regions: marks every resident tile dirty again whose result was baked for another generation or from
-	 * other input, so it is baked before the region is assembled. Returns true when it marked any.
+	 * Caller-driven and streaming regions: marks every tile dirty again whose result was baked for another load or
+	 * revision or from other input, so it is baked before the region is assembled. Returns true when it marked any.
 	 */
 	[[nodiscard]] bool RedirtyStaleTiles(const FCustomNavBuildTurn& Turn);
 	/** Puts the whole region together from new and cached tiles. Changes nothing until Commit. */
 	[[nodiscard]] FCustomNavBuildOutcome Assemble(const FCustomNavBuildTurn& Turn) const;
+	/** Caller-driven and streaming regions: the tiles Assemble puts together, in grid order. Empty for other regions. */
+	[[nodiscard]] TArray<FCustomNavTileOutputPtr> GetAssembledTiles(const FCustomNavBuildTurn& Turn) const;
 	/** The assembled outcome was published: its new tiles become the cache. */
 	void Commit(FRevision Revision);
 	/** The build failed: its new tiles are dropped and stay dirty, so the next submission bakes them again. */
@@ -61,29 +70,42 @@ private:
 
 	// Caller-driven regions, CustomNavigationRegionBuildResidency.cpp
 	void AbsorbResidency(const FCustomNavBuildTurn& Turn);
+	/** Fills in the generation of the resident tile and every coordinate its clip bounds reach, in grid order. */
+	void FreezeResidentTile(const FCustomNavBuildTurn& Turn, FCustomNavTileOutput& Output) const;
 	/**
-	 * Geometry the resident tile of Output reads: the chunks of every coordinate its clip bounds reach, in grid order.
-	 * Fills the tile's generation and input revision. Returns false, with a failed Output, when an input is missing.
+	 * Geometry the resident tile of Output reads: the chunks of its contributors. Returns false, with a failed Output, when
+	 * an input is missing.
 	 */
 	[[nodiscard]] bool FindResidentSources(
 		const FCustomNavBuildTurn& Turn, FTileSources& OutSources, FCustomNavTileOutput& Output) const;
 	[[nodiscard]] TArray<FIntPoint> GetResidentTiles() const;
-	/** Latest revision among the inputs the tile reads, or none when one of them is missing. */
-	[[nodiscard]] TOptional<FRevision> FindInputRevision(const FCustomNavBuildTurn& Turn, const FIntPoint& Coord) const;
-	/** The output was baked for the tile's current generation and from its current input. */
-	[[nodiscard]] bool IsOutputCurrent(const FCustomNavBuildTurn& Turn, const FCustomNavTileOutput& Output) const;
+	[[nodiscard]] bool IsResidentOutputCurrent(
+		const FCustomNavBuildTurn& Turn, const FCustomNavTileOutput& Output) const;
 	[[nodiscard]] FCustomNavBuildOutcome AssembleResident(const FCustomNavBuildTurn& Turn) const;
 
 	// Declared geometry of streaming regions, CustomNavigationRegionBuildRegistry.cpp
+	/** Fills in the coordinates whose declared geometry the tile depends on. */
+	void FreezeRegistryTile(const FCustomNavBuildTurn& Turn, FCustomNavTileOutput& Output) const;
 	/**
-	 * Declared geometry that reaches the tile of Output, in grid order. Records what it came from in Output. Returns
-	 * false, with a failed Output, when an input is missing.
+	 * Declared geometry of the contributors that reaches the tile of Output, in grid order. Returns false, with a failed
+	 * Output, when an input is missing.
 	 */
 	[[nodiscard]] bool FindRegistrySources(
 		const FCustomNavBuildTurn& Turn, FTileSources& OutSources, FCustomNavTileOutput& Output) const;
 	/** Adds the chunks of the contribution that reach the tile of Coord and are not known yet. */
 	void AppendSources(const FCustomNavTileContribution& Contribution, const FIntPoint& Coord,
 		TSet<const FCustomNavGeometryChunk*>& InOutKnownChunks, FTileSources& InOutSources) const;
+
+	/** Fills in the load and revision of the streaming tile, and what it reads. */
+	void FreezeStreamingTile(const FCustomNavBuildTurn& Turn, FCustomNavTileOutput& Output) const;
+	[[nodiscard]] bool IsStreamingOutputCurrent(
+		const FCustomNavBuildTurn& Turn, const FCustomNavTileOutput& Output) const;
+	/** The output was baked for the tile's current load and revision and from its current input, as of the turn. */
+	[[nodiscard]] bool IsOutputCurrent(const FCustomNavBuildTurn& Turn, const FCustomNavTileOutput& Output) const;
+	/** Tiles of the turn's region have a load of their own: it is caller-driven or streaming. */
+	[[nodiscard]] static bool HasTileIdentity(const FCustomNavBuildTurn& Turn);
+	/** Latest revision among the contributors. */
+	[[nodiscard]] static FRevision GetLatestInput(const TArray<FCustomNavTileContributor>& Contributors);
 
 	/** Geometry the tile of Output reads. Returns false, with a failed Output, when it cannot be found. */
 	[[nodiscard]] bool FindSources(const FCustomNavBuildTurn& Turn, const FCustomNavCancellation& Cancellation,
@@ -95,7 +117,7 @@ private:
 	[[nodiscard]] bool AbsorbTiles(const FCustomNavBuildTurn& Turn);
 	void ApplyTile(const FIntPoint& Coord, const FCustomNavTileTarget& Target, FRevision Revision);
 	[[nodiscard]] bool IndexTiles(const FCustomNavCancellation& Cancellation);
-	/** Streaming regions: fills in the tile of Output and finds its own or the declared geometry. */
+	/** Streaming regions: finds the tile's own or the declared geometry. */
 	[[nodiscard]] bool FindStreamingSources(const FCustomNavBuildTurn& Turn, const FCustomNavCancellation& Cancellation,
 		FTileSources& OutSources, FCustomNavTileOutput& Output) const;
 

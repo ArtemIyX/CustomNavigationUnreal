@@ -17,6 +17,11 @@ struct FCustomNavTileTarget
 	FGeneration Generation = UnloadedGeneration;
 	/** The caller's version of Geometry, or the latest registry change that concerns a tile that reads the registry. */
 	uint64 InputRevision = 0;
+	/**
+	 * The runtime's own number of the change that set this target. InputRevision is the caller's and may return to an
+	 * earlier value with other geometry; this one never repeats.
+	 */
+	uint64 DesiredRevision = 0;
 	ECustomNavTileInputSource Source = ECustomNavTileInputSource::Request;
 	/** Own input of a loaded tile, shared with the builder; null for a tile that reads the registry. */
 	FCustomNavGeometryLeasePtr Geometry;

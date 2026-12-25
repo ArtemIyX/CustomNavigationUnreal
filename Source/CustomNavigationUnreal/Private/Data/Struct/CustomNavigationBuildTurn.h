@@ -23,6 +23,8 @@ struct FCustomNavBuildTurn
 	uint64 RegionInstanceId = 0;
 	uint64 CoordinateFrame = 0;
 	ECustomNavRegionMode Mode = ECustomNavRegionMode::Full;
+	/** Revision that last replaced the region's grid. */
+	uint64 GridRevision = 0;
 	uint64 Revision = 0;
 	/** Build the step belongs to. The step's outcome counts only while the region still works on this build. */
 	uint64 BuildId = 0;
