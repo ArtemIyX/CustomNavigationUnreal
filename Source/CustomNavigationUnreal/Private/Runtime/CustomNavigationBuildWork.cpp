@@ -4,7 +4,9 @@
 #include "Build/CustomNavigationTiledRegion.h"
 #include "Data/Struct/CustomNavigationBuildOutcome.h"
 #include "Data/Struct/CustomNavigationBuildTurn.h"
+#include "Data/Struct/CustomNavigationPublicationCandidate.h"
 #include "Data/Struct/CustomNavigationTileOutput.h"
+#include "Query/CustomNavigationDetourMesh.h"
 #include "Runtime/CustomNavigationRuntimeProbe.h"
 #include "Runtime/CustomNavigationRuntimeState.h"
 
@@ -36,7 +38,7 @@ bool FCustomNavBuildWork::RunNext()
 		const FCustomNavBuildOutcome Outcome = Turn.Build->Assemble(Turn);
 		if (Outcome.Status != ECustomNavBuildStatus::Cancelled)
 		{
-			Finish(Turn, Outcome);
+			FinishRegion(Turn, Outcome);
 		}
 	}
 	State.EndBuildTurn(Turn, Turn.Build->GetCacheBytes());
@@ -45,16 +47,23 @@ bool FCustomNavBuildWork::RunNext()
 
 void FCustomNavBuildWork::BakeTile(FCustomNavBuildTurn& Turn, const FIntPoint& Coord)
 {
-	const TSharedPtr<FCustomNavCancellation, ESPMode::ThreadSafe> Cancellation = State.BeginBake(Turn, Coord);
+	const FTileOutputRef Output = Turn.Build->FreezeTile(Turn, Coord);
+	const TSharedPtr<FCustomNavCancellation, ESPMode::ThreadSafe> Cancellation = State.BeginBake(Turn, *Output);
 	if (!Cancellation.IsValid())
 	{
 		return;
 	}
 	if (Probe.IsValid())
 	{
-		Probe->OnBakeStarting(FCustomNavRegionBuild::MakeToken(Turn, Coord), *Cancellation);
+		Probe->OnBakeStarting(FCustomNavRegionBuild::MakeToken(Turn, *Output), *Cancellation);
 	}
-	const FCustomNavTileOutputPtr Output = Turn.Build->BakeTile(Turn, Coord, *Cancellation);
+	Turn.Build->BakeTile(Turn, *Cancellation, *Output);
+#if WITH_DEV_AUTOMATION_TESTS
+	if (Probe.IsValid())
+	{
+		Probe->OnTileBaked();
+	}
+#endif
 	if (Output->Status == ECustomNavBuildStatus::Cancelled)
 	{
 		// The tile stays dirty. Whoever cancelled the bake already ended or replaced the build.
@@ -62,42 +71,102 @@ void FCustomNavBuildWork::BakeTile(FCustomNavBuildTurn& Turn, const FIntPoint& C
 	}
 	if (Output->Status == ECustomNavBuildStatus::Success || FCustomNavTiledRegion::IsEmptyStatus(Output->Status))
 	{
-		if (Turn.Build->TryStage(Output))
-		{
-			return;
-		}
-		FCustomNavBuildOutcome Outcome;
-		Outcome.Status = ECustomNavBuildStatus::BuildFailed;
-		Outcome.Diagnostics.Error(ECustomNavDiagnosticCode::TileAssemblyFailed, FCustomNavTiledRegion::StageName,
-			TEXT("Tile data exceeds the region staging budget"));
-		Finish(Turn, Outcome);
+		StageTile(Turn, Output);
 		return;
 	}
-	FailTile(Turn, *Output);
+	FailTile(Turn, Output);
 }
 
-void FCustomNavBuildWork::FailTile(FCustomNavBuildTurn& Turn, const FCustomNavTileOutput& Output)
+void FCustomNavBuildWork::StageTile(FCustomNavBuildTurn& Turn, const FTileOutputRef& Output)
 {
-	const FCustomNavDiagnostic* const FirstError = Output.Diagnostics.FirstError();
+	// A refused tile stays dirty. The change that made it stale already asked for another bake if one is still wanted.
+	if (!State.CanStage(Turn, *Output) || Turn.Build->TryStage(Output))
+	{
+		return;
+	}
+	FCustomNavBuildOutcome Outcome;
+	Outcome.Status = ECustomNavBuildStatus::BuildFailed;
+	Outcome.Diagnostics.Error(ECustomNavDiagnosticCode::TileAssemblyFailed, FCustomNavTiledRegion::StageName,
+		TEXT("Tile data exceeds the region staging budget"));
+	FinishFailedTile(Turn, Output, Outcome);
+}
+
+void FCustomNavBuildWork::FailTile(FCustomNavBuildTurn& Turn, const FTileOutputRef& Output)
+{
+	const FCustomNavDiagnostic* const FirstError = Output->Diagnostics.FirstError();
 	const FString FailedStage = FirstError != nullptr ? FirstError->Stage.ToString() : FString(TEXT("unknown"));
 	FCustomNavBuildOutcome Outcome;
-	Outcome.Status = Output.Status;
+	Outcome.Status = Output->Status;
 	Outcome.Diagnostics.Error(ECustomNavDiagnosticCode::TileBuildFailed, FCustomNavTiledRegion::StageName,
-		FString::Printf(TEXT("Tile (%d, %d) failed at stage %s; the build is discarded"), Output.Coord.X,
-			Output.Coord.Y, *FailedStage));
-	Outcome.Diagnostics.Append(Output.Diagnostics);
-	Finish(Turn, Outcome);
+		FString::Printf(TEXT("Tile (%d, %d) failed at stage %s; the build is discarded"), Output->Coord.X,
+			Output->Coord.Y, *FailedStage));
+	Outcome.Diagnostics.Append(Output->Diagnostics);
+	FinishFailedTile(Turn, Output, Outcome);
 }
 
-void FCustomNavBuildWork::Finish(FCustomNavBuildTurn& Turn, const FCustomNavBuildOutcome& Outcome)
+void FCustomNavBuildWork::FinishRegion(FCustomNavBuildTurn& Turn, const FCustomNavBuildOutcome& Outcome)
+{
+	const FCandidateRef Candidate = MakeCandidate(Turn, Outcome);
+	Candidate->Tiles = Turn.Build->GetAssembledTiles(Turn);
+	Candidate->bIsWholeRegion = true;
+	Finish(Turn, Candidate);
+}
+
+void FCustomNavBuildWork::FinishFailedTile(
+	FCustomNavBuildTurn& Turn, const FTileOutputRef& Output, const FCustomNavBuildOutcome& Outcome)
+{
+	const FCandidateRef Candidate = MakeCandidate(Turn, Outcome);
+	Candidate->Tiles.Add(Output);
+	Finish(Turn, Candidate);
+}
+
+FCustomNavBuildWork::FCandidateRef FCustomNavBuildWork::MakeCandidate(
+	const FCustomNavBuildTurn& Turn, const FCustomNavBuildOutcome& Outcome)
+{
+	const FCandidateRef Candidate = MakeShared<FCustomNavPublicationCandidate, ESPMode::ThreadSafe>();
+	Candidate->Key = Turn.Request.Key;
+	Candidate->RegionInstanceId = Turn.RegionInstanceId;
+	Candidate->CoordinateFrame = Turn.CoordinateFrame;
+	Candidate->GridRevision = Turn.GridRevision;
+	Candidate->Revision = Turn.Revision;
+	Candidate->BuildId = Turn.BuildId;
+	Candidate->Outcome = Outcome;
+	if (Outcome.Mesh.IsValid())
+	{
+		const FCustomNavRegionMesh& Mesh = *Outcome.Mesh;
+		const int64 NativeBytes =
+			Mesh.DetourMesh.IsValid() ? static_cast<int64>(Mesh.DetourMesh->GetAllocatedSize()) : 0;
+		Candidate->MeshBytes.NativeBytes = NativeBytes;
+		Candidate->MeshBytes.RegionBytes =
+			static_cast<int64>(sizeof(FCustomNavRegionMesh) + Mesh.GetAllocatedSize()) - NativeBytes;
+	}
+	return Candidate;
+}
+
+void FCustomNavBuildWork::Finish(FCustomNavBuildTurn& Turn, const FCandidateRef& Candidate)
 {
 	State.ReleaseGeometry(Turn);
-	if (!State.FinishBuild(Turn, Outcome))
+#if WITH_DEV_AUTOMATION_TESTS
+	if (Candidate->bIsWholeRegion && Probe.IsValid())
+	{
+		if (Probe->ConsumeStaleCandidate() && !Candidate->Tiles.IsEmpty())
+		{
+			const TSharedRef<FCustomNavTileOutput, ESPMode::ThreadSafe> Stale =
+				MakeShared<FCustomNavTileOutput, ESPMode::ThreadSafe>(*Candidate->Tiles[0]);
+			++Stale->DesiredRevision;
+			Candidate->Tiles[0] = Stale;
+			Candidate->bIsInjectedStale = true;
+		}
+		Probe->OnBuildReadyToPublish(Candidate);
+	}
+#endif
+	if (!State.FinishBuild(Turn, *Candidate))
 	{
 		// A newer submission took over. The tiles it does not touch keep their results for the next publication.
 		return;
 	}
-	if (Outcome.Status == ECustomNavBuildStatus::Success || FCustomNavTiledRegion::IsEmptyStatus(Outcome.Status))
+	const ECustomNavBuildStatus Status = Candidate->Outcome.Status;
+	if (Status == ECustomNavBuildStatus::Success || FCustomNavTiledRegion::IsEmptyStatus(Status))
 	{
 		Turn.Build->Commit(Turn.Revision);
 		return;

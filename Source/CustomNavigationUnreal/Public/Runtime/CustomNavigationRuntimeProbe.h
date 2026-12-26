@@ -2,18 +2,23 @@
 
 #pragma once
 
+#include "Templates/SharedPointer.h"
+
 /**
  * INTERNAL: for automation tests only. Not a stable API.
  */
 
 struct FCustomNavBuildToken;
 struct FCustomNavCancellation;
+struct FCustomNavPublicationCandidate;
 struct FCustomNavRequestHandle;
 
 /** Lets a test hold the workers of FCustomNavRuntime at a known point instead of relying on timing. */
 class ICustomNavRuntimeProbe
 {
 public:
+	using FCandidatePtr = TSharedPtr<const FCustomNavPublicationCandidate, ESPMode::ThreadSafe>;
+
 	virtual ~ICustomNavRuntimeProbe() = default;
 
 	/**
@@ -35,8 +40,14 @@ public:
 	virtual void OnResidencyCaptured() {}
 	/** Runs after the chunk array is copied and its budget is held, before final admission. */
 	virtual void OnGeometryPrepared() {}
-	/** Runs on the builder after a mesh was assembled, before publication takes the lock. */
-	virtual void OnBuildReadyToPublish() {}
+	/** Runs on the builder after a tile was baked or failed, before its result is checked. */
+	virtual void OnTileBaked() {}
+	/**
+	 * Runs on the builder after a mesh was assembled, before publication takes the lock. Keeping the candidate lets a test
+	 * replay it later with FCustomNavRuntime::ReplayCandidateForTesting.
+	 */
+	virtual void OnBuildReadyToPublish(const FCandidatePtr& Candidate) {}
+	virtual bool ConsumeStaleCandidate() { return false; }
 	/** Runs after a collection block releases the lock. */
 	virtual void OnCollectionBlockFinished() {}
 #endif

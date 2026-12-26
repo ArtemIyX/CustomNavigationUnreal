@@ -70,6 +70,37 @@ TArray<FCustomNavTileContributor> FCustomNavGeometryRegistry::FindContributors(
 	return Contributors;
 }
 
+bool FCustomNavGeometryRegistry::IsCurrent(const FCustomNavTileGrid& Grid, const FIntPoint& TileCoord,
+	const TArray<FCustomNavTileContributor>& Contributors, const FRevision CoverageRevision) const
+{
+	for (const FCustomNavTileContributor& Contributor : Contributors)
+	{
+		const FCustomNavTileContribution& Contribution = Get(Contributor.Coord);
+		if (Contribution.Revision != Contributor.InputRevision || Contribution.State != Contributor.State)
+		{
+			return false;
+		}
+	}
+	return CoverageRevision == LatestRevision || !IsReachedSince(Grid, TileCoord, CoverageRevision);
+}
+
+bool FCustomNavGeometryRegistry::IsReachedSince(
+	const FCustomNavTileGrid& Grid, const FIntPoint& TileCoord, const FRevision Revision) const
+{
+	if (!Contributions.IsValid())
+	{
+		return false;
+	}
+	for (const TPair<FIntPoint, FCustomNavTileContribution>& Pair : *Contributions)
+	{
+		if (Pair.Value.Revision > Revision && IsReaching(Grid, TileCoord, Pair.Value.Bounds))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 bool FCustomNavGeometryRegistry::IsReaching(
 	const FCustomNavTileGrid& Grid, const FIntPoint& TileCoord, const FBox& Bounds)
 {

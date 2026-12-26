@@ -34,6 +34,12 @@ public:
 	 */
 	[[nodiscard]] TArray<FCustomNavTileContributor> FindContributors(
 		const FCustomNavTileGrid& Grid, const FIntPoint& TileCoord) const;
+	/**
+	 * FindContributors would still return Contributors, which it returned when GetLatestRevision was CoverageRevision. Only
+	 * looks at the contributors and at what was declared since.
+	 */
+	[[nodiscard]] bool IsCurrent(const FCustomNavTileGrid& Grid, const FIntPoint& TileCoord,
+		const TArray<FCustomNavTileContributor>& Contributors, FRevision CoverageRevision) const;
 	/** Geometry with these bounds reaches into what a bake of the tile reads. */
 	[[nodiscard]] static bool IsReaching(
 		const FCustomNavTileGrid& Grid, const FIntPoint& TileCoord, const FBox& Bounds);
@@ -42,6 +48,10 @@ public:
 		const FCustomNavTileGrid& Grid, const FIntPoint& TileCoord, const FIntPoint& Coord);
 
 private:
+	/** Geometry declared after Revision reaches into what a bake of the tile reads. */
+	[[nodiscard]] bool IsReachedSince(
+		const FCustomNavTileGrid& Grid, const FIntPoint& TileCoord, FRevision Revision) const;
+
 	static const FCustomNavTileContribution MissingContribution;
 
 	FCustomNavTileContributionMapPtr Contributions;

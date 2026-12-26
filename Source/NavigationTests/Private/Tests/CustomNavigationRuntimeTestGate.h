@@ -26,8 +26,17 @@ public:
 	/** From now on the builder stops before it bakes this tile. Replaces the tile chosen before. */
 	void HoldBake(const FCustomNavRegionKey& Key, const FIntPoint& Coord);
 	void ReleaseBakes();
+	/** From now on the builder stops after every bake, when a change can no longer cut the bake short. */
+	void HoldBakeResults();
+	void ReleaseBakeResults();
+	[[nodiscard]] bool WaitForHeldBakeResult();
 	void HoldPublication();
+	void RejectNextCandidate();
+	virtual bool ConsumeStaleCandidate() override;
+	/** The candidate of the held publication. The gate keeps no reference to it afterwards. */
+	[[nodiscard]] FCandidatePtr TakeHeldCandidate();
 	void ReleasePublication();
+	void ReleasePublicationOnce();
 	[[nodiscard]] bool WaitForHeldPublication();
 	/** From now on the query worker stops before every query. */
 	void HoldQueries();
@@ -65,7 +74,8 @@ public:
 	virtual void OnUpdateGridCaptured() override;
 	virtual void OnResidencyCaptured() override;
 	virtual void OnGeometryPrepared() override;
-	virtual void OnBuildReadyToPublish() override;
+	virtual void OnTileBaked() override;
+	virtual void OnBuildReadyToPublish(const FCandidatePtr& Candidate) override;
 	virtual void OnCollectionBlockFinished() override;
 
 private:
@@ -100,15 +110,21 @@ private:
 	FCustomNavRequestHandle ReplacementHandle;
 	FCustomNavRuntime* RuntimeToCancelOnCollect = nullptr;
 	FCustomNavRequestHandle HandleToCancelOnCollect;
+	FCandidatePtr HeldCandidate;
 	uint8 bHasUsedGameThread : 1 = 0;
 	uint8 bIsHoldingQueries : 1 = 0;
 	uint8 bIsHoldingPublication : 1 = 0;
+	uint8 bRejectNextCandidate : 1 = 0;
+	uint8 bHoldNextPublication : 1 = 0;
+	uint8 bIsHoldingBakeResults : 1 = 0;
 
 	FEventRef BakeReleased{EEventMode::ManualReset};
 	FEventRef QueryReleased{EEventMode::ManualReset};
 	FEventRef BakeHeld{EEventMode::AutoReset};
 	FEventRef QueryHeld{EEventMode::AutoReset};
 	FEventRef QueryShutdownReturned{EEventMode::AutoReset};
+	FEventRef BakeResultReleased{EEventMode::ManualReset};
+	FEventRef BakeResultHeld{EEventMode::AutoReset};
 	FEventRef PublicationReleased{EEventMode::ManualReset};
 	FEventRef PublicationHeld{EEventMode::AutoReset};
 };

@@ -11,6 +11,8 @@ struct FCustomNavBuilderTile
 {
 	uint64 Generation = 0;
 	uint64 InputRevision = 0;
+	/** FCustomNavTileTarget::DesiredRevision of the change that gave the tile its input. */
+	uint64 DesiredRevision = 0;
 	ECustomNavTileInputSource Source = ECustomNavTileInputSource::Request;
 	/** Null for a tile that reads the registry. */
 	FCustomNavGeometryLeasePtr Geometry;

@@ -5,7 +5,7 @@
 #include "CoreMinimal.h"
 #include "Data/Enums/CustomNavigationTileGeometryState.h"
 
-/** One tile coordinate whose declared geometry a tile was baked from, as it was at that time. */
+/** One tile coordinate whose geometry a tile was baked from, as it was at that time. */
 struct FCustomNavTileContributor
 {
 	FIntPoint Coord = FIntPoint::ZeroValue;

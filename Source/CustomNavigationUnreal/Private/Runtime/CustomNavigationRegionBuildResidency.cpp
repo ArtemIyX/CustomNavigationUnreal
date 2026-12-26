@@ -5,6 +5,7 @@
 #include "Data/Struct/CustomNavigationBuildOutcome.h"
 #include "Data/Struct/CustomNavigationBuildTurn.h"
 #include "Data/Struct/CustomNavigationTileAssemblyInput.h"
+#include "Runtime/CustomNavigationPublicationGuard.h"
 
 void FCustomNavRegionBuild::AbsorbResidency(const FCustomNavBuildTurn& Turn)
 {
@@ -36,26 +37,42 @@ void FCustomNavRegionBuild::AbsorbResidency(const FCustomNavBuildTurn& Turn)
 	Tiles.MarkDirty(DirtyTiles, Turn.Revision);
 }
 
-bool FCustomNavRegionBuild::FindResidentSources(
-	const FCustomNavBuildTurn& Turn, FTileSources& OutSources, FCustomNavTileOutput& Output) const
+void FCustomNavRegionBuild::FreezeResidentTile(const FCustomNavBuildTurn& Turn, FCustomNavTileOutput& Output) const
 {
 	Output.Generation = Generations.FindRef(Output.Coord);
 	TArray<FIntPoint> InputTiles;
 	Tiles.GetGrid().FindInputTiles(Output.Coord, InputTiles);
+	Output.InputContributors.Reserve(InputTiles.Num());
 	for (const FIntPoint& InputCoord : InputTiles)
 	{
+		FCustomNavTileContributor& Contributor = Output.InputContributors.AddDefaulted_GetRef();
+		Contributor.Coord = InputCoord;
 		const FCustomNavCoordinateInput* const Input = Turn.Inputs.IsValid() ? Turn.Inputs->Find(InputCoord) : nullptr;
+		if (Input != nullptr)
+		{
+			Contributor.State = Input->Geometry->GetChunks().IsEmpty() ? ECustomNavTileGeometryState::ExplicitlyEmpty
+																	   : ECustomNavTileGeometryState::Available;
+			Contributor.InputRevision = Input->Revision;
+		}
+	}
+	Output.InputRevision = GetLatestInput(Output.InputContributors);
+	Output.DesiredRevision = FMath::Max(Output.Generation, Output.InputRevision);
+}
+
+bool FCustomNavRegionBuild::FindResidentSources(
+	const FCustomNavBuildTurn& Turn, FTileSources& OutSources, FCustomNavTileOutput& Output) const
+{
+	for (const FCustomNavTileContributor& Contributor : Output.InputContributors)
+	{
 		// Admission refuses a resident tile without its inputs, so this is a bug in the runtime.
-		if (!ensure(Input != nullptr))
+		if (!ensure(Contributor.State != ECustomNavTileGeometryState::Missing))
 		{
 			Output.Status = ECustomNavBuildStatus::InvalidInput;
-			Output.Diagnostics.Error(ECustomNavDiagnosticCode::TileInputMissing, FCustomNavTiledRegion::StageName,
-				FString::Printf(TEXT("Tile (%d, %d) reads coordinate (%d, %d), which has no input"), Output.Coord.X,
-					Output.Coord.Y, InputCoord.X, InputCoord.Y));
+			AddMissingInput(Output.Coord, Contributor.Coord, Output.Diagnostics);
 			return false;
 		}
-		Output.InputRevision = FMath::Max(Output.InputRevision, Input->Revision);
-		for (const FCustomNavGeometryChunkPtr& Chunk : Input->Geometry->GetChunks())
+		const FCustomNavCoordinateInput& Input = Turn.Inputs->FindChecked(Contributor.Coord);
+		for (const FCustomNavGeometryChunkPtr& Chunk : Input.Geometry->GetChunks())
 		{
 			OutSources.Add(Chunk.Get());
 		}
@@ -77,60 +94,12 @@ TArray<FIntPoint> FCustomNavRegionBuild::GetResidentTiles() const
 	return Coords;
 }
 
-TOptional<FCustomNavRegionBuild::FRevision> FCustomNavRegionBuild::FindInputRevision(
-	const FCustomNavBuildTurn& Turn, const FIntPoint& Coord) const
-{
-	if (!Turn.Inputs.IsValid())
-	{
-		return NullOpt;
-	}
-	TArray<FIntPoint> InputTiles;
-	Tiles.GetGrid().FindInputTiles(Coord, InputTiles);
-	FRevision Revision = 0;
-	for (const FIntPoint& InputCoord : InputTiles)
-	{
-		const FCustomNavCoordinateInput* const Input = Turn.Inputs->Find(InputCoord);
-		if (Input == nullptr)
-		{
-			return NullOpt;
-		}
-		Revision = FMath::Max(Revision, Input->Revision);
-	}
-	return Revision;
-}
-
-bool FCustomNavRegionBuild::IsOutputCurrent(const FCustomNavBuildTurn& Turn, const FCustomNavTileOutput& Output) const
+bool FCustomNavRegionBuild::IsResidentOutputCurrent(
+	const FCustomNavBuildTurn& Turn, const FCustomNavTileOutput& Output) const
 {
 	const FRevision* const Generation = Generations.Find(Output.Coord);
-	const TOptional<FRevision> InputRevision = FindInputRevision(Turn, Output.Coord);
 	const bool bIsSameGeneration = Generation != nullptr && *Generation == Output.Generation;
-	return bIsSameGeneration && InputRevision.IsSet() && InputRevision.GetValue() == Output.InputRevision;
-}
-
-bool FCustomNavRegionBuild::RedirtyStaleTiles(const FCustomNavBuildTurn& Turn)
-{
-	if (Turn.Residency != ECustomNavTileResidency::CallerDriven)
-	{
-		return false;
-	}
-	TArray<FIntPoint> StaleTiles;
-	for (const FCustomNavTileCandidate& Candidate : Tiles.ComposeCandidates(GetResidentTiles()))
-	{
-		if (!IsOutputCurrent(Turn, *Candidate.Output))
-		{
-			StaleTiles.Add(Candidate.Output->Coord);
-		}
-	}
-	if (StaleTiles.IsEmpty())
-	{
-		return false;
-	}
-	// Residency changes cancel and drop the results they make stale, so this is a runtime bug. Baking the tiles again
-	// still keeps a stale result out of the navmesh and the region publishable.
-	ensureMsgf(false, TEXT("%d tiles of %s were baked for a generation or input that is not current"), StaleTiles.Num(),
-		*Turn.Request.Key.ToString());
-	Tiles.MarkDirty(StaleTiles, Turn.Revision);
-	return true;
+	return bIsSameGeneration && FCustomNavPublicationGuard::HasSameInputs(Turn.Inputs, Output.InputContributors);
 }
 
 FCustomNavBuildOutcome FCustomNavRegionBuild::AssembleResident(const FCustomNavBuildTurn& Turn) const

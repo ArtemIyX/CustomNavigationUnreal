@@ -180,11 +180,16 @@ bool FCustomNavRuntimeState::ChangeGeometry(FCustomNavRuntimeRegion& Region, con
 			&& (FCustomNavGeometryRegistry::IsRequired(Region.Grid, Pair.Key, Coord)
 				|| FCustomNavGeometryRegistry::IsReaching(Region.Grid, Pair.Key, OldBounds)
 				|| FCustomNavGeometryRegistry::IsReaching(Region.Grid, Pair.Key, Contribution.Bounds));
-		if (!bIsAffected || IsMissingOtherInput(Region, Pair.Key, Coord))
+		if (!bIsAffected)
 		{
 			continue;
 		}
 		Pair.Value.Target.InputRevision = Contribution.Revision;
+		Pair.Value.Target.DesiredRevision = ++LastTileRevision;
+		if (IsMissingOtherInput(Region, Pair.Key, Coord))
+		{
+			continue;
+		}
 		StageTile(Region, Pair.Key, Released);
 		bIsAnyTileAffected = true;
 	}

@@ -49,7 +49,8 @@ bool FCustomNavRegionBuild::FindNextTile(FIntPoint& OutCoord) const
 	return Tiles.FindNextTile(OutCoord);
 }
 
-FCustomNavBuildToken FCustomNavRegionBuild::MakeToken(const FCustomNavBuildTurn& Turn, const FIntPoint& Coord)
+FCustomNavBuildToken FCustomNavRegionBuild::MakeToken(
+	const FCustomNavBuildTurn& Turn, const FCustomNavTileOutput& Output)
 {
 	FCustomNavBuildToken Token;
 	Token.Key = Turn.Request.Key;
@@ -57,23 +58,22 @@ FCustomNavBuildToken FCustomNavRegionBuild::MakeToken(const FCustomNavBuildTurn&
 	Token.RequestId = Turn.BuildId;
 	Token.RegionInstanceId = Turn.RegionInstanceId;
 	Token.OriginGeneration = Turn.CoordinateFrame;
-	Token.TileCoord = Coord;
+	Token.TileCoord = Output.Coord;
+	Token.GridRevision = Turn.GridRevision;
+	Token.TileGeneration = Output.Generation;
+	Token.TileRevision = Output.DesiredRevision;
+	Token.InputContributors = Output.InputContributors;
 	return Token;
 }
 
-FCustomNavTileOutputPtr FCustomNavRegionBuild::BakeTile(
-	const FCustomNavBuildTurn& Turn, const FIntPoint& Coord, const FCustomNavCancellation& Cancellation) const
+void FCustomNavRegionBuild::BakeTile(
+	const FCustomNavBuildTurn& Turn, const FCustomNavCancellation& Cancellation, FCustomNavTileOutput& Output) const
 {
-	const TSharedRef<FCustomNavTileOutput, ESPMode::ThreadSafe> Output =
-		MakeShared<FCustomNavTileOutput, ESPMode::ThreadSafe>();
-	Output->Coord = Coord;
-	Output->SourceRevision = Turn.Revision;
 	FTileSources Sources;
-	if (FindSources(Turn, Cancellation, Sources, *Output))
+	if (FindSources(Turn, Cancellation, Sources, Output))
 	{
-		BakeSources(Turn, Sources, Cancellation, *Output);
+		BakeSources(Turn, Sources, Cancellation, Output);
 	}
-	return Output;
 }
 
 bool FCustomNavRegionBuild::FindSources(const FCustomNavBuildTurn& Turn, const FCustomNavCancellation& Cancellation,
@@ -96,7 +96,7 @@ bool FCustomNavRegionBuild::FindSources(const FCustomNavBuildTurn& Turn, const F
 		OutSources = FCustomNavChunkBoundsCache::FindSources(
 			Geometry.GetChunks(), Tiles.GetGrid(), Output.Coord, Cancellation, Geometry.GetSourceIndex());
 	}
-	Output.CollectMs = FPlatformTime::ToMilliseconds64(FPlatformTime::Cycles64() - StartCycles);
+	Output.CollectMs += FPlatformTime::ToMilliseconds64(FPlatformTime::Cycles64() - StartCycles);
 	return bIsFound;
 }
 
@@ -104,12 +104,10 @@ bool FCustomNavRegionBuild::FindStreamingSources(const FCustomNavBuildTurn& Turn
 	const FCustomNavCancellation& Cancellation, FTileSources& OutSources, FCustomNavTileOutput& Output) const
 {
 	const FCustomNavBuilderTile& Tile = LoadedTiles.FindChecked(Output.Coord);
-	Output.Generation = Tile.Generation;
 	if (Tile.Source == ECustomNavTileInputSource::Registry)
 	{
 		return FindRegistrySources(Turn, OutSources, Output);
 	}
-	Output.InputRevision = Tile.InputRevision;
 	OutSources = FCustomNavChunkBoundsCache::FindSources(
 		Tile.Geometry->GetChunks(), Tiles.GetGrid(), Output.Coord, Cancellation, Tile.Geometry->GetSourceIndex());
 	return true;
@@ -122,7 +120,7 @@ void FCustomNavRegionBuild::BakeSources(const FCustomNavBuildTurn& Turn, const F
 	const FCustomNavTileGrid& Grid = Tiles.GetGrid();
 	const FIntPoint& Coord = Output.Coord;
 	FCustomNavBuildSnapshot Snapshot;
-	Output.Status = CustomNavigation::BuildSnapshotFromSources(MakeToken(Turn, Coord), Grid.MakeSnapshotFrame(Coord),
+	Output.Status = CustomNavigation::BuildSnapshotFromSources(MakeToken(Turn, Output), Grid.MakeSnapshotFrame(Coord),
 		Turn.Request.Settings, Sources, Snapshot, Output.Diagnostics, &Cancellation);
 	Output.CollectMs += FPlatformTime::ToMilliseconds64(FPlatformTime::Cycles64() - StartCycles);
 	if (Output.Status != ECustomNavBuildStatus::Success)
@@ -245,13 +243,15 @@ void FCustomNavRegionBuild::ApplyTile(
 	}
 	const FCustomNavBuilderTile* const Known = LoadedTiles.Find(Coord);
 	if (Known != nullptr && Known->Generation == Target.Generation && Known->Source == Target.Source
-		&& Known->Geometry == Target.Geometry && Known->InputRevision == Target.InputRevision)
+		&& Known->Geometry == Target.Geometry && Known->InputRevision == Target.InputRevision
+		&& Known->DesiredRevision == Target.DesiredRevision)
 	{
 		return;
 	}
 	FCustomNavBuilderTile& Tile = LoadedTiles.FindOrAdd(Coord);
 	Tile.Generation = Target.Generation;
 	Tile.InputRevision = Target.InputRevision;
+	Tile.DesiredRevision = Target.DesiredRevision;
 	Tile.Source = Target.Source;
 	Tile.Geometry = Target.Geometry;
 	Tile.bIsIndexed = !Tile.Geometry.IsValid();

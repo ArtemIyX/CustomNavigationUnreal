@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Data/Enums/CustomNavigationPublicationVerdict.h"
 #include "Data/Struct/CustomNavigationBuildCompletion.h"
 #include "Data/Struct/CustomNavigationPathCompletion.h"
 #include "Data/Struct/CustomNavigationPathSubmission.h"
@@ -28,6 +29,7 @@
 #include "Data/Struct/CustomNavigationTileState.h"
 #include "Data/Struct/CustomNavigationTileUnloadRequest.h"
 #include "Data/Struct/CustomNavigationTileUpdateRequest.h"
+#include "Runtime/CustomNavigationRuntimeProbe.h"
 #include "HAL/CriticalSection.h"
 #include "Templates/UniquePtr.h"
 
@@ -231,6 +233,18 @@ public:
 	[[nodiscard]] FCustomNavRuntimeStats GetStats() const;
 #if WITH_DEV_AUTOMATION_TESTS
 	[[nodiscard]] bool IsPathFinishedForTesting(const FCustomNavRequestHandle& Handle) const;
+	[[nodiscard]] static ICustomNavRuntimeProbe::FCandidatePtr DuplicateCandidateTileForTesting(
+		const ICustomNavRuntimeProbe::FCandidatePtr& Candidate);
+	[[nodiscard]] static ICustomNavRuntimeProbe::FCandidatePtr ReplaceCandidateTileForTesting(
+		const ICustomNavRuntimeProbe::FCandidatePtr& Candidate,
+		const ICustomNavRuntimeProbe::FCandidatePtr& OldCandidate);
+	[[nodiscard]] static bool IsEmptyCandidateForTesting(const ICustomNavRuntimeProbe::FCandidatePtr& Candidate);
+	/**
+	 * Publishes a candidate of a caller-driven or streaming region once more, as if it belonged to the region's current
+	 * build and revision, so only its grid and its tiles can refuse it. Current means it was published.
+	 */
+	[[nodiscard]] ECustomNavPublicationVerdict ReplayCandidateForTesting(
+		const ICustomNavRuntimeProbe::FCandidatePtr& Candidate);
 #endif
 
 	/**
