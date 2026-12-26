@@ -1,6 +1,7 @@
 // Created by Stalker7274
 
 #include "Runtime/CustomNavigationRuntime.h"
+#include "Data/Struct/CustomNavigationPublicationCandidate.h"
 #include "Runtime/CustomNavigationBuildWork.h"
 #include "Runtime/CustomNavigationQueryWorker.h"
 #include "Runtime/CustomNavigationRuntimeState.h"
@@ -105,6 +106,39 @@ FCustomNavRuntimeStats FCustomNavRuntime::GetStats() const
 bool FCustomNavRuntime::IsPathFinishedForTesting(const FCustomNavRequestHandle& Handle) const
 {
 	return State->IsPathFinishedForTesting(Handle);
+}
+
+ICustomNavRuntimeProbe::FCandidatePtr FCustomNavRuntime::DuplicateCandidateTileForTesting(
+	const ICustomNavRuntimeProbe::FCandidatePtr& Candidate)
+{
+	if (!Candidate.IsValid() || Candidate->Tiles.Num() != 2)
+	{
+		return nullptr;
+	}
+	const TSharedRef<FCustomNavPublicationCandidate, ESPMode::ThreadSafe> Copy =
+		MakeShared<FCustomNavPublicationCandidate, ESPMode::ThreadSafe>(*Candidate);
+	Copy->Tiles[1] = Copy->Tiles[0];
+	return Copy;
+}
+
+ICustomNavRuntimeProbe::FCandidatePtr FCustomNavRuntime::ReplaceCandidateTileForTesting(
+	const ICustomNavRuntimeProbe::FCandidatePtr& Candidate, const ICustomNavRuntimeProbe::FCandidatePtr& OldCandidate)
+{
+	if (!Candidate.IsValid() || !OldCandidate.IsValid() || Candidate->Tiles.Num() != 1
+		|| OldCandidate->Tiles.Num() != 1)
+	{
+		return nullptr;
+	}
+	const TSharedRef<FCustomNavPublicationCandidate, ESPMode::ThreadSafe> Copy =
+		MakeShared<FCustomNavPublicationCandidate, ESPMode::ThreadSafe>(*Candidate);
+	Copy->Tiles[0] = OldCandidate->Tiles[0];
+	return Copy;
+}
+
+bool FCustomNavRuntime::IsEmptyCandidateForTesting(const ICustomNavRuntimeProbe::FCandidatePtr& Candidate)
+{
+	return Candidate.IsValid() && Candidate->bIsWholeRegion && !Candidate->Outcome.Mesh.IsValid()
+		&& Candidate->Tiles.IsEmpty();
 }
 
 ECustomNavPublicationVerdict FCustomNavRuntime::ReplayCandidateForTesting(

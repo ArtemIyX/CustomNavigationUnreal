@@ -61,12 +61,34 @@ void FCustomNavRuntimeTestGate::OnTileBaked()
 	BakeResultReleased->Wait();
 }
 
+void FCustomNavRuntimeTestGate::RejectNextCandidate()
+{
+	const FScopeLock ScopeLock(&Lock);
+	bRejectNextCandidate = true;
+}
+
+bool FCustomNavRuntimeTestGate::ConsumeStaleCandidate()
+{
+	const FScopeLock ScopeLock(&Lock);
+	const bool bReject = bRejectNextCandidate;
+	bRejectNextCandidate = false;
+	return bReject;
+}
+
 void FCustomNavRuntimeTestGate::HoldPublication()
 {
 	const FScopeLock ScopeLock(&Lock);
 	PublicationReleased->Reset();
 	PublicationHeld->Reset();
 	bIsHoldingPublication = true;
+}
+
+void FCustomNavRuntimeTestGate::ReleasePublicationOnce()
+{
+	const FScopeLock ScopeLock(&Lock);
+	bHoldNextPublication = true;
+	PublicationHeld->Reset();
+	PublicationReleased->Trigger();
 }
 
 void FCustomNavRuntimeTestGate::ReleasePublication()
@@ -99,6 +121,12 @@ void FCustomNavRuntimeTestGate::OnBuildReadyToPublish(const FCandidatePtr& Candi
 		PublicationHeld->Trigger();
 	}
 	PublicationReleased->Wait();
+	const FScopeLock ScopeLock(&Lock);
+	if (bHoldNextPublication)
+	{
+		bHoldNextPublication = false;
+		PublicationReleased->Reset();
+	}
 }
 
 void FCustomNavRuntimeTestGate::HoldQueries()

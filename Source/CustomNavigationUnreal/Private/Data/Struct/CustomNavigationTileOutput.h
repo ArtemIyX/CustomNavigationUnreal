@@ -21,7 +21,7 @@ struct FCustomNavTileOutput
 	uint64 Generation = 0;
 	/** Caller-driven and streaming regions: latest revision among the inputs the tile read; 0 otherwise. */
 	uint64 InputRevision = 0;
-	/** Streaming regions: the change that gave the tile its input, see FCustomNavTileTarget; 0 otherwise. */
+	/** Caller-driven and streaming regions: revision of the tile's desired input; 0 otherwise. */
 	uint64 DesiredRevision = 0;
 	/**
 	 * Caller-driven regions and tiles baked from declared geometry: the coordinates the bake depended on, in grid order,

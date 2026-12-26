@@ -31,9 +31,12 @@ public:
 	void ReleaseBakeResults();
 	[[nodiscard]] bool WaitForHeldBakeResult();
 	void HoldPublication();
+	void RejectNextCandidate();
+	virtual bool ConsumeStaleCandidate() override;
 	/** The candidate of the held publication. The gate keeps no reference to it afterwards. */
 	[[nodiscard]] FCandidatePtr TakeHeldCandidate();
 	void ReleasePublication();
+	void ReleasePublicationOnce();
 	[[nodiscard]] bool WaitForHeldPublication();
 	/** From now on the query worker stops before every query. */
 	void HoldQueries();
@@ -111,6 +114,8 @@ private:
 	uint8 bHasUsedGameThread : 1 = 0;
 	uint8 bIsHoldingQueries : 1 = 0;
 	uint8 bIsHoldingPublication : 1 = 0;
+	uint8 bRejectNextCandidate : 1 = 0;
+	uint8 bHoldNextPublication : 1 = 0;
 	uint8 bIsHoldingBakeResults : 1 = 0;
 
 	FEventRef BakeReleased{EEventMode::ManualReset};

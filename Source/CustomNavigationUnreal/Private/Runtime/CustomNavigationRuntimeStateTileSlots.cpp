@@ -64,8 +64,9 @@ void FCustomNavRuntimeState::StageTile(
 	FCustomNavTileTarget& Pending = Region.Pending.Tiles.FindOrAdd(Coord);
 	Released.Geometry.Add(MoveTemp(Pending.Geometry));
 	// A tile with incomplete input is unloaded for the builder, so the other tiles are published without it.
-	const bool bIsBakeable = FindMissingInput(Region, Coord).IsEmpty();
-	Pending = bIsBakeable ? Region.TileSlots.FindChecked(Coord).Target : FCustomNavTileTarget();
+	FCustomNavTileSlot& Slot = Region.TileSlots.FindChecked(Coord);
+	Slot.bIsBakeable = Slot.Target.IsLoaded() && FindMissingInput(Region, Coord).IsEmpty();
+	Pending = Slot.bIsBakeable ? Slot.Target : FCustomNavTileTarget();
 	// A running bake of another tile stays useful for the new build.
 	if (Region.RunningBake.Coord == Coord)
 	{
@@ -133,6 +134,10 @@ void FCustomNavRuntimeState::CancelTile(
 	}
 	Released.Geometry.Add(MoveTemp(Slot.Target.Geometry));
 	Slot.Target = Slot.Settled;
+	if (Slot.Target.IsLoaded())
+	{
+		Slot.Target.DesiredRevision = ++LastTileRevision;
+	}
 	if (Slot.Target.IsReadingRegistry())
 	{
 		// The declared geometry may have changed since the tile was settled.

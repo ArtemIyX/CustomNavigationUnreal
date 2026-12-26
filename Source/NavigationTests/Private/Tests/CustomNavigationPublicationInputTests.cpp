@@ -97,8 +97,8 @@ bool FCustomNavPublicationTokenTest::RunTest(const FString& Parameters)
 	const FCustomNavBuildToken& Replacement = Bakes[2];
 	TestEqual(TEXT("Same grid"), Replacement.GridRevision, West.GridRevision);
 	TestEqual(TEXT("Same load"), Replacement.TileGeneration, Mesh->Tiles[0].Generation);
-	TestTrue(TEXT("Input of its own never changed"),
-		Replacement.TileRevision != 0 && Replacement.TileRevision == Cancelled.TileRevision);
+	TestTrue(TEXT("Padding edit advances the desired tile revision"),
+		Cancelled.TileRevision != 0 && Replacement.TileRevision > Cancelled.TileRevision);
 	const bool bHasContributors = Cancelled.InputContributors.Num() == 2 && Replacement.InputContributors.Num() == 2;
 	TestTrue(TEXT("Each bake names the padding it read"),
 		bHasContributors && Cancelled.InputContributors[1].InputRevision == Padding
@@ -135,8 +135,11 @@ bool FCustomNavPublicationNewContributorTest::RunTest(const FString& Parameters)
 		FCustomNavTileGeometryTestScene::MakeFloor(East, FCustomNavTileGeometryTestScene::Undeclared);
 	Obstacle.Geometry = {FCustomNavRuntimeTestScene::MakeBox(FCustomNavRuntimeTestScene::MakeObstacleBounds(
 		FCustomNavResidencyTestScene::GetTileCenter(FCustomNavTileGeometryTestScene::GetOrigin(), West.Coord)))};
-	const FCustomNavRequestHandle Insertion =
-		Env.TestAccepted(TEXT("Declare an overhang"), Runtime.SubmitTileGeometry(Obstacle));
+	const FCustomNavSubmitResult InsertionResult = Runtime.SubmitTileGeometry(Obstacle);
+	const FCustomNavRequestHandle Insertion = Env.TestAccepted(TEXT("Declare an overhang"), InsertionResult);
+	Env.GetGate().ReleasePublicationOnce();
+	const FCustomNavPublicationTestScene::FCandidatePtr Later =
+		FCustomNavPublicationTestScene::TakeCandidate(*this, Env);
 	Env.GetGate().ReleasePublication();
 	Env.TestTile(TEXT("West"), Env.WaitForTile(TEXT("West"), WestChange), ECustomNavBuildStatus::Success);
 	Env.TestTile(TEXT("Overhang"), Env.WaitForTile(TEXT("Overhang"), Insertion), ECustomNavBuildStatus::Success);
@@ -145,6 +148,10 @@ bool FCustomNavPublicationNewContributorTest::RunTest(const FString& Parameters)
 		Mesh.IsValid() && Mesh->Tiles[0].InputContributors.Num() == FCustomNavResidencyTestScene::RowTiles);
 	FCustomNavPublicationTestScene::TestRefusedReplay(
 		*this, Runtime, Key, Candidate, ECustomNavPublicationVerdict::OtherInput);
+	const FCustomNavPublicationTestScene::FCandidatePtr Mixed =
+		FCustomNavRuntime::ReplaceCandidateTileForTesting(Later, Candidate);
+	FCustomNavPublicationTestScene::TestRefusedReplay(
+		*this, Runtime, Key, Mixed, ECustomNavPublicationVerdict::OtherInput);
 	return true;
 }
 

@@ -38,6 +38,7 @@ bool FCustomNavPublicationCallerDrivenTest::RunTest(const FString& Parameters)
 		Runtime.SubmitTileResidency(FCustomNavResidencyTestScene::MakeLoad(Key, Origin, {West}, {})));
 	const FCustomNavPublicationTestScene::FCandidatePtr OldPadding =
 		FCustomNavPublicationTestScene::TakeCandidate(*this, Env);
+	const TArray<FCustomNavBuildToken> BeforePadding = Env.GetGate().GetBakes();
 	const FCustomNavRequestHandle PaddingEdit = Env.TestAccepted(TEXT("Edit the padding"),
 		Runtime.SubmitTileResidency(FCustomNavResidencyTestScene::MakeLoad(Key, Origin, {Middle}, {})));
 	Env.GetGate().ReleasePublication();
@@ -47,6 +48,10 @@ bool FCustomNavPublicationCallerDrivenTest::RunTest(const FString& Parameters)
 		ECustomNavBuildStatus::Success, true);
 	FCustomNavPublicationTestScene::TestRefusedReplay(
 		*this, Runtime, Key, OldPadding, ECustomNavPublicationVerdict::OtherInput);
+	const TArray<FCustomNavBuildToken> AfterPadding = Env.GetGate().GetBakes();
+	TestTrue(TEXT("Caller-driven padding advances the tile revision"),
+		!BeforePadding.IsEmpty() && AfterPadding.Num() > BeforePadding.Num()
+			&& AfterPadding.Last().TileRevision > BeforePadding.Last().TileRevision);
 
 	Env.GetGate().HoldPublication();
 	const FCustomNavRequestHandle LastEdit = Env.TestAccepted(TEXT("Edit the west again"),
@@ -165,6 +170,45 @@ bool FCustomNavPublicationFailureTest::RunTest(const FString& Parameters)
 		Obsolete.Diagnostics.Contains(ECustomNavDiagnosticCode::TileBuildFailed));
 	Env.TestTile(TEXT("Repair"), Env.WaitForTile(TEXT("Repair"), Repair), ECustomNavBuildStatus::Success);
 	FCustomNavResidencyTestScene::TestTiles(*this, TEXT("Repaired"), Runtime.GetCurrentMesh(Key), {West.Coord});
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCustomNavPublicationRetryCurrentTest, "CustomNavigation.Publication.RetryCurrent", FCustomNavRuntimeTestEnv::Flags)
+
+bool FCustomNavPublicationRetryCurrentTest::RunTest(const FString& Parameters)
+{
+	const FCustomNavRegionKey Key(TEXT("RetryCurrent"));
+	FCustomNavRuntimeTestEnv Env(*this);
+	if (!Env.Init() || !FCustomNavTileGeometryTestScene::LoadPaddedWest(Env, Key))
+	{
+		return false;
+	}
+	FCustomNavRuntime& Runtime = Env.GetRuntime();
+	const FCustomNavTileKey West =
+		FCustomNavTileGeometryTestScene::MakeKey(Runtime, Key, FCustomNavResidencyTestScene::West);
+	const int32 NumBakes = Env.GetGate().GetBakes().Num();
+	Env.GetGate().HoldPublication();
+	Env.GetGate().RejectNextCandidate();
+	const FCustomNavRequestHandle Handle =
+		Env.TestAccepted(TEXT("Edit"), Runtime.SubmitTileGeometry(FCustomNavTileGeometryTestScene::MakeFloor(
+										   West, FCustomNavTileGeometryTestScene::GetInputRevision(Runtime, West))));
+	FCustomNavPublicationTestScene::FCandidatePtr Candidate = FCustomNavPublicationTestScene::TakeCandidate(*this, Env);
+	if (!TestTrue(TEXT("Candidate is held"), Candidate.IsValid()))
+	{
+		Env.GetGate().ReleasePublication();
+		return false;
+	}
+	const FCustomNavPublicationTestScene::FCandidateWeakPtr WeakCandidate = Candidate;
+	Candidate.Reset();
+	Env.GetGate().ReleasePublication();
+	Env.TestTile(TEXT("Retried edit"), Env.WaitForTile(TEXT("Retried edit"), Handle), ECustomNavBuildStatus::Success);
+	TestEqual(TEXT("The rejected tile was baked again"), Env.GetGate().GetBakes().Num(), NumBakes + 2);
+	TArray<FCustomNavRequestHandle> Handles = {Handle};
+	TArray<FCustomNavTileCompletion> Completions;
+	Runtime.CollectTiles(Handles, Completions);
+	TestTrue(TEXT("The request finishes once"), Completions.IsEmpty());
+	TestTrue(TEXT("The rejected candidate is released"), FCustomNavPublicationTestScene::WaitForRelease(WeakCandidate));
 	return true;
 }
 

@@ -41,7 +41,4 @@ private:
 		const FCustomNavRuntimeRegion& Region, const FCustomNavTileOutput& Tile, FRevision CoverageRevision);
 	/** The region wants exactly this many tiles. With every candidate tile current, that makes the sets equal. */
 	[[nodiscard]] static bool HasTileCount(const FCustomNavRuntimeRegion& Region, int32 NumTiles);
-	/** The slot's tile is loaded and none of its input is missing, so it belongs into the navmesh. */
-	[[nodiscard]] static bool IsBakeable(
-		const FCustomNavRuntimeRegion& Region, const FIntPoint& Coord, const FCustomNavTileSlot& Slot);
 };

@@ -47,6 +47,7 @@ public:
 	 * replay it later with FCustomNavRuntime::ReplayCandidateForTesting.
 	 */
 	virtual void OnBuildReadyToPublish(const FCandidatePtr& Candidate) {}
+	virtual bool ConsumeStaleCandidate() { return false; }
 	/** Runs after a collection block releases the lock. */
 	virtual void OnCollectionBlockFinished() {}
 #endif

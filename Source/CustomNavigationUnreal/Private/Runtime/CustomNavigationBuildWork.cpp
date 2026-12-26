@@ -130,7 +130,6 @@ FCustomNavBuildWork::FCandidateRef FCustomNavBuildWork::MakeCandidate(
 	Candidate->GridRevision = Turn.GridRevision;
 	Candidate->Revision = Turn.Revision;
 	Candidate->BuildId = Turn.BuildId;
-	Candidate->CoverageRevision = Turn.GeometryRegistry.GetLatestRevision();
 	Candidate->Outcome = Outcome;
 	if (Outcome.Mesh.IsValid())
 	{
@@ -148,8 +147,16 @@ void FCustomNavBuildWork::Finish(FCustomNavBuildTurn& Turn, const FCandidateRef&
 {
 	State.ReleaseGeometry(Turn);
 #if WITH_DEV_AUTOMATION_TESTS
-	if (Candidate->Outcome.Mesh.IsValid() && Probe.IsValid())
+	if (Candidate->bIsWholeRegion && Probe.IsValid())
 	{
+		if (Probe->ConsumeStaleCandidate() && !Candidate->Tiles.IsEmpty())
+		{
+			const TSharedRef<FCustomNavTileOutput, ESPMode::ThreadSafe> Stale =
+				MakeShared<FCustomNavTileOutput, ESPMode::ThreadSafe>(*Candidate->Tiles[0]);
+			++Stale->DesiredRevision;
+			Candidate->Tiles[0] = Stale;
+			Candidate->bIsInjectedStale = true;
+		}
 		Probe->OnBuildReadyToPublish(Candidate);
 	}
 #endif

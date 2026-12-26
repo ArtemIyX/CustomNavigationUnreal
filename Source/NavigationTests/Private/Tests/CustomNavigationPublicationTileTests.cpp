@@ -179,6 +179,21 @@ bool FCustomNavPublicationTileSetTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("The middle is loaded"), Env.LoadTile(FCustomNavTileGeometryTestScene::MakeLoad(Middle)) != 0);
 	FCustomNavPublicationTestScene::TestRefusedReplay(
 		*this, Runtime, Key, Candidate, ECustomNavPublicationVerdict::OtherTileSet);
+	Env.GetGate().HoldPublication();
+	const FCustomNavRequestHandle Edit =
+		Env.TestAccepted(TEXT("Edit west"), Runtime.SubmitTileGeometry(FCustomNavTileGeometryTestScene::MakeFloor(West,
+												FCustomNavTileGeometryTestScene::GetInputRevision(Runtime, West))));
+	const FCustomNavPublicationTestScene::FCandidatePtr Both =
+		FCustomNavPublicationTestScene::TakeCandidate(*this, Env);
+	Env.GetGate().ReleasePublication();
+	Env.TestTile(TEXT("Edit west"), Env.WaitForTile(TEXT("Edit west"), Edit), ECustomNavBuildStatus::Success);
+	const FCustomNavPublicationTestScene::FCandidatePtr Duplicate =
+		FCustomNavRuntime::DuplicateCandidateTileForTesting(Both);
+	if (TestTrue(TEXT("Candidate contains two tiles"), Duplicate.IsValid()))
+	{
+		FCustomNavPublicationTestScene::TestRefusedReplay(
+			*this, Runtime, Key, Duplicate, ECustomNavPublicationVerdict::OtherTileSet);
+	}
 	return true;
 }
 
@@ -211,6 +226,41 @@ bool FCustomNavPublicationGridTest::RunTest(const FString& Parameters)
 	Env.TestTile(TEXT("West"), Env.WaitForTile(TEXT("West"), WestChange), ECustomNavBuildStatus::Superseded);
 	FCustomNavPublicationTestScene::TestRefusedReplay(
 		*this, Runtime, Key, Candidate, ECustomNavPublicationVerdict::OtherGrid);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCustomNavPublicationEmptyCandidateTest, "CustomNavigation.Publication.EmptyCandidate",
+	FCustomNavRuntimeTestEnv::Flags)
+
+bool FCustomNavPublicationEmptyCandidateTest::RunTest(const FString& Parameters)
+{
+	const FCustomNavRegionKey Key(TEXT("EmptyCandidate"));
+	FCustomNavRuntimeTestEnv Env(*this);
+	if (!Env.Init() || !FCustomNavTileGeometryTestScene::LoadPaddedWest(Env, Key))
+	{
+		return false;
+	}
+	FCustomNavRuntime& Runtime = Env.GetRuntime();
+	const FCustomNavTileKey West =
+		FCustomNavTileGeometryTestScene::MakeKey(Runtime, Key, FCustomNavResidencyTestScene::West);
+	const FCustomNavRegionMeshPtr Mesh = Runtime.GetCurrentMesh(Key);
+	if (!TestTrue(TEXT("West is loaded"), Mesh.IsValid() && Mesh->Tiles.Num() == 1))
+	{
+		return false;
+	}
+	Env.GetGate().HoldPublication();
+	const FCustomNavRequestHandle Unload = Env.TestAccepted(TEXT("Unload"),
+		Runtime.SubmitTileUnload(FCustomNavRuntimeTileScene::MakeUnload(West, Mesh->Tiles[0].Generation)));
+	const FCustomNavPublicationTestScene::FCandidatePtr Candidate =
+		FCustomNavPublicationTestScene::TakeCandidate(*this, Env);
+	TestTrue(TEXT("Empty completed candidate has no mesh or tiles"),
+		FCustomNavRuntime::IsEmptyCandidateForTesting(Candidate));
+	Env.GetGate().ReleasePublication();
+	Env.TestTile(TEXT("Unload"), Env.WaitForTile(TEXT("Unload"), Unload), ECustomNavBuildStatus::NoGeometry);
+	TestFalse(TEXT("Empty candidate leaves no mesh"), Runtime.GetCurrentMesh(Key).IsValid());
+	TestTrue(TEXT("West is loaded again"), Env.LoadTile(FCustomNavTileGeometryTestScene::MakeLoad(West)) != 0);
+	FCustomNavPublicationTestScene::TestRefusedReplay(
+		*this, Runtime, Key, Candidate, ECustomNavPublicationVerdict::OtherTileSet);
 	return true;
 }
 

@@ -78,7 +78,12 @@ bool FCustomNavRuntimeState::FinishBuild(
 		}
 		RestartBuilder(*Region, Released);
 	}
-	ReportStaleResult(Turn, Verdict);
+#if WITH_DEV_AUTOMATION_TESTS
+	if (!Candidate.bIsInjectedStale)
+#endif
+	{
+		ReportStaleResult(Turn, Verdict);
+	}
 	return false;
 }
 

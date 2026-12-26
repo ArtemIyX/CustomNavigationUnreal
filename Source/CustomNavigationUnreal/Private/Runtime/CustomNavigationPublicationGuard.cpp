@@ -16,9 +16,16 @@ ECustomNavPublicationVerdict FCustomNavPublicationGuard::CheckCandidate(
 	{
 		return ECustomNavPublicationVerdict::OtherGrid;
 	}
+	TSet<FIntPoint> Coordinates;
+	Coordinates.Reserve(Candidate.Tiles.Num());
 	for (const FCustomNavTileOutputPtr& Tile : Candidate.Tiles)
 	{
-		const ECustomNavPublicationVerdict Verdict = CheckTile(Region, *Tile, Candidate.CoverageRevision);
+		if (!Tile.IsValid() || Coordinates.Contains(Tile->Coord))
+		{
+			return ECustomNavPublicationVerdict::OtherTileSet;
+		}
+		Coordinates.Add(Tile->Coord);
+		const ECustomNavPublicationVerdict Verdict = CheckTile(Region, *Tile, Tile->CoverageRevision);
 		if (Verdict != ECustomNavPublicationVerdict::Current)
 		{
 			return Verdict;
@@ -68,26 +75,36 @@ ECustomNavPublicationVerdict FCustomNavPublicationGuard::CheckResidentTile(
 	{
 		return ECustomNavPublicationVerdict::OtherGeneration;
 	}
-	return HasSameInputs(Region.Residency.Inputs, Tile.InputContributors) ? ECustomNavPublicationVerdict::Current
-																		  : ECustomNavPublicationVerdict::OtherInput;
+	if (!HasSameInputs(Region.Residency.Inputs, Tile.InputContributors))
+	{
+		return ECustomNavPublicationVerdict::OtherInput;
+	}
+	uint64 DesiredRevision = *Generation;
+	for (const FCustomNavTileContributor& Contributor : Tile.InputContributors)
+	{
+		DesiredRevision = FMath::Max(DesiredRevision, Contributor.InputRevision);
+	}
+	return DesiredRevision == Tile.DesiredRevision ? ECustomNavPublicationVerdict::Current
+												   : ECustomNavPublicationVerdict::OtherInput;
 }
 
 ECustomNavPublicationVerdict FCustomNavPublicationGuard::CheckStreamingTile(
 	const FCustomNavRuntimeRegion& Region, const FCustomNavTileOutput& Tile, const FRevision CoverageRevision)
 {
 	const FCustomNavTileSlot* const Slot = Region.TileSlots.Find(Tile.Coord);
-	if (Slot == nullptr || !Slot->Target.IsLoaded() || Slot->Target.Generation != Tile.Generation)
+	if (Slot == nullptr || !Slot->bIsBakeable || Slot->Target.Generation != Tile.Generation)
 	{
 		return ECustomNavPublicationVerdict::OtherGeneration;
-	}
-	if (Slot->Target.DesiredRevision != Tile.DesiredRevision)
-	{
-		return ECustomNavPublicationVerdict::OtherTileRevision;
 	}
 	const bool bIsInputCurrent =
 		!Slot->Target.IsReadingRegistry()
 		|| Region.GeometryRegistry.IsCurrent(Region.Grid, Tile.Coord, Tile.InputContributors, CoverageRevision);
-	return bIsInputCurrent ? ECustomNavPublicationVerdict::Current : ECustomNavPublicationVerdict::OtherInput;
+	if (!bIsInputCurrent)
+	{
+		return ECustomNavPublicationVerdict::OtherInput;
+	}
+	return Slot->Target.DesiredRevision == Tile.DesiredRevision ? ECustomNavPublicationVerdict::Current
+																: ECustomNavPublicationVerdict::OtherTileRevision;
 }
 
 bool FCustomNavPublicationGuard::HasTileCount(const FCustomNavRuntimeRegion& Region, const int32 NumTiles)
@@ -103,17 +120,7 @@ bool FCustomNavPublicationGuard::HasTileCount(const FCustomNavRuntimeRegion& Reg
 	int32 NumBakeable = 0;
 	for (const TPair<FIntPoint, FCustomNavTileSlot>& Pair : Region.TileSlots)
 	{
-		NumBakeable += IsBakeable(Region, Pair.Key, Pair.Value) ? 1 : 0;
+		NumBakeable += Pair.Value.bIsBakeable ? 1 : 0;
 	}
 	return NumBakeable == NumTiles;
-}
-
-bool FCustomNavPublicationGuard::IsBakeable(
-	const FCustomNavRuntimeRegion& Region, const FIntPoint& Coord, const FCustomNavTileSlot& Slot)
-{
-	if (!Slot.Target.IsReadingRegistry())
-	{
-		return Slot.Target.IsLoaded();
-	}
-	return Region.GeometryRegistry.FindMissingTiles(Region.Grid, Coord).IsEmpty();
 }

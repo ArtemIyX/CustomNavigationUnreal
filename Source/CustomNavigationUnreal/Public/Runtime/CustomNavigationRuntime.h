@@ -233,6 +233,12 @@ public:
 	[[nodiscard]] FCustomNavRuntimeStats GetStats() const;
 #if WITH_DEV_AUTOMATION_TESTS
 	[[nodiscard]] bool IsPathFinishedForTesting(const FCustomNavRequestHandle& Handle) const;
+	[[nodiscard]] static ICustomNavRuntimeProbe::FCandidatePtr DuplicateCandidateTileForTesting(
+		const ICustomNavRuntimeProbe::FCandidatePtr& Candidate);
+	[[nodiscard]] static ICustomNavRuntimeProbe::FCandidatePtr ReplaceCandidateTileForTesting(
+		const ICustomNavRuntimeProbe::FCandidatePtr& Candidate,
+		const ICustomNavRuntimeProbe::FCandidatePtr& OldCandidate);
+	[[nodiscard]] static bool IsEmptyCandidateForTesting(const ICustomNavRuntimeProbe::FCandidatePtr& Candidate);
 	/**
 	 * Publishes a candidate of a caller-driven or streaming region once more, as if it belonged to the region's current
 	 * build and revision, so only its grid and its tiles can refuse it. Current means it was published.

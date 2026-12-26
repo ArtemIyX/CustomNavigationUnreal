@@ -56,6 +56,7 @@ void FCustomNavRegionBuild::FreezeResidentTile(const FCustomNavBuildTurn& Turn, 
 		}
 	}
 	Output.InputRevision = GetLatestInput(Output.InputContributors);
+	Output.DesiredRevision = FMath::Max(Output.Generation, Output.InputRevision);
 }
 
 bool FCustomNavRegionBuild::FindResidentSources(
